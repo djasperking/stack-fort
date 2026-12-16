@@ -114,7 +114,7 @@ export class PlayerController {
       if (input.pressed('KeyC') || input.pressed('ControlLeft')) this.crouching = !this.crouching;
       if (input.pressed('Space') && this.grounded) {
         if (this.crouching) this.crouching = false;
-        else if (health.spend(10)) { this.vy = 7.2; this.grounded = false; }
+        else if (health.spend(10)) { this.vy = 5.2; this.grounded = false; } // ~0.6 m hop
       }
     }
     const moving = fx !== 0 || fz !== 0;
@@ -132,9 +132,13 @@ export class PlayerController {
     const accel = this.grounded ? 12 : 2.5;
     this.vel.x = damp(this.vel.x, fx * maxSpeed, accel, dt);
     this.vel.z = damp(this.vel.z, fz * maxSpeed, accel, dt);
+    const px = this.pos.x, pz = this.pos.z;
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.z * dt;
     world.col.resolve(this.pos, this.radius, this.height, this.grounded ? STEP : 0.1);
+    // keep only the movement that actually happened, so running into a wall stops the legs
+    // (no moonwalking) and sliding along it plays a slower gait
+    if (dt > 0) { this.vel.x = (this.pos.x - px) / dt; this.vel.z = (this.pos.z - pz) / dt; }
 
     // --- vertical ---
     const ground = world.col.groundAt(this.pos.x, this.pos.z, this.radius * 0.7, this.pos.y, this.grounded ? STEP : 0.08);

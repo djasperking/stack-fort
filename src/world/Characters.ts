@@ -93,18 +93,31 @@ function measureStrides(base: BaseChar, set: ClipSet) {
     const act = mixer.clipAction(set.lower[name]);
     act.play();
     const d = set.dur[name];
-    let lo = Infinity, hi = -Infinity;
-    for (let i = 0; i <= 40; i++) {
-      act.time = (i / 40) * d;
+    // Ground speed of the clip: how fast the planted foot slides backward under the pelvis
+    // while it is on the ground. Distance per loop = that speed x clip length, so moving the
+    // body at speed s means advancing the clip at s / stride loops per second: no foot slide.
+    const N = 120;
+    const fs: number[] = [], ys: number[] = [];
+    for (let i = 0; i < N; i++) {
+      act.time = (i / N) * d;
       mixer.update(0);
       model.updateMatrixWorld(true);
       foot.getWorldPosition(a); pelvis.getWorldPosition(b);
-      const f = a.sub(b).dot(fw);
-      lo = Math.min(lo, f); hi = Math.max(hi, f);
+      fs.push(a.clone().sub(b).dot(fw));
+      ys.push(a.y);
     }
     act.stop();
     mixer.uncacheAction(set.lower[name]);
-    STRIDE[name] = Math.max(0.6, 2 * (hi - lo));
+    const minY = Math.min(...ys);
+    const v: number[] = [];
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      if (ys[i] < minY + 0.025 && ys[j] < minY + 0.025) v.push(-(fs[j] - fs[i]) / (d / N));
+    }
+    v.sort((x, y) => x - y);
+    const ground = v.length >= 3 ? v[Math.floor(v.length / 2)] : 0;
+    const lo = Math.min(...fs), hi = Math.max(...fs);
+    STRIDE[name] = ground > 0.2 ? ground * d : Math.max(0.6, 2 * (hi - lo));
   }
 }
 
@@ -428,7 +441,8 @@ export class Character {
   setShadows(on: boolean) { this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = on; }); }
 
   /** Red flash when hurt. */
-  flash(v: number) { for (const m of this.mats) m.emissive.setRGB(v * 0.5, 0, 0); }
+  /** Brief hit tint: a faint warm darkening, not a solid red overlay. */
+  flash(v: number) { const k = Math.min(1, v) * 0.12; for (const m of this.mats) m.emissive.setRGB(k, k * 0.08, k * 0.05); }
 
   dispose() {
     for (const m of this.mats) m.dispose();

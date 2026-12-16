@@ -151,7 +151,7 @@ export class CameraController {
 
     // follow camera: orbits a point a little ahead of the player, ~40° down, so the
     // player stands below the crosshair; aiming pulls it to the right shoulder.
-    const dist = THREE.MathUtils.lerp(4.5, 12, this.zoomS);
+    const dist = THREE.MathUtils.lerp(4.2, 10, this.zoomS);
     const op = this.orbitPitch, ap = this.aimPitch;
     const orbitDir = this.tmp.set(fx * Math.cos(op), Math.sin(op), fz * Math.cos(op));
     const aimDir = new THREE.Vector3(fx * Math.cos(ap), Math.sin(ap), fz * Math.cos(ap));

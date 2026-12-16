@@ -13,7 +13,7 @@ export const ASSETS = {
     'wooden_military_crate', 'ammo_box', 'service_pistol', 'bolt_action_rifle_7_62',
     'machete', 'crowbar_01', 'wooden_axe', 'portable_generator', 'security_camera_01', 'portable_searchlight',
     'rollershutter_door', 'russian_food_cans_01', 'covered_car',
-    'street_lamp_01', 'concrete_road_barrier_02', 'fern_02', 'weed_plant_02', 'nettle_plant', 'hand_truck', 'industrial_storage_cart',
-    'plastic_crate_02', 'wooden_crate_02', 'propane_tank', 'tree_stump_01', 'WetFloorSign_01', 'fire_hydrant', 'dandelion_01',
+    'street_lamp_01', 'concrete_road_barrier_02', 'fern_02', 'weed_plant_02', 'hand_truck', 'industrial_storage_cart',
+    'plastic_crate_02', 'wooden_crate_02', 'propane_tank', 'tree_stump_01', 'WetFloorSign_01', 'fire_hydrant',
   ],
 };

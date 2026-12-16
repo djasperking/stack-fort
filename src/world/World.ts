@@ -785,7 +785,7 @@ export class World {
       rocks.push([x, z, this.rng() * 6, 0.5 + this.rng() * 0.9]);
     }
     const ferns: [number, number, number, number][] = [];
-    for (const [x, z, , s] of shrubs) for (let i = 0; i < 4; i++) ferns.push([x + (this.rng() - 0.5) * 1.4 * s, z + (this.rng() - 0.5) * 1.4 * s, this.rng() * 6.3, s * (0.9 + this.rng() * 0.6)]);
+    for (const [x, z, , s] of shrubs) for (let i = 0; i < 2; i++) ferns.push([x + (this.rng() - 0.5) * 1.4 * s, z + (this.rng() - 0.5) * 1.4 * s, this.rng() * 6.3, s * (0.9 + this.rng() * 0.6)]);
     if (this.instances('fern_02', { size: 1.3 }, ferns)) shrubs.length = 0;
     for (const [x, z, r, s] of shrubs) {
       const bushM = this.shared.leaves[Math.floor(r) % this.shared.leaves.length];
@@ -862,26 +862,24 @@ export class World {
       !this.col.boxes.some((b) => x > b.minX - m && x < b.maxX + m && z > b.minZ - m && z < b.maxZ + m);
 
     // weeds pushing through the asphalt and sidewalks
-    const weeds: [number, number, number, number][] = [], dand: [number, number, number, number][] = [], nettles: [number, number, number, number][] = [];
-    for (let i = 0; i < 4000 && weeds.length < 260; i++) {
+    // (weed model is ~17k triangles, so only a few dozen; grass cards below do the bulk)
+    const weeds: [number, number, number, number][] = [];
+    for (let i = 0; i < 4000 && weeds.length < 36; i++) {
       const r = this.roads[Math.floor(this.rng() * this.roads.length)];
       const edge = this.rng() < 0.7;
       const alongX = r.maxX - r.minX > r.maxZ - r.minZ;
       let x = r.minX + this.rng() * (r.maxX - r.minX), z = r.minZ + this.rng() * (r.maxZ - r.minZ);
       if (edge) { if (alongX) z = this.rng() < 0.5 ? r.minZ - 1.5 + this.rng() * 1.9 : r.maxZ - 0.4 + this.rng() * 1.9; else x = this.rng() < 0.5 ? r.minX - 1.5 + this.rng() * 1.9 : r.maxX - 0.4 + this.rng() * 1.9; }
       if (!free(x, z, 0.3)) continue;
-      const k = this.rng();
-      (k < 0.5 ? weeds : k < 0.8 ? dand : nettles).push([x, z, this.rng() * 6.3, 0.7 + this.rng() * 0.8]);
+      weeds.push([x, z, this.rng() * 6.3, 0.7 + this.rng() * 0.8]);
     }
     this.instances('weed_plant_02', { size: 0.55 }, weeds);
-    this.instances('dandelion_01', { size: 0.4 }, dand);
-    this.instances('nettle_plant', { height: 0.5 }, nettles);
     // grass cards in the cracks too
     const quad = new THREE.PlaneGeometry(1, 0.5); quad.translate(0, 0.25, 0);
     const tuft = mergeGeometries([quad, quad.clone().rotateY(Math.PI / 2)])!;
     const cracks: THREE.Matrix4[] = [];
     const o = new THREE.Object3D();
-    for (let i = 0; i < 3000 && cracks.length < 900; i++) {
+    for (let i = 0; i < 6000 && cracks.length < 1600; i++) {
       const r = this.roads[Math.floor(this.rng() * this.roads.length)];
       const x = r.minX - 1.6 + this.rng() * (r.maxX - r.minX + 3.2), z = r.minZ - 1.6 + this.rng() * (r.maxZ - r.minZ + 3.2);
       if (!free(x, z, 0.2) || Math.sin(x * 0.9 + z * 0.3) < 0.2) continue;

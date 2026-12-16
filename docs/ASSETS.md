@@ -57,7 +57,6 @@ Last checked: 16 December 2026.
 | Model `concrete_road_barrier_02` | Poly Haven — https://polyhaven.com/a/concrete_road_barrier_02 | CC0 1.0 | glTF 1k | World props, weapons, foliage | Not required |
 | Model `fern_02` | Poly Haven — https://polyhaven.com/a/fern_02 | CC0 1.0 | glTF 1k | World props, weapons, foliage | Not required |
 | Model `weed_plant_02` | Poly Haven — https://polyhaven.com/a/weed_plant_02 | CC0 1.0 | glTF 1k | World props, weapons, foliage | Not required |
-| Model `nettle_plant` | Poly Haven — https://polyhaven.com/a/nettle_plant | CC0 1.0 | glTF 1k | World props, weapons, foliage | Not required |
 | Model `hand_truck` | Poly Haven — https://polyhaven.com/a/hand_truck | CC0 1.0 | glTF 1k | World props, weapons, foliage | Not required |
 | Model `industrial_storage_cart` | Poly Haven — https://polyhaven.com/a/industrial_storage_cart | CC0 1.0 | glTF 1k | World props, weapons, foliage | Not required |
 | Model `plastic_crate_02` | Poly Haven — https://polyhaven.com/a/plastic_crate_02 | CC0 1.0 | glTF 1k | World props, weapons, foliage | Not required |
@@ -66,7 +65,6 @@ Last checked: 16 December 2026.
 | Model `tree_stump_01` | Poly Haven — https://polyhaven.com/a/tree_stump_01 | CC0 1.0 | glTF 1k | World props, weapons, foliage | Not required |
 | Model `WetFloorSign_01` | Poly Haven — https://polyhaven.com/a/WetFloorSign_01 | CC0 1.0 | glTF 1k | World props, weapons, foliage | Not required |
 | Model `fire_hydrant` | Poly Haven — https://polyhaven.com/a/fire_hydrant | CC0 1.0 | glTF 1k | World props, weapons, foliage | Not required |
-| Model `dandelion_01` | Poly Haven — https://polyhaven.com/a/dandelion_01 | CC0 1.0 | glTF 1k | World props, weapons, foliage | Not required |
 | 73 UI icons (list below) | game-icons.net — https://game-icons.net (GitHub game-icons/icons) | CC BY 3.0 | SVG, recoloured white | HUD, inventory, loot, build menu | **Required** — see Credits |
 
 ## Made in code (not downloaded)
