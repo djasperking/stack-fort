@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Last Shelter</title>
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div id="hud" class="hidden">
+      <div id="vignette"></div>
+      <div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
+      <div id="hitmarker"></div>
+      <div id="location"><div class="name"></div><div class="sub"></div></div>
+      <div id="prompt"></div>
+      <div id="search"><div class="bar"><div class="fill"></div></div></div>
+      <div id="reload"><div class="bar"><div class="fill"></div></div><span>Reloading</span></div>
+      <div id="toast"></div>
+      <div id="feed"></div>
+
+      <div id="vitals">
+        <div class="row"><span class="ico">✚</span><div class="bar health"><div class="fill"></div></div><span class="val" id="hp-val"></span></div>
+        <div class="row"><span class="ico">⚡</span><div class="bar stamina"><div class="fill"></div></div><span class="val" id="st-val"></span></div>
+        <div class="row small"><span class="ico">◉</span><div class="bar noise"><div class="fill"></div></div><span class="val" id="noise-val">Quiet</span></div>
+        <div class="row small"><span class="ico">⚖</span><span class="val wide" id="weight-val"></span><span class="tag" id="stance"></span></div>
+      </div>
+
+      <div id="weapon">
+        <div class="slots"><span data-slot="1">1</span><span data-slot="2">2</span><span data-slot="3">3</span></div>
+        <div class="name" id="weapon-name"></div>
+        <div class="ammo" id="weapon-ammo"></div>
+      </div>
+
+      <div id="minimap-wrap"><canvas id="minimap" width="200" height="200"></canvas><div class="n">N</div></div>
+      <div id="stats-line"></div>
+    </div>
+
+    <div id="loot-panel" class="panel hidden">
+      <div class="panel-head"><h2 id="loot-title">Container</h2><span class="sub" id="loot-sub"></span></div>
+      <div id="loot-list" class="list"></div>
+      <div class="panel-foot">
+        <span id="loot-weight"></span>
+        <div class="btns"><button id="loot-take-all">Take all <kbd>F</kbd></button><button id="loot-close">Close <kbd>E</kbd></button></div>
+      </div>
+    </div>
+
+    <div id="inv-panel" class="panel wide hidden">
+      <div class="panel-head"><h2>Backpack</h2><span class="sub" id="inv-sub"></span></div>
+      <div class="weightbar"><div class="fill" id="inv-weight-fill"></div><span id="inv-weight-text"></span></div>
+      <div id="inv-list" class="list"></div>
+      <div class="panel-foot"><span id="inv-desc" class="dim">Hover an item for details.</span><div class="btns"><button id="inv-close">Close <kbd>Tab</kbd></button></div></div>
+    </div>
+
+    <div id="start-screen" class="overlay">
+      <div class="title-card">
+        <div class="kicker">HOLLOW CREEK · DAY 1</div>
+        <h1>LAST SHELTER</h1>
+        <p class="tag">The town fell three weeks ago. Scavenge what you can, stay quiet, and stay alive.</p>
+        <button id="start-btn">Click to start</button>
+        <div class="controls">
+          <div><kbd>W A S D</kbd> move</div><div><kbd>Shift</kbd> sprint</div>
+          <div><kbd>C</kbd> crouch (quiet)</div><div><kbd>Space</kbd> jump</div>
+          <div><kbd>Mouse</kbd> look</div><div><kbd>LMB</kbd> attack / fire</div>
+          <div><kbd>RMB</kbd> aim</div><div><kbd>R</kbd> reload</div>
+          <div><kbd>Hold E</kbd> search</div><div><kbd>1 2 3</kbd> weapons</div>
+          <div><kbd>Tab</kbd> backpack</div><div><kbd>F</kbd> flashlight</div>
+        </div>
+        <p class="hint">Gunshots are loud. Every zombie nearby will hear them.</p>
+      </div>
+    </div>
+
+    <div id="pause-screen" class="overlay hidden">
+      <div class="title-card small">
+        <h1>PAUSED</h1>
+        <button id="resume-btn">Click to resume</button>
+      </div>
+    </div>
+
+    <div id="death-screen" class="overlay hidden red">
+      <div class="title-card small">
+        <h1>YOU DIED</h1>
+        <p id="death-stats"></p>
+        <button id="respawn-btn">Try again</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

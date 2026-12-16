@@ -1,0 +1,486 @@
+import * as THREE from 'three';
+import type { Game } from '../Game';
+import { buildHumanoid, type Humanoid } from '../world/Models';
+import { clamp, damp, dampAngle, pick, rand } from '../core/math';
+
+type ZState = 'idle' | 'wander' | 'investigate' | 'chase' | 'dead';
+
+const SKINS = [0x7d8a6a, 0x8a8f78, 0x6f7d66, 0x9a9283, 0x7b7466, 0x86937a];
+const SHIRTS = [0x5a4a3a, 0x3d4a5c, 0x6b6b5a, 0x7a3a32, 0x4a5a4a, 0x8a7a5a, 0x3a3a3a, 0x5c4a6a, 0x9a9a8a];
+const PANTS = [0x2e3440, 0x4a3f33, 0x3b3b3b, 0x55503f, 0x2b3a4a];
+
+export interface ZombieHit { zombie: Zombie; dist: number; head: boolean; point: THREE.Vector3 }
+
+/** One walking corpse: senses, a small state machine, steering and pathfinding. */
+export class Zombie {
+  model: Humanoid;
+  pos = new THREE.Vector3();
+  vel = new THREE.Vector3();
+  yaw = Math.random() * Math.PI * 2;
+  maxHealth: number;
+  health: number;
+  state: ZState = 'idle';
+  speedMul = rand(0.85, 1.2);
+  awareness = 0;
+  seesPlayer = false;
+  target = new THREE.Vector3();
+  lastSeen = new THREE.Vector3();
+  home = new THREE.Vector3();
+  path: { x: number; z: number }[] | null = null;
+  pathIdx = 0;
+  repathT = 0;
+  directOk = true;
+  idleT = rand(0.5, 4);
+  senseT = Math.random() * 0.25;
+  lostT = 0;
+  attackCd = 0;
+  windup = -1;
+  staggerT = 0;
+  knock = new THREE.Vector3();
+  deadT = 0;
+  fallSign = -1;
+  phase = Math.random() * 10;
+  groanT = rand(3, 14);
+  hitFlash = 0;
+  stuckT = 0;
+  bloodDone = false;
+  gone = false;
+  readonly radius = 0.33;
+
+  constructor(at: THREE.Vector3) {
+    this.model = buildHumanoid({
+      skin: pick(SKINS), shirt: pick(SHIRTS), pants: pick(PANTS), shoes: 0x2a2420,
+      hair: Math.random() < 0.6 ? pick([0x2a2018, 0x4a3a2a, 0x6a6a6a, 0x1a1a1a]) : undefined,
+      zombie: true, torn: 0x4a1c16,
+    });
+    const s = rand(0.93, 1.07);
+    this.model.root.scale.setScalar(s);
+    this.maxHealth = this.health = Math.round(rand(70, 110));
+    this.pos.copy(at);
+    this.home.copy(at);
+    this.target.copy(at);
+  }
+
+  get alive() { return this.state !== 'dead'; }
+}
+
+/** Spawns, updates and senses for every zombie; also answers "did this bullet hit a zombie?". */
+export class ZombieManager {
+  zombies: Zombie[] = [];
+  population = 26;
+  kills = 0;
+  private respawnT = 10;
+  private tmp = new THREE.Vector3();
+  private tmp2 = new THREE.Vector3();
+
+  constructor(private game: Game) {}
+
+  spawn(at: THREE.Vector3): Zombie {
+    const z = new Zombie(at);
+    this.game.scene.add(z.model.root);
+    this.zombies.push(z);
+    z.model.root.position.copy(z.pos);
+    return z;
+  }
+
+  /** A spawn point away from the player, sometimes inside a building (guarding the loot). */
+  private spawnPoint(minDist: number, hidden: boolean): THREE.Vector3 | null {
+    const { world, player } = this.game;
+    for (let i = 0; i < 60; i++) {
+      let p: THREE.Vector3;
+      if (Math.random() < 0.3) {
+        const b = pick(world.buildings);
+        const x = rand(b.minX + 1, b.maxX - 1), z = rand(b.minZ + 1, b.maxZ - 1);
+        if (!world.nav.isFree(x, z)) continue;
+        p = new THREE.Vector3(x, 0, z);
+      } else p = world.randomFreePoint();
+      const d = p.distanceTo(player.pos);
+      if (d < minDist) continue;
+      if (hidden && d < 70 && world.col.clear2D(p.x, p.z, player.pos.x, player.pos.z, 1.5, 0, true)) continue;
+      return p;
+    }
+    return null;
+  }
+
+  spawnInitial() {
+    for (let i = 0; i < this.population; i++) {
+      const p = this.spawnPoint(38, false);
+      if (p) this.spawn(p);
+    }
+  }
+
+  /** Remove zombies near a point (used when the player respawns). */
+  clearAround(p: THREE.Vector3, r: number) {
+    for (const z of this.zombies) if (z.pos.distanceTo(p) < r) this.remove(z);
+    this.zombies = this.zombies.filter((z) => z.model.root.parent);
+  }
+
+  private remove(z: Zombie) {
+    this.game.scene.remove(z.model.root);
+    z.model.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose(); });
+    for (const m of z.model.allMats) m.dispose();
+  }
+
+  get aliveCount() { return this.zombies.filter((z) => z.alive).length; }
+
+  // ---------- senses ----------
+  hearNoise(pos: THREE.Vector3, radius: number, fromPlayer: boolean) {
+    const { col } = this.game.world;
+    for (const z of this.zombies) {
+      if (!z.alive) continue;
+      const d = Math.hypot(z.pos.x - pos.x, z.pos.z - pos.z);
+      if (d > radius) continue;
+      const eff = col.clear2D(z.pos.x, z.pos.z, pos.x, pos.z, 1.5, 0, true) ? radius : radius * 0.6; // walls muffle sound
+      if (d > eff) continue;
+      if (z.state === 'chase') {
+        if (fromPlayer && !z.seesPlayer) z.lastSeen.copy(pos);
+        continue;
+      }
+      z.awareness += 0.35 * (1 - d / eff) + 0.1;
+      if (fromPlayer && (d < eff * 0.35 || z.awareness >= 1)) {
+        this.startChase(z, pos);
+      } else {
+        z.state = 'investigate';
+        const spread = d * 0.15;
+        z.target.set(pos.x + rand(-spread, spread), 0, pos.z + rand(-spread, spread));
+        z.path = null;
+        z.repathT = 0;
+        z.idleT = rand(3, 6);
+      }
+    }
+  }
+
+  private startChase(z: Zombie, at: THREE.Vector3) {
+    if (z.state !== 'chase') {
+      this.game.sound.groan(z.pos, true);
+      z.groanT = rand(2, 4);
+    }
+    z.state = 'chase';
+    z.awareness = 1;
+    z.lostT = 0;
+    z.lastSeen.copy(at);
+    z.path = null;
+    z.repathT = 0;
+  }
+
+  private sense(z: Zombie, sdt: number) {
+    const { player, health, world } = this.game;
+    z.seesPlayer = false;
+    if (health.dead) { if (z.state === 'chase') z.lostT += sdt; return; }
+    const dx = player.pos.x - z.pos.x, dz = player.pos.z - z.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 45) {
+      let range = player.crouching ? 9 : 20;
+      if (player.flashlightOn) range = 32;
+      const fwdX = Math.sin(z.yaw), fwdZ = Math.cos(z.yaw);
+      const cos = d > 0.01 ? (fwdX * dx + fwdZ * dz) / d : 1;
+      const inFov = cos > 0.5 || d < 2.5 || (z.state === 'chase' && cos > -0.2);
+      if (d < range && inFov) {
+        const h = player.crouching ? 1.0 : 1.5;
+        z.seesPlayer = world.col.clear2D(z.pos.x, z.pos.z, player.pos.x, player.pos.z, h);
+      }
+      if (z.seesPlayer) {
+        z.lastSeen.copy(player.pos);
+        if (z.state !== 'chase') {
+          const gain = (d < 6 ? 3 : 0.5 + 1.6 * (1 - d / range)) * (player.crouching ? 0.6 : 1);
+          z.awareness += sdt * gain;
+          if (z.awareness >= 1 || d < 3.5) this.startChase(z, player.pos);
+          else if (z.state !== 'investigate' && z.awareness > 0.35) {
+            // turn toward the half-seen movement
+            z.state = 'investigate';
+            z.target.copy(player.pos);
+            z.path = null;
+            z.idleT = rand(2, 4);
+          }
+        } else z.lostT = 0;
+      }
+    }
+    if (!z.seesPlayer) {
+      if (z.state === 'chase') {
+        z.lostT += sdt;
+        if (z.lostT > 7) {
+          z.state = 'investigate';
+          z.target.copy(z.lastSeen);
+          z.awareness = 0.5;
+          z.idleT = rand(3, 6);
+        }
+      } else z.awareness = Math.max(0, z.awareness - sdt * 0.12);
+    }
+    // refresh "can I walk straight there?"
+    const t = z.state === 'chase' ? (z.seesPlayer ? player.pos : z.lastSeen) : z.target;
+    z.directOk = Math.hypot(t.x - z.pos.x, t.z - z.pos.z) < 1 || world.col.clear2D(z.pos.x, z.pos.z, t.x, t.z, 0.6, 0.3);
+  }
+
+  // ---------- combat hooks ----------
+  raycast(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): ZombieHit | null {
+    let best: ZombieHit | null = null;
+    const c = this.tmp;
+    const test = (cx: number, cy: number, cz: number, r: number): number => {
+      const ox = origin.x - cx, oy = origin.y - cy, oz = origin.z - cz;
+      const b = ox * dir.x + oy * dir.y + oz * dir.z;
+      const cc = ox * ox + oy * oy + oz * oz - r * r;
+      const disc = b * b - cc;
+      if (disc < 0) return -1;
+      const t = -b - Math.sqrt(disc);
+      return t >= 0 ? t : -1;
+    };
+    for (const z of this.zombies) {
+      if (!z.alive) continue;
+      if (z.pos.distanceToSquared(origin) > (maxDist + 2) ** 2) continue;
+      const s = z.model.root.scale.x;
+      z.model.head.localToWorld(c.set(0, 0.2, 0.01));
+      let t = test(c.x, c.y, c.z, 0.19 * s);
+      let head = t >= 0;
+      if (t < 0) {
+        // body: chest and torso spheres follow the torso lean; legs are spheres at the hips/knees
+        for (const [ly, r] of [[0.45, 0.3], [0.15, 0.28]] as [number, number][]) {
+          z.model.torso.localToWorld(c.set(0, ly, 0));
+          const tt = test(c.x, c.y, c.z, r * s);
+          if (tt >= 0 && (t < 0 || tt < t)) t = tt;
+        }
+        for (const ly of [0.3, 0.65]) {
+          const tt = test(z.pos.x, z.pos.y + ly * s, z.pos.z, 0.24 * s);
+          if (tt >= 0 && (t < 0 || tt < t)) t = tt;
+        }
+        head = false;
+      }
+      if (t >= 0 && t <= maxDist && (!best || t < best.dist)) {
+        best = { zombie: z, dist: t, head, point: origin.clone().addScaledVector(dir, t) };
+      }
+    }
+    return best;
+  }
+
+  /** Apply damage. dir = direction of the hit (for knockback / falling). */
+  damage(z: Zombie, amount: number, dir: THREE.Vector3, knockback: number) {
+    if (!z.alive) return;
+    z.health -= amount;
+    z.hitFlash = 1;
+    if (z.health <= 0) {
+      z.state = 'dead';
+      z.deadT = 0;
+      // fall away from the hit: compare hit direction with facing
+      const fwdX = Math.sin(z.yaw), fwdZ = Math.cos(z.yaw);
+      z.fallSign = fwdX * dir.x + fwdZ * dir.z > 0 ? 1 : -1;
+      this.kills++;
+      this.game.onZombieKilled(z);
+      return;
+    }
+    z.staggerT = 0.18 + knockback * 0.18;
+    z.knock.set(dir.x, 0, dir.z).normalize().multiplyScalar(knockback * 3);
+    z.windup = -1;
+    // getting hurt makes them hunt you
+    this.startChase(z, this.game.player.pos);
+  }
+
+  // ---------- update ----------
+  update(dt: number) {
+    const { player, health, world, sound } = this.game;
+    for (const z of this.zombies) {
+      if (!z.alive) { this.updateDead(z, dt); continue; }
+
+      z.senseT -= dt;
+      if (z.senseT <= 0) { this.sense(z, 0.25); z.senseT = 0.22 + Math.random() * 0.06; }
+      z.attackCd -= dt;
+      z.repathT -= dt;
+      z.hitFlash = Math.max(0, z.hitFlash - dt * 5);
+      z.groanT -= dt;
+      if (z.groanT <= 0) {
+        sound.groan(z.pos, z.state === 'chase');
+        z.groanT = z.state === 'chase' ? rand(2.5, 5) : rand(7, 16);
+      }
+
+      let speed = 0;
+      let tx = z.target.x, tz = z.target.z;
+      if (z.staggerT > 0) {
+        z.staggerT -= dt;
+        z.pos.addScaledVector(z.knock, dt);
+        z.knock.multiplyScalar(Math.max(0, 1 - dt * 6));
+        world.col.resolve(z.pos, z.radius, 1.8, 0.3);
+        z.vel.set(0, 0, 0);
+      } else {
+        switch (z.state) {
+          case 'idle':
+            z.idleT -= dt;
+            if (z.idleT <= 0) {
+              for (let i = 0; i < 10; i++) {
+                const x = z.home.x + rand(-14, 14), zz = z.home.z + rand(-14, 14);
+                if (world.nav.isFree(x, zz)) { z.target.set(x, 0, zz); z.state = 'wander'; z.path = null; z.repathT = 0; break; }
+              }
+              z.idleT = rand(1, 3);
+            }
+            break;
+          case 'wander':
+            speed = 0.75;
+            if (Math.hypot(tx - z.pos.x, tz - z.pos.z) < 0.8) { z.state = 'idle'; z.idleT = rand(2, 7); speed = 0; }
+            break;
+          case 'investigate':
+            speed = 1.3;
+            if (Math.hypot(tx - z.pos.x, tz - z.pos.z) < 1.0) {
+              speed = 0;
+              z.idleT -= dt; // look around for a bit
+              z.yaw += Math.sin(this.game.time * 1.3 + z.phase) * dt * 0.8;
+              if (z.idleT <= 0) { z.state = 'idle'; z.idleT = rand(1, 3); z.home.copy(z.pos); }
+            }
+            break;
+          case 'chase': {
+            const t = z.seesPlayer ? player.pos : z.lastSeen;
+            tx = t.x; tz = t.z;
+            const d = Math.hypot(tx - z.pos.x, tz - z.pos.z);
+            speed = 3.4 * z.speedMul;
+            const pd = Math.hypot(player.pos.x - z.pos.x, player.pos.z - z.pos.z);
+            const dy = Math.abs(player.pos.y - z.pos.y);
+            if (z.windup >= 0) {
+              speed = 0.4;
+              z.windup += dt;
+              if (z.windup >= 0.5) {
+                const facing = Math.cos(Math.atan2(player.pos.x - z.pos.x, player.pos.z - z.pos.z) - z.yaw);
+                if (!health.dead && pd < 1.95 && dy < 1.7 && facing > 0.3) {
+                  health.damage(Math.round(rand(8, 13)));
+                  this.game.effects.blood(this.tmp2.set(player.pos.x, player.pos.y + 1.2, player.pos.z), this.tmp.set(player.pos.x - z.pos.x, 0, player.pos.z - z.pos.z).normalize(), 6);
+                }
+                z.windup = -1;
+                z.attackCd = rand(1.3, 1.8);
+              }
+            } else if (z.seesPlayer && pd < 1.45 && dy < 1.7 && z.attackCd <= 0 && !health.dead) {
+              z.windup = 0;
+            } else if (!z.seesPlayer && d < 1.0) speed = 0;
+            if (pd < 1.0) speed = Math.min(speed, 0.3);
+            break;
+          }
+        }
+        if (speed > 0) this.steer(z, tx, tz, speed, dt);
+        else {
+          z.vel.x = damp(z.vel.x, 0, 8, dt);
+          z.vel.z = damp(z.vel.z, 0, 8, dt);
+        }
+        z.pos.addScaledVector(z.vel, dt);
+        world.col.resolve(z.pos, z.radius, 1.8, 0.3);
+      }
+      z.pos.y = world.col.groundAt(z.pos.x, z.pos.z, 0.2, z.pos.y, 0.3);
+      if (z.state === 'chase' && (z.seesPlayer || z.windup >= 0)) {
+        z.yaw = dampAngle(z.yaw, Math.atan2(player.pos.x - z.pos.x, player.pos.z - z.pos.z), 8, dt);
+      } else if (z.vel.lengthSq() > 0.05) {
+        z.yaw = dampAngle(z.yaw, Math.atan2(z.vel.x, z.vel.z), 5, dt);
+      }
+      this.animate(z, dt);
+    }
+    if (this.zombies.some((z) => z.gone)) this.zombies = this.zombies.filter((z) => !z.gone);
+    this.separate();
+
+    // keep the town populated
+    this.respawnT -= dt;
+    if (this.respawnT <= 0) {
+      this.respawnT = 8;
+      if (this.aliveCount < this.population) {
+        const p = this.spawnPoint(55, true);
+        if (p) this.spawn(p);
+      }
+    }
+  }
+
+  private steer(z: Zombie, tx: number, tz: number, speed: number, dt: number) {
+    const { nav } = this.game.world;
+    let wx = tx, wz = tz;
+    if (!z.directOk) {
+      const goalMoved = !z.path || (() => { const last = z.path![z.path!.length - 1]; return Math.hypot(last.x - tx, last.z - tz) > 2; })();
+      if (z.repathT <= 0 && (goalMoved || z.stuckT > 1)) {
+        z.path = nav.findPath(z.pos.x, z.pos.z, tx, tz);
+        z.pathIdx = 0;
+        z.repathT = rand(0.6, 1.2);
+        z.stuckT = 0;
+      }
+      if (z.path) {
+        while (z.pathIdx < z.path.length - 1 && Math.hypot(z.path[z.pathIdx].x - z.pos.x, z.path[z.pathIdx].z - z.pos.z) < 0.7) z.pathIdx++;
+        const wp = z.path[Math.min(z.pathIdx, z.path.length - 1)];
+        wx = wp.x; wz = wp.z;
+      }
+    } else z.path = null;
+    let dx = wx - z.pos.x, dz = wz - z.pos.z;
+    const l = Math.hypot(dx, dz);
+    if (l > 0.001) { dx /= l; dz /= l; }
+    z.vel.x = damp(z.vel.x, dx * speed, 6, dt);
+    z.vel.z = damp(z.vel.z, dz * speed, 6, dt);
+    // stuck detection (e.g. wandering into a corner)
+    if (z.vel.length() < speed * 0.25) z.stuckT += dt; else z.stuckT = Math.max(0, z.stuckT - dt);
+    if (z.stuckT > 2.5 && z.state === 'wander') { z.state = 'idle'; z.idleT = 0.5; z.stuckT = 0; }
+  }
+
+  private separate() {
+    const zs = this.zombies;
+    for (let i = 0; i < zs.length; i++) {
+      const a = zs[i];
+      if (!a.alive) continue;
+      for (let j = i + 1; j < zs.length; j++) {
+        const b = zs[j];
+        if (!b.alive) continue;
+        const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
+        const d2 = dx * dx + dz * dz;
+        const min = 0.7;
+        if (d2 < min * min && d2 > 1e-6) {
+          const d = Math.sqrt(d2), push = (min - d) / 2;
+          a.pos.x -= (dx / d) * push; a.pos.z -= (dz / d) * push;
+          b.pos.x += (dx / d) * push; b.pos.z += (dz / d) * push;
+        }
+      }
+      // don't walk through the player
+      const p = this.game.player.pos;
+      const dx = a.pos.x - p.x, dz = a.pos.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.68 && d > 1e-4 && Math.abs(a.pos.y - p.y) < 1.5) {
+        a.pos.x = p.x + (dx / d) * 0.68;
+        a.pos.z = p.z + (dz / d) * 0.68;
+      }
+    }
+  }
+
+  private animate(z: Zombie, dt: number) {
+    const m = z.model;
+    m.root.position.copy(z.pos);
+    m.root.rotation.set(0, z.yaw, 0);
+    const spd = Math.hypot(z.vel.x, z.vel.z);
+    const chasing = z.state === 'chase';
+    z.phase += spd * dt * (chasing ? 2.6 : 3.4);
+    const amp = Math.min(1, spd / 1.5) * (chasing ? 0.7 : 0.4);
+    const s = Math.sin(z.phase);
+    m.legL.rotation.x = s * amp;
+    m.legR.rotation.x = -s * amp;
+    m.body.position.y = Math.abs(Math.cos(z.phase)) * 0.05 * Math.min(1, spd);
+    let reach = chasing ? -1.55 : z.state === 'idle' ? -0.35 : -1.2;
+    const sway = Math.sin(this.game.time * 2 + z.phase) * 0.12;
+    let lean = chasing ? 0.38 : 0.22;
+    if (z.windup >= 0) {
+      const t = z.windup / 0.5;
+      reach = t < 0.6 ? THREE.MathUtils.lerp(-1.5, -2.6, t / 0.6) : THREE.MathUtils.lerp(-2.6, -0.8, (t - 0.6) / 0.4);
+      lean = t < 0.6 ? 0.1 : 0.55;
+    }
+    if (z.staggerT > 0) lean = -0.35;
+    m.armL.rotation.set(reach + sway, 0, -0.08);
+    m.armR.rotation.set(reach * 0.92 - sway, 0, 0.08);
+    m.torso.rotation.x = damp(m.torso.rotation.x, lean, 10, dt);
+    m.torso.rotation.z = Math.sin(z.phase * 0.5) * 0.06;
+    m.head.rotation.set(0.15, 0, 0.25 + sway);
+    const flash = z.hitFlash;
+    for (const mat of m.skinMats) mat.emissive.setRGB(flash * 0.6, 0, 0);
+  }
+
+  private updateDead(z: Zombie, dt: number) {
+    z.deadT += dt;
+    const m = z.model;
+    const t = clamp(z.deadT / 0.55, 0, 1);
+    const e = t * t;
+    m.root.rotation.x = z.fallSign * e * (Math.PI / 2);
+    m.root.position.y = z.pos.y + 0.13 * e;
+    for (const mat of m.skinMats) mat.emissive.setRGB(0, 0, 0);
+    if (!z.bloodDone && z.deadT > 0.6) {
+      z.bloodDone = true;
+      const fx = Math.sin(z.yaw) * z.fallSign * 0.8, fz = Math.cos(z.yaw) * z.fallSign * 0.8;
+      this.game.effects.bloodPool(z.pos.x + fx, z.pos.z + fz, rand(0.6, 1.0));
+    }
+    if (z.deadT > 30) m.root.position.y -= dt * 0.3; // sink away
+    if (z.deadT > 36 && !z.gone) {
+      this.remove(z);
+      z.gone = true;
+    }
+  }
+}
