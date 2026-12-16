@@ -79,7 +79,7 @@ export class PlayerController {
 
     // --- intent ---
     let fx = 0, fz = 0;
-    if (alive && !this.game.uiOpen) {
+    if (alive && !this.game.uiOpen && !this.game.interact.sleeping) {
       const f = (input.down('KeyW') ? 1 : 0) - (input.down('KeyS') ? 1 : 0);
       const s = (input.down('KeyD') ? 1 : 0) - (input.down('KeyA') ? 1 : 0);
       const my = cam.moveYaw;
@@ -96,11 +96,12 @@ export class PlayerController {
     const moving = fx !== 0 || fz !== 0;
     const aiming = combat.isAiming;
     const loadRatio = inv.weight / inv.capacity;
-    const wantSprint = alive && moving && input.down('ShiftLeft') && !this.crouching && !aiming && !health.exhausted;
+    const wantSprint = alive && moving && input.down('ShiftLeft') && !this.crouching && !aiming && !health.exhausted && !health.sprained;
     this.sprinting = wantSprint && health.stamina > 0;
     if (this.sprinting && this.crouching) this.crouching = false;
     let maxSpeed = this.crouching ? 1.9 : aiming ? 2.6 : this.sprinting ? 6.4 : 3.7;
     if (loadRatio > 0.85) maxSpeed *= 0.85;
+    if (health.sprained) maxSpeed *= 0.7;
     if (this.sprinting) health.drain(17, dt);
 
     // --- horizontal velocity ---
@@ -124,6 +125,7 @@ export class PlayerController {
       if (this.pos.y <= ground) {
         this.pos.y = ground;
         if (this.vy < -6) { this.game.sound.footstep(0.6); this.game.noise(this.pos, 7, true); }
+        health.landed(-this.vy);
         this.vy = 0;
         this.grounded = true;
       }

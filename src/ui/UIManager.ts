@@ -4,6 +4,11 @@ import { CONTAINERS } from '../data/loot';
 import type { Container } from '../world/World';
 import type { InvEntry } from '../systems/InventorySystem';
 import { MAP_SIZE } from '../world/World';
+import { STATION_NAME, type Recipe, type CraftStation } from '../data/recipes';
+
+type InvTab = 'bag' | 'craft' | 'status';
+const FILTERS: [string, string][] = [['all', 'All'], ['weapons', 'Weapons'], ['ammo', 'Ammo'], ['medical', 'Medical'], ['food', 'Food & drink'], ['material', 'Materials'], ['gear', 'Gear']];
+const usable = (d: ItemDef) => !!(d.heal || d.staminaBoost || d.food || d.water || d.rest || d.stopsBleeding || d.fixesSprain || (d.infection && d.infection < 0) || d.repair);
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -23,13 +28,20 @@ export class UIManager {
   private lastPlace: string | null = '';
   private mapCtx: CanvasRenderingContext2D;
   private mapFrame = 0;
+  private condFrame = 0;
   lootContainer: Container | null = null;
+  invTab: InvTab = 'bag';
+  private invFilter = 'all';
 
   constructor(private game: Game) {
     this.mapCtx = $<HTMLCanvasElement>('minimap').getContext('2d')!;
     $('loot-take-all').addEventListener('click', () => this.takeAll());
     $('loot-close').addEventListener('click', () => game.closePanels());
     $('inv-close').addEventListener('click', () => game.closePanels());
+    document.querySelectorAll<HTMLButtonElement>('#inv-panel [data-tab]').forEach((b) => b.addEventListener('click', () => {
+      this.invTab = b.dataset.tab as InvTab;
+      this.renderInventory();
+    }));
   }
 
   showHud(v: boolean) { $('hud').classList.toggle('hidden', !v); }
@@ -61,6 +73,9 @@ export class UIManager {
     setTimeout(() => el.remove(), 4000);
   }
 
+  /** Black screen fade (0..1), used for sleeping. */
+  fade(v: number) { $('fade').style.opacity = String(v); }
+
   hitmarker(head: boolean, kill: boolean) {
     const h = $('hitmarker');
     h.classList.toggle('head', head || kill);
@@ -83,6 +98,20 @@ export class UIManager {
     (document.querySelector('#vitals .noise .fill') as HTMLElement).style.width = `${noisePct}%`;
     $('noise-val').textContent = player.noise > 12 ? 'Loud' : player.noise > 4 ? 'Audible' : player.noise > 0.5 ? 'Soft' : 'Quiet';
     $('weight-val').textContent = `${inv.weight.toFixed(1)} / ${inv.capacity} kg`;
+    for (const [id, v] of [['need-food', health.food], ['need-water', health.water], ['need-rest', health.rest]] as [string, number][]) {
+      const el = $(id);
+      (el.querySelector('.fill') as HTMLElement).style.width = `${v}%`;
+      el.classList.toggle('low', v < 25 && v >= 8);
+      el.classList.toggle('crit', v < 8);
+    }
+    if (++this.condFrame % 10 === 0) {
+      const html = health.conditions().map((c) => `<span class="${c.tone}">${c.label}</span>`).join('');
+      const ce = $('conditions');
+      if (ce.dataset.v !== html) { ce.innerHTML = html; ce.dataset.v = html; }
+      const ck = $('clock');
+      ck.textContent = (g.day.isNight ? '☾ ' : '☀ ') + g.day.label;
+      ck.classList.toggle('night', g.day.isNight);
+    }
     $('stance').textContent = player.crouching ? 'Crouched' : player.sprinting ? 'Sprinting' : '';
 
     // weapon panel
@@ -116,7 +145,7 @@ export class UIManager {
     ch.style.opacity = g.uiOpen || health.dead ? '0' : combat.holdingGun ? '1' : '0.5';
 
     // prompts / progress
-    const prompt = loot.prompt();
+    const prompt = loot.prompt() ?? g.interact.prompt();
     const pe = $('prompt');
     if (prompt !== pe.dataset.v) { pe.innerHTML = prompt ?? ''; pe.dataset.v = prompt ?? ''; }
     const se = $('search');
@@ -166,6 +195,12 @@ export class UIManager {
       const [x0, z0] = toMap(b.minX, b.minZ);
       ctx.fillStyle = b.kind === 'police' ? '#3d5a80' : b.kind === 'medical' ? '#8a4b4b' : b.kind === 'hardware' ? '#7a6340' : b.kind === 'gas_station' ? '#7a6a3a' : '#5a5a52';
       ctx.fillRect(x0, z0, (b.maxX - b.minX) * scale, (b.maxZ - b.minZ) * scale);
+    }
+    // your camp
+    {
+      const [x, z] = toMap(g.world.camp.x, g.world.camp.z);
+      ctx.fillStyle = '#ff9a3a';
+      ctx.beginPath(); ctx.moveTo(x, z - 6); ctx.lineTo(x + 5, z + 4); ctx.lineTo(x - 5, z + 4); ctx.closePath(); ctx.fill();
     }
     // nearby unsearched containers you've walked close to are hinted as dots
     for (const c of g.world.containers) {
@@ -262,13 +297,38 @@ export class UIManager {
   closeInventory() { $('inv-panel').classList.add('hidden'); }
 
   renderInventory() {
+    if ($('inv-panel').classList.contains('hidden')) return;
+    document.querySelectorAll<HTMLButtonElement>('#inv-panel [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === this.invTab));
+    const inv = this.game.inv;
+    const pct = Math.min(100, (inv.weight / inv.capacity) * 100);
+    const fill = $('inv-weight-fill');
+    fill.style.width = `${pct}%`;
+    fill.classList.toggle('heavy', pct > 85);
+    $('inv-weight-text').textContent = `${inv.weight.toFixed(1)} / ${inv.capacity} kg${pct > 85 ? ' · heavy (slower)' : ''}`;
+    $('inv-filters').innerHTML = '';
+    $('inv-desc').textContent = 'Hover an item for details.';
+    if (this.invTab === 'craft') this.renderCrafting();
+    else if (this.invTab === 'status') this.renderStatus();
+    else this.renderBag();
+  }
+
+  private renderBag() {
     const g = this.game;
     const inv = g.inv;
-    if ($('inv-panel').classList.contains('hidden')) return;
+    const fl = $('inv-filters');
+    for (const [id, label] of FILTERS) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.classList.toggle('on', this.invFilter === id);
+      b.addEventListener('click', () => { this.invFilter = id; this.renderInventory(); });
+      fl.appendChild(b);
+    }
+    const match = (d: ItemDef) => this.invFilter === 'all' || (this.invFilter === 'weapons' ? !!d.weapon : d.category === this.invFilter);
     const list = $('inv-list');
     list.innerHTML = '';
-    const rows = inv.sorted();
-    if (!rows.length) list.innerHTML = '<div class="empty">Your backpack is empty.</div>';
+    const all = inv.sorted();
+    const rows = all.filter((r) => match(r.def));
+    if (!rows.length) list.innerHTML = `<div class="empty">${all.length ? 'Nothing of that kind.' : 'Your backpack is empty.'}</div>`;
     for (const { entry, def } of rows) {
       const btns: string[] = [];
       let tag = '';
@@ -277,7 +337,7 @@ export class UIManager {
         if (equipped) tag = 'Equipped';
         else btns.push('<button data-a="equip">Equip</button>');
       }
-      if (def.heal || def.staminaBoost) btns.push('<button data-a="use">Use</button>');
+      if (usable(def)) btns.push(`<button data-a="use">${def.category === 'food' ? (def.water && !def.food ? 'Drink' : 'Eat') : 'Use'}</button>`);
       if (def.carryBonus) {
         if (inv.equippedPack === def.id) tag = 'Worn';
         else btns.push('<button data-a="wear">Wear</button>');
@@ -290,12 +350,63 @@ export class UIManager {
       row.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => this.invAction(entry, b.dataset.a!)));
       list.appendChild(row);
     }
-    const pct = Math.min(100, (inv.weight / inv.capacity) * 100);
-    const fill = $('inv-weight-fill');
-    fill.style.width = `${pct}%`;
-    fill.classList.toggle('heavy', pct > 85);
-    $('inv-weight-text').textContent = `${inv.weight.toFixed(1)} / ${inv.capacity} kg${pct > 85 ? ' · heavy (slower)' : ''}`;
-    $('inv-sub').textContent = `${rows.length} item stacks`;
+    $('inv-sub').textContent = `${all.length} item stacks`;
+  }
+
+  private renderCrafting() {
+    const g = this.game;
+    const list = $('inv-list');
+    list.innerHTML = '';
+    const here: CraftStation[] = ['hand', 'workbench', 'campfire'];
+    const atStation = here.filter((s) => s !== 'hand' && g.interact.canUseStation(s));
+    $('inv-sub').textContent = atStation.length ? `At the ${atStation.map((s) => STATION_NAME[s].toLowerCase()).join(' and ')}` : 'Workbench and campfire recipes need you at your camp';
+    for (const st of here) {
+      const usableHere = g.interact.canUseStation(st);
+      const h = document.createElement('div');
+      h.className = 'section-h';
+      h.textContent = STATION_NAME[st] + (usableHere ? '' : ' · go to your camp');
+      list.appendChild(h);
+      for (const r of g.interact.recipesFor(st)) list.appendChild(this.recipeRow(r, usableHere));
+    }
+  }
+
+  private recipeRow(r: Recipe, stationOk: boolean): HTMLElement {
+    const g = this.game;
+    const def = item(r.output);
+    const n = g.interact.craftable(r);
+    const row = document.createElement('div');
+    row.className = 'item recipe' + (stationOk && n > 0 ? '' : ' locked');
+    const col = RARITY_COLOR[def.rarity];
+    const needs = r.inputs.map((i) => {
+      const have = g.inv.count(i.id);
+      return `<b class="${have >= i.qty ? '' : 'miss'}">${i.qty}× ${item(i.id).name} (${have})</b>`;
+    }).join(' · ');
+    row.innerHTML = `<div class="rar" style="background:${col}"></div>
+      <div class="nm"><span style="color:${col}">${r.label ?? def.name}</span>${r.qty > 1 ? ` <span class="tagline">×${r.qty}</span>` : ''}
+        <small class="need-list">${needs}</small></div>
+      <button ${stationOk && n > 0 ? '' : 'disabled'}>Craft</button>`;
+    row.addEventListener('mouseenter', () => { $('inv-desc').textContent = def.desc; });
+    row.querySelector('button')!.addEventListener('click', () => { if (g.interact.craft(r)) this.renderInventory(); });
+    return row;
+  }
+
+  private renderStatus() {
+    const g = this.game;
+    const h = g.health;
+    const list = $('inv-list');
+    $('inv-sub').textContent = g.day.label;
+    const bar = (label: string, v: number, color: string, text = `${Math.round(v)}%`) =>
+      `<span>${label}</span><div class="bar"><div class="fill" style="width:${v}%;background:${color}"></div></div><span class="v">${text}</span>`;
+    const conds = h.conditions();
+    list.innerHTML = `<div class="section-h">Body</div><div class="status-grid">
+        ${bar('Health', h.health, '#d1493f', `${Math.ceil(h.health)}`)}
+        ${bar('Food', h.food, '#8fae6a')}${bar('Water', h.water, '#5fa8d3')}${bar('Rest', h.rest, '#a08fd8')}
+        ${bar('Infection', h.infection, '#b5a33a')}
+      </div>
+      <div class="section-h">Conditions</div>
+      ${conds.length ? conds.map((c) => `<div class="cond ${c.tone}">${c.label}<small>${c.hint}</small></div>`).join('') : '<div class="empty">You feel fine.</div>'}
+      <div class="section-h">Tips</div>
+      <div class="cond">Your camp is the orange triangle on the minimap.<small>Sleep at the bedroll, cook and boil water at the campfire, craft at the workbench.</small></div>`;
   }
 
   private invAction(entry: InvEntry, action: string) {

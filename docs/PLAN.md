@@ -70,7 +70,7 @@ Later, optional upgrades: hand-made low-poly models (Blender, exported as `.glb`
 | Phase | Content |
 |---|---|
 | **1. Core prototype** ✅ | Explorable town with searchable buildings. Third-person character (walk, sprint, crouch, jump, interact). Follow camera. Basic zombies that see, hear, chase and attack. Melee and gun combat. Location-based loot with rarity. Basic inventory with weight. HUD |
-| **2. Survival and crafting** | Hunger, thirst, fatigue, injuries. Full inventory screen. Crafting recipes and workbench. Day/night cycle |
+| **2. Survival and crafting** ✅ | Hunger, thirst, fatigue, injuries. Full inventory screen. Crafting recipes and workbench. Day/night cycle |
 | **3. Bunker building** | Home bunker area. Place and remove structures. Material costs. Structure health and repair. Doors and barricades zombies have to break |
 | **4. Defenses and power** | Generators and fuel. Power grid with load limits. Electric fences, lights, CCTV monitors, turrets with ammo and maintenance. Failures, blackouts |
 | **5. Waves and zombie types** | WaveDirector with warning signs. Runners, brutes, crawlers, screamers, armoured zombies. Zombies attack structures |
@@ -143,3 +143,15 @@ Rules from the reference spec:
 - Speed: on integrated laptop graphics a frame takes about 40 ms on High. The game steps graphics down automatically the first time if it runs slowly. P cycles Low / Medium / High.
 
 **Views.** V switches between behind the shoulder (default) and overhead. In overhead, north is always up, WASD moves relative to the screen, and you aim with the mouse cursor (hold right mouse to steady your aim). Esc pauses. The choice is remembered.
+
+---
+
+## 10. Phase 2: what was built
+
+- **Needs:** food, water and rest drain over time. One in-game hour is one real minute, so a full day lasts 24 minutes and you start on Day 1 at 08:00. Low food or water slows stamina recovery; at zero you lose health. Low rest caps your stamina (70, then 40). Sprinting makes you thirsty twice as fast.
+- **Injuries:** zombie hits can cause **bleeding** (health drains until bandaged, stops on its own after 90 s), a **sprained ankle** (30% slower, no sprinting, heals in about 4 h or with a splint) and **infection** from bites. Infection also comes from raw meat and dirty water. It grows slowly, turns into a fever at 50 (slow stamina), and drains health at 100. Antibiotics and disinfectant treat it. Hard falls can also sprain.
+- **Survivor camp** north of the spawn point (orange triangle on the minimap): a workbench, a campfire and a bedroll. Sleep at the bedroll (not with zombies hunting nearby, and not while bleeding): time jumps to morning or until you're rested.
+- **Crafting:** 11 recipes. By hand: rag bandages, splints. Workbench: spiked bat, lead pipe, repair kit, small backpack, pistol, shotgun and rifle ammo. Campfire: boil dirty water, cook raw meat.
+- **Backpack window (Tab)** now has three tabs: Backpack (with category filters), Crafting and Status (needs, infection and every condition with how to treat it).
+- **Day and night:** the sun crosses the sky, with warm dawn and dusk and dark moonlit nights. At night zombies see less of you, unless your flashlight is on (then they see you from 40 m). There are more of them, and they move 15% faster.
+- New items: chips, soda, coffee, raw and cooked meat, dirty water, rag bandage, splint, disinfectant, antibiotics, spiked bat, repair kit.

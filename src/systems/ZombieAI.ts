@@ -171,8 +171,10 @@ export class ZombieManager {
     const dx = player.pos.x - z.pos.x, dz = player.pos.z - z.pos.z;
     const d = Math.hypot(dx, dz);
     if (d < 45) {
-      let range = player.crouching ? 9 : 20;
-      if (player.flashlightOn) range = 32;
+      // darkness hides you, unless your flashlight gives you away
+      const night = this.game.day.isNight;
+      let range = player.crouching ? (night ? 5 : 9) : (night ? 11 : 20);
+      if (player.flashlightOn) range = night ? 40 : 32;
       const fwdX = Math.sin(z.yaw), fwdZ = Math.cos(z.yaw);
       const cos = d > 0.01 ? (fwdX * dx + fwdZ * dz) / d : 1;
       const inFov = cos > 0.5 || d < 2.5 || (z.state === 'chase' && cos > -0.2);
@@ -334,7 +336,7 @@ export class ZombieManager {
             const t = z.seesPlayer ? player.pos : z.lastSeen;
             tx = t.x; tz = t.z;
             const d = Math.hypot(tx - z.pos.x, tz - z.pos.z);
-            speed = 3.4 * z.speedMul;
+            speed = 3.4 * z.speedMul * (this.game.day.isNight ? 1.15 : 1);
             const pd = Math.hypot(player.pos.x - z.pos.x, player.pos.z - z.pos.z);
             const dy = Math.abs(player.pos.y - z.pos.y);
             if (z.windup >= 0) {
@@ -343,7 +345,7 @@ export class ZombieManager {
               if (z.windup >= 0.5) {
                 const facing = Math.cos(Math.atan2(player.pos.x - z.pos.x, player.pos.z - z.pos.z) - z.yaw);
                 if (!health.dead && pd < 1.95 && dy < 1.7 && facing > 0.3) {
-                  health.damage(Math.round(rand(8, 13)));
+                  health.zombieHit(Math.round(rand(8, 13)));
                   this.game.effects.blood(this.tmp2.set(player.pos.x, player.pos.y + 1.2, player.pos.z), this.tmp.set(player.pos.x - z.pos.x, 0, player.pos.z - z.pos.z).normalize(), 6);
                 }
                 z.windup = -1;
@@ -378,8 +380,9 @@ export class ZombieManager {
     // keep the town populated
     this.respawnT -= dt;
     if (this.respawnT <= 0) {
-      this.respawnT = 8;
-      if (this.aliveCount < this.population) {
+      this.respawnT = this.game.day.isNight ? 5 : 8;
+      // more of them roam at night
+      if (this.aliveCount < this.population * (this.game.day.isNight ? 1.4 : 1)) {
         const p = this.spawnPoint(55, true);
         if (p) this.spawn(p);
       }

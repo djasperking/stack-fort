@@ -19,10 +19,16 @@
       <div id="toast"></div>
       <div id="feed"></div>
 
+      <div id="conditions"></div>
       <div id="vitals">
         <div class="row"><span class="ico">✚</span><div class="bar health"><div class="fill"></div></div><span class="val" id="hp-val"></span></div>
         <div class="row"><span class="ico">⚡</span><div class="bar stamina"><div class="fill"></div></div><span class="val" id="st-val"></span></div>
         <div class="row small"><span class="ico">◉</span><div class="bar noise"><div class="fill"></div></div><span class="val" id="noise-val">Quiet</span></div>
+        <div class="needs">
+          <div class="need" id="need-food" title="Food"><span>🍖</span><div class="bar"><div class="fill"></div></div></div>
+          <div class="need" id="need-water" title="Water"><span>💧</span><div class="bar"><div class="fill"></div></div></div>
+          <div class="need" id="need-rest" title="Rest"><span>☾</span><div class="bar"><div class="fill"></div></div></div>
+        </div>
         <div class="row small"><span class="ico">⚖</span><span class="val wide" id="weight-val"></span><span class="tag" id="stance"></span></div>
       </div>
 
@@ -33,6 +39,7 @@
       </div>
 
       <div id="minimap-wrap"><canvas id="minimap" width="200" height="200"></canvas><div class="n">N</div></div>
+      <div id="clock"></div>
       <div id="stats-line"></div>
     </div>
 
@@ -46,8 +53,12 @@
     </div>
 
     <div id="inv-panel" class="panel wide hidden">
-      <div class="panel-head"><h2>Backpack</h2><span class="sub" id="inv-sub"></span></div>
+      <div class="panel-head tabs">
+        <button data-tab="bag">Backpack</button><button data-tab="craft">Crafting</button><button data-tab="status">Status</button>
+        <span class="sub" id="inv-sub"></span>
+      </div>
       <div class="weightbar"><div class="fill" id="inv-weight-fill"></div><span id="inv-weight-text"></span></div>
+      <div id="inv-filters" class="filters"></div>
       <div id="inv-list" class="list"></div>
       <div class="panel-foot"><span id="inv-desc" class="dim">Hover an item for details.</span><div class="btns"><button id="inv-close">Close <kbd>Tab</kbd></button></div></div>
     </div>
@@ -65,12 +76,14 @@
           <div><kbd>Mouse</kbd> look</div><div><kbd>LMB</kbd> attack / fire</div>
           <div><kbd>RMB</kbd> aim</div><div><kbd>R</kbd> reload</div>
           <div><kbd>Hold E</kbd> search</div><div><kbd>1 2 3</kbd> weapons</div>
-          <div><kbd>Tab</kbd> backpack</div><div><kbd>F</kbd> flashlight</div>
+          <div><kbd>Tab</kbd> backpack, crafting, status</div><div><kbd>F</kbd> flashlight</div>
           <div><kbd>P</kbd> graphics quality</div><div><kbd>V</kbd> switch view</div>
         </div>
-        <p class="hint">Gunshots are loud. Every zombie nearby will hear them.</p>
+        <p class="hint">Gunshots are loud. Every zombie nearby will hear them. Eat, drink and sleep at your camp to stay alive.</p>
       </div>
     </div>
+
+    <div id="fade"></div>
 
     <div id="pause-screen" class="overlay hidden">
       <div class="title-card small">

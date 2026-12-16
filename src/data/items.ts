@@ -50,6 +50,16 @@ export interface ItemDef {
   desc: string;
   heal?: number;
   staminaBoost?: number;
+  /** Survival effects when used (Phase 2). */
+  food?: number;
+  water?: number;
+  rest?: number;
+  /** Raises (+) or lowers (-) infection. */
+  infection?: number;
+  stopsBleeding?: boolean;
+  fixesSprain?: boolean;
+  /** Restores this much of the equipped melee weapon's durability (0..1). */
+  repair?: number;
   carryBonus?: number; // backpacks
   weapon?: MeleeStats | GunStats;
 }
@@ -74,6 +84,9 @@ const defs: ItemDef[] = [
   { id: 'machete', name: 'Machete', category: 'melee', rarity: 'rare', weight: 0.9, maxStack: 1,
     desc: 'Clean, fast cuts.',
     weapon: { kind: 'melee', damage: 52, range: 2.1, arcDeg: 100, cooldown: 0.5, stamina: 9, knockback: 0.8, durability: 90, look: 'machete' } },
+  { id: 'spiked_bat', name: 'Spiked Bat', category: 'melee', rarity: 'rare', weight: 1.3, maxStack: 1,
+    desc: 'A bat with nails through it. Crafted.',
+    weapon: { kind: 'melee', damage: 44, range: 2.2, arcDeg: 110, cooldown: 0.64, stamina: 12, knockback: 1.9, durability: 70, look: 'bat' } },
   { id: 'fire_axe', name: 'Fire Axe', category: 'melee', rarity: 'epic', weight: 2.6, maxStack: 1,
     desc: 'Slow. Ends arguments.',
     weapon: { kind: 'melee', damage: 95, range: 2.4, arcDeg: 100, cooldown: 1.0, stamina: 20, knockback: 2.2, durability: 120, look: 'axe' } },
@@ -102,16 +115,26 @@ const defs: ItemDef[] = [
   { id: 'ammo_rifle', name: 'Rifle Rounds', category: 'ammo', rarity: 'rare', weight: 0.02, maxStack: 90, desc: 'For rifles and carbines.' },
 
   // ---- Medical ----
-  { id: 'bandage', name: 'Bandage', category: 'medical', rarity: 'common', weight: 0.1, maxStack: 10, heal: 15, desc: 'Restores 15 health.' },
+  { id: 'bandage', name: 'Bandage', category: 'medical', rarity: 'common', weight: 0.1, maxStack: 10, heal: 15, stopsBleeding: true, desc: 'Stops bleeding. Restores 15 health.' },
+  { id: 'rag_bandage', name: 'Rag Bandage', category: 'medical', rarity: 'common', weight: 0.1, maxStack: 10, heal: 5, stopsBleeding: true, desc: 'Torn cloth. Stops bleeding, restores 5 health.' },
+  { id: 'splint', name: 'Splint', category: 'medical', rarity: 'uncommon', weight: 0.5, maxStack: 3, fixesSprain: true, desc: 'Fixes a sprained ankle.' },
   { id: 'painkillers', name: 'Painkillers', category: 'medical', rarity: 'uncommon', weight: 0.1, maxStack: 5, heal: 10, staminaBoost: 50, desc: 'Restores 10 health and 50 stamina.' },
-  { id: 'first_aid_kit', name: 'First Aid Kit', category: 'medical', rarity: 'rare', weight: 0.8, maxStack: 3, heal: 45, desc: 'Restores 45 health.' },
-  { id: 'trauma_kit', name: 'Trauma Kit', category: 'medical', rarity: 'epic', weight: 1.2, maxStack: 2, heal: 100, desc: 'Fully restores health.' },
+  { id: 'disinfectant', name: 'Disinfectant', category: 'medical', rarity: 'uncommon', weight: 0.3, maxStack: 4, infection: -25, stopsBleeding: true, desc: 'Cleans a wound: stops bleeding, lowers infection by 25.' },
+  { id: 'antibiotics', name: 'Antibiotics', category: 'medical', rarity: 'rare', weight: 0.1, maxStack: 5, infection: -60, desc: 'Fights infection: lowers it by 60.' },
+  { id: 'first_aid_kit', name: 'First Aid Kit', category: 'medical', rarity: 'rare', weight: 0.8, maxStack: 3, heal: 45, stopsBleeding: true, desc: 'Stops bleeding. Restores 45 health.' },
+  { id: 'trauma_kit', name: 'Trauma Kit', category: 'medical', rarity: 'epic', weight: 1.2, maxStack: 2, heal: 100, stopsBleeding: true, fixesSprain: true, infection: -20, desc: 'Treats everything: full health, stops bleeding, fixes sprains.' },
 
   // ---- Food ----
-  { id: 'canned_beans', name: 'Canned Beans', category: 'food', rarity: 'common', weight: 0.4, maxStack: 6, heal: 4, desc: 'Filling. Restores 4 health.' },
-  { id: 'bottled_water', name: 'Bottled Water', category: 'food', rarity: 'common', weight: 0.5, maxStack: 6, heal: 2, staminaBoost: 25, desc: 'Restores 25 stamina.' },
-  { id: 'energy_bar', name: 'Energy Bar', category: 'food', rarity: 'common', weight: 0.1, maxStack: 10, heal: 3, staminaBoost: 35, desc: 'Restores 35 stamina.' },
-  { id: 'field_ration', name: 'Field Ration', category: 'food', rarity: 'rare', weight: 0.6, maxStack: 4, heal: 12, staminaBoost: 60, desc: 'Military meal. Restores 12 health and 60 stamina.' },
+  { id: 'canned_beans', name: 'Canned Beans', category: 'food', rarity: 'common', weight: 0.4, maxStack: 6, food: 35, desc: 'Filling. Food +35.' },
+  { id: 'chips', name: 'Bag of Chips', category: 'food', rarity: 'common', weight: 0.1, maxStack: 6, food: 12, water: -4, desc: 'Salty. Food +12, water −4.' },
+  { id: 'energy_bar', name: 'Energy Bar', category: 'food', rarity: 'common', weight: 0.1, maxStack: 10, food: 12, staminaBoost: 35, desc: 'Food +12, stamina +35.' },
+  { id: 'raw_meat', name: 'Raw Meat', category: 'food', rarity: 'common', weight: 0.5, maxStack: 4, food: 20, infection: 18, desc: 'Risky raw. Cook it at a campfire.' },
+  { id: 'cooked_meat', name: 'Cooked Meat', category: 'food', rarity: 'uncommon', weight: 0.4, maxStack: 4, food: 45, heal: 5, desc: 'Food +45, health +5.' },
+  { id: 'field_ration', name: 'Field Ration', category: 'food', rarity: 'rare', weight: 0.6, maxStack: 4, food: 55, water: 10, staminaBoost: 40, desc: 'Military meal. Food +55, water +10.' },
+  { id: 'bottled_water', name: 'Bottled Water', category: 'food', rarity: 'common', weight: 0.5, maxStack: 6, water: 45, staminaBoost: 15, desc: 'Water +45.' },
+  { id: 'soda', name: 'Can of Soda', category: 'food', rarity: 'common', weight: 0.35, maxStack: 6, water: 25, staminaBoost: 25, desc: 'Water +25, stamina +25.' },
+  { id: 'dirty_water', name: 'Dirty Water', category: 'food', rarity: 'common', weight: 0.5, maxStack: 6, water: 30, infection: 12, desc: 'Boil it at a campfire first, or risk infection.' },
+  { id: 'coffee', name: 'Instant Coffee', category: 'food', rarity: 'uncommon', weight: 0.1, maxStack: 6, rest: 25, water: -3, desc: 'Rest +25. Keeps you going.' },
 
   // ---- Materials (for building & crafting phases) ----
   { id: 'scrap_metal', name: 'Scrap Metal', category: 'material', rarity: 'common', weight: 0.8, maxStack: 20, desc: 'Building material.' },
@@ -128,6 +151,7 @@ const defs: ItemDef[] = [
   { id: 'generator_parts', name: 'Generator Parts', category: 'material', rarity: 'epic', weight: 3.0, maxStack: 3, desc: 'Rare components for building a generator.' },
 
   // ---- Gear ----
+  { id: 'repair_kit', name: 'Repair Kit', category: 'gear', rarity: 'uncommon', weight: 0.6, maxStack: 3, repair: 0.5, desc: 'Restores half the durability of your melee weapon.' },
   { id: 'flashlight', name: 'Flashlight', category: 'gear', rarity: 'uncommon', weight: 0.4, maxStack: 1, desc: 'Press F to toggle. Light can be seen.' },
   { id: 'small_backpack', name: 'Small Backpack', category: 'gear', rarity: 'uncommon', weight: 0.8, maxStack: 1, carryBonus: 10, desc: 'Equip for +10 kg carry capacity.' },
   { id: 'hiking_pack', name: 'Hiking Pack', category: 'gear', rarity: 'rare', weight: 1.4, maxStack: 1, carryBonus: 22, desc: 'Equip for +22 kg carry capacity.' },

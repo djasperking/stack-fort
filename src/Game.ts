@@ -10,6 +10,9 @@ import { LootSystem } from './systems/LootSystem';
 import { InventorySystem, type InvEntry } from './systems/InventorySystem';
 import { HealthAndSurvivalSystem } from './systems/HealthAndSurvivalSystem';
 import { Effects } from './systems/Effects';
+import { DayNightSystem } from './systems/DayNightSystem';
+import { InteractSystem } from './systems/InteractSystem';
+import type { StationKind } from './world/World';
 import { UIManager } from './ui/UIManager';
 import { item } from './data/items';
 import { Assets } from './core/Assets';
@@ -37,6 +40,8 @@ export class Game {
   readonly ui: UIManager;
   private sun: THREE.DirectionalLight;
   readonly post: PostFX;
+  readonly day: DayNightSystem;
+  readonly interact: InteractSystem;
   private autoT = 0;
   private clock = new THREE.Timer();
   state: 'menu' | 'playing' = 'menu';
@@ -70,7 +75,8 @@ export class Game {
       pmrem.dispose();
       hemi = 0.35;
     } else this.scene.background = new THREE.Color(fogColor);
-    this.scene.add(new THREE.HemisphereLight(0xaab8c0, 0x3a3226, hemi));
+    const hemiLight = new THREE.HemisphereLight(0xaab8c0, 0x3a3226, hemi);
+    this.scene.add(hemiLight);
     this.sun = new THREE.DirectionalLight(0xffd6a8, 2.2);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -91,6 +97,8 @@ export class Game {
     this.loot = new LootSystem(this);
     this.effects = new Effects(this.scene);
     this.ui = new UIManager(this);
+    this.day = new DayNightSystem(this, this.sun, hemiLight, { hemi, env: 0.75, bg: 0.6 });
+    this.interact = new InteractSystem(this);
     this.inv.onChange = () => this.ui.renderInventory();
 
     this.player.spawn(this.world.playerSpawn, Math.PI / 2);
@@ -190,7 +198,7 @@ export class Game {
     }
     if (code === 'Tab') {
       if (this.uiOpen === 'inventory') this.closePanels();
-      else { if (this.uiOpen) this.closePanels(false); this.openPanel('inventory'); }
+      else { if (this.uiOpen) this.closePanels(false); this.ui.invTab = 'bag'; this.openPanel('inventory'); }
     } else if (code === 'Escape' && this.uiOpen) {
       this.closePanels();
     } else if (this.uiOpen === 'loot' && (code === 'KeyE' || code === 'Escape')) {
@@ -229,16 +237,29 @@ export class Game {
 
   useItem(entry: InvEntry) {
     const def = item(entry.id);
-    if (!def.heal && !def.staminaBoost) return;
-    const needHeal = def.heal && this.health.health < this.health.maxHealth;
-    const needSt = def.staminaBoost && this.health.stamina < this.health.maxStamina - 5;
-    if (!needHeal && !needSt) { this.ui.toast(`You don't need ${def.name} right now.`); return; }
-    if (def.heal) this.health.heal(def.heal);
-    if (def.staminaBoost) this.health.restoreStamina(def.staminaBoost);
+    if (def.repair) {
+      const melee = this.combat.slots[1];
+      const stats = melee ? item(melee.id).weapon : null;
+      if (!melee || !stats || stats.kind !== 'melee') { this.ui.toast('Equip a melee weapon to repair it.'); return; }
+      if ((melee.durability ?? 0) >= stats.durability) { this.ui.toast(`${item(melee.id).name} doesn't need repairs.`); return; }
+      melee.durability = Math.min(stats.durability, (melee.durability ?? 0) + stats.durability * def.repair);
+      this.ui.toast(`Repaired ${item(melee.id).name}`, '#9be37a');
+    } else {
+      const why = this.health.whyUseless(entry.id);
+      if (why) { this.ui.toast(why); return; }
+      this.health.apply(entry.id);
+      this.ui.toast(`Used ${def.name}`, '#9be37a');
+    }
     entry.qty--;
     if (entry.qty <= 0) this.inv.removeEntry(entry); else this.inv.onChange();
     this.sound.pickup();
-    this.ui.toast(`Used ${def.name}`, '#9be37a');
+  }
+
+  /** Open the backpack on the crafting tab (from a workbench or campfire). */
+  openCrafting(_station: StationKind) {
+    if (this.uiOpen) this.closePanels(false);
+    this.ui.invTab = 'craft';
+    this.openPanel('inventory');
   }
 
   onPickedUp(id: string, qty: number) {
@@ -267,7 +288,7 @@ export class Game {
     if (this.uiOpen) this.closePanels(false);
     this.input.exitLock();
     const mins = Math.floor(this.survived / 60), secs = Math.floor(this.survived % 60);
-    this.ui.showDeath(`Survived ${mins}:${secs.toString().padStart(2, '0')}<br>Zombies killed: ${this.zombies.kills}<br>Containers searched: ${this.loot.searchedCount}`);
+    this.ui.showDeath(`${this.health.deathCause}<br>${this.day.label} · survived ${mins}:${secs.toString().padStart(2, '0')}<br>Zombies killed: ${this.zombies.kills}<br>Containers searched: ${this.loot.searchedCount}`);
   }
 
   respawn() {
@@ -324,20 +345,18 @@ export class Game {
   update(dt: number) {
     this.time += dt;
     if (!this.health.dead) this.survived += dt;
+    this.day.update(dt);
     this.health.update(dt);
     this.player.update(dt);
     this.combat.update(dt);
     this.cam.update(dt);
     this.loot.update(dt);
+    this.interact.update(dt);
     this.zombies.update(dt);
     this.effects.update(dt);
     this.world.update(dt, this.player.pos);
     if (this.health.dead) this.player.model.root.rotation.x = Math.min(Math.PI / 2, this.player.model.root.rotation.x + dt * 4);
     else this.player.model.root.rotation.x = 0;
-    // keep the sun's shadow box centred on the player
-    const p = this.player.pos;
-    this.sun.position.set(p.x - 30, 55, p.z + 22);
-    this.sun.target.position.set(p.x, 0, p.z);
     this.sound.setListener(this.camera.position, this.cam.moveYaw);
     this.ui.update(dt);
   }
@@ -366,6 +385,7 @@ export class Game {
         const dx = x - g.player.pos.x, dz = z - g.player.pos.z;
         g.cam.yaw = Math.atan2(-dx, -dz);
       },
+      setHour(h: number) { g.day.totalHours = Math.floor(g.day.totalHours / 24) * 24 + h; },
       state() {
         return {
           pos: g.player.pos.toArray().map((v) => +v.toFixed(2)),
@@ -373,6 +393,8 @@ export class Game {
           crouching: g.player.crouching, sprinting: g.player.sprinting, grounded: g.player.grounded,
           weapon: g.combat.entry?.id ?? 'fists', ammo: g.combat.ammoText(),
           zombies: g.zombies.zombies.length, alive: g.zombies.aliveCount, kills: g.zombies.kills,
+          clock: g.day.label, food: Math.round(g.health.food), water: Math.round(g.health.water), rest: Math.round(g.health.rest),
+          conditions: g.health.conditions().map((c) => c.label),
           weight: +g.inv.weight.toFixed(2), capacity: g.inv.capacity, uiOpen: g.uiOpen, fps: Math.round(g.fps),
         };
       },

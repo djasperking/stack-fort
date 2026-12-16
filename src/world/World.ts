@@ -13,6 +13,10 @@ const HALF = MAP_SIZE / 2;
 const WALL_T = 0.3;
 const DOOR_H = 2.4;
 
+/** Things at the camp you use rather than search: craft, cook, sleep. */
+export type StationKind = 'workbench' | 'campfire' | 'bed';
+export interface Station { kind: StationKind; pos: THREE.Vector3; label: string }
+
 export interface Container {
   id: number;
   kind: ContainerKind;
@@ -67,6 +71,10 @@ export class World {
   readonly col = new CollisionWorld();
   readonly nav = new NavGrid(MAP_SIZE);
   readonly containers: Container[] = [];
+  readonly stations: Station[] = [];
+  /** Centre of the survivor camp (home until the bunker arrives). */
+  readonly camp = new THREE.Vector3(-84, 0, -14);
+  private fire: { light: THREE.PointLight; flames: THREE.Mesh[] } | null = null;
   readonly buildings: Building[] = [];
   readonly roads: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
   readonly playerSpawn = new THREE.Vector3(-82, 0, 2.5);
@@ -98,6 +106,7 @@ export class World {
     this.buildGasCanopy();
     this.buildCars();
     this.buildProps();
+    this.buildCamp();
     this.buildTrees();
     this.buildBorder();
     this.nav.build(this.col, 0.35);
@@ -698,16 +707,83 @@ export class World {
     }
   }
 
+  /** A small survivor camp by the spawn: workbench, campfire and a bedroll under a tarp. */
+  private buildCamp() {
+    const { x: cx, z: cz } = this.camp;
+    const wood = S('weathered_planks', 0xcab8a0, 0x7a5a3c);
+    // workbench
+    const wx = cx + 3.2, wz = cz;
+    this.box(1.8, 0.08, 0.85, wood, wx, 0.86, wz);
+    for (const [lx, lz] of [[-0.82, -0.36], [0.82, -0.36], [-0.82, 0.36], [0.82, 0.36]]) this.box(0.09, 0.86, 0.09, wood, wx + lx, 0, wz + lz);
+    this.box(1.7, 0.05, 0.75, wood, wx, 0.25, wz);
+    this.box(0.18, 0.14, 0.12, this.shared.darkMetal, wx - 0.7, 0.94, wz + 0.3);
+    const tb = Assets.fitted('metal_toolbox', { size: 0.55 });
+    if (tb) { tb.position.set(wx + 0.45, 0.94, wz - 0.1); tb.rotation.y = 0.3; this.group.add(tb); }
+    this.box(0.5, 0.03, 0.35, wood, wx - 0.2, 0.94, wz - 0.1);
+    this.col.add(wx - 0.92, 0, wz - 0.45, wx + 0.92, 0.94, wz + 0.45, false);
+    this.stations.push({ kind: 'workbench', pos: new THREE.Vector3(wx, 0, wz), label: 'Workbench' });
+
+    // campfire: stone ring, logs, flames and a flickering light
+    const fx = cx - 0.5, fz = cz + 2.2;
+    const stone = S('cracked_concrete', 0x8a8680, 0x5a5650);
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      const st = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), stone);
+      st.position.set(fx + Math.cos(a) * 0.55, 0.08, fz + Math.sin(a) * 0.55);
+      st.rotation.set(i, i * 2, 0);
+      st.scale.y = 0.7;
+      this.group.add(st);
+    }
+    for (let i = 0; i < 3; i++) {
+      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.8, 7), this.shared.trunk);
+      log.position.set(fx, 0.12, fz);
+      log.rotation.set(Math.PI / 2 - 0.35, (i / 3) * Math.PI * 2, 0, 'YXZ');
+      this.group.add(log);
+    }
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+    flameMat.userData.noMerge = true;
+    const flames: THREE.Mesh[] = [];
+    for (let i = 0; i < 3; i++) {
+      const f = new THREE.Mesh(new THREE.ConeGeometry(0.16 - i * 0.03, 0.6 - i * 0.12, 7), flameMat);
+      f.position.set(fx + (i - 1) * 0.08, 0.32, fz + (i % 2) * 0.06);
+      this.group.add(f);
+      flames.push(f);
+    }
+    const light = new THREE.PointLight(0xff8a3a, 6, 16, 1.6);
+    light.position.set(fx, 0.9, fz);
+    this.group.add(light);
+    this.fire = { light, flames };
+    this.stations.push({ kind: 'campfire', pos: new THREE.Vector3(fx, 0, fz), label: 'Campfire' });
+
+    // bedroll under a lean-to tarp
+    const bx = cx - 3.2, bz = cz - 0.4;
+    const roll = mat(0x3d4a36, { roughness: 1 });
+    this.box(0.85, 0.1, 2.0, roll, bx, 0, bz, false);
+    this.box(0.6, 0.12, 0.35, mat(0x8a8270, { roughness: 1 }), bx, 0.1, bz - 0.75, false);
+    const tarp = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.6), mat(0x4a5a6a, { roughness: 0.8, side: THREE.DoubleSide }));
+    tarp.position.set(bx - 0.2, 0.85, bz);
+    tarp.rotation.set(0, Math.PI / 2, 0);
+    tarp.rotateX(-0.9);
+    tarp.castShadow = true;
+    this.group.add(tarp);
+    for (const pz of [-1.25, 1.25]) this.box(0.06, 1.6, 0.06, this.shared.trunk, bx + 0.55, 0, bz + pz);
+    this.stations.push({ kind: 'bed', pos: new THREE.Vector3(bx, 0, bz), label: 'Bedroll' });
+
+    // a few supplies lying around
+    this.addContainer('crate', cx + 1.2, cz - 2.6, 0.2, 'street', 'Camp Supplies');
+    this.instances('wooden_military_crate', { size: 1.0 }, [[cx + 5, cz - 1.6, 1.4]], [1.0, 0.5, 0.6]);
+  }
+
   private buildTrees() {
     let placed = 0;
     const blocked = (x: number, z: number, m: number) =>
-      this.nearRoad(x, z, m) || this.insideBuilding(x, z, m + 1.5) ||
+      this.nearRoad(x, z, m) || this.insideBuilding(x, z, m + 1.5) || Math.hypot(x - this.camp.x, z - this.camp.z) < 7 ||
       this.col.boxes.some((b) => x > b.minX - m && x < b.maxX + m && z > b.minZ - m && z < b.maxZ + m);
     for (let i = 0; i < 2000 && placed < 140; i++) {
       const x = (this.rng() * 2 - 1) * (HALF - 6);
       const z = (this.rng() * 2 - 1) * (HALF - 6);
       if (blocked(x, z, 2.5)) continue;
-      if (Math.hypot(x - this.playerSpawn.x, z - this.playerSpawn.z) < 8) continue;
+      if (Math.hypot(x - this.playerSpawn.x, z - this.playerSpawn.z) < 8 || Math.hypot(x - this.camp.x, z - this.camp.z) < 9) continue;
       this.tree(x, z, 0.8 + this.rng() * 0.6);
       placed++;
     }
@@ -759,7 +835,7 @@ export class World {
     const tmp = new THREE.Object3D();
     for (let i = 0; i < 14000 && tufts.length < 6000; i++) {
       const x = (this.rng() * 2 - 1) * (HALF + 6), z = (this.rng() * 2 - 1) * (HALF + 6);
-      if (this.nearRoad(x, z, 1.8) || this.insideBuilding(x, z, 0.8)) continue;
+      if (this.nearRoad(x, z, 1.8) || this.insideBuilding(x, z, 0.8) || Math.hypot(x - this.camp.x, z - this.camp.z) < 5) continue;
       // clumped: skip some areas
       if (Math.sin(x * 0.11) * Math.cos(z * 0.13) + Math.sin((x + z) * 0.05) < -0.4) continue;
       tmp.position.set(x, 0, z);
@@ -845,6 +921,11 @@ export class World {
         m.depthWrite = b.roofOpacity > 0.95;
         m.visible = b.roofOpacity > 0.02;
       }
+    }
+    if (this.fire) {
+      const t = performance.now() / 1000;
+      this.fire.light.intensity = 5 + Math.sin(t * 13) * 0.8 + Math.sin(t * 29) * 0.6;
+      this.fire.flames.forEach((f, i) => { f.scale.set(1, 0.85 + Math.sin(t * (9 + i * 4) + i) * 0.2, 1); });
     }
     // furniture far away is hidden in the haze anyway: skip drawing it
     this.cullT -= dt;
