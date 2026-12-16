@@ -24,6 +24,8 @@ export interface GameStatus {
   crouching: boolean;
   sprinting: boolean;
   prompt: string;
+  /** 'pickup' | 'bike' | 'heli' while in a vehicle. */
+  vehicle: string | null;
   /** Which phone currently drives the game. */
   driver: string | null;
 }

@@ -14,6 +14,25 @@ let mx = 0, my = 0, lx = 0, ly = 0;
 const LOOK_SENS = 1.6;
 
 const $ = (s: string) => document.querySelector(s) as HTMLElement;
+
+// ---------- never zoom, scroll, select or pop up menus ----------
+// Two thumbs on the glass (stick + look) look like a pinch to the browser, and iPhones ignore
+// "user-scalable=no", so every touch gesture is cancelled here. Our controls use pointer events,
+// which still fire.
+const stop = (e: Event) => { if (e.cancelable) e.preventDefault(); };
+for (const ev of ['touchstart', 'touchmove', 'touchend', 'gesturestart', 'gesturechange', 'gestureend', 'dblclick', 'contextmenu', 'selectstart', 'wheel'])
+  document.addEventListener(ev, stop, { passive: false });
+// if the page got zoomed anyway (an older browser), snap it back
+const vp = document.querySelector('meta[name=viewport]') as HTMLMetaElement;
+const unzoom = () => {
+  if ((window.visualViewport?.scale ?? 1) > 1.01) {
+    const c = vp.content;
+    vp.content = c.replace('maximum-scale=1', 'maximum-scale=1.01');
+    requestAnimationFrame(() => { vp.content = c; });
+  }
+};
+window.visualViewport?.addEventListener('resize', unzoom);
+setInterval(unzoom, 1000);
 const buzz = (ms = 12) => { try { navigator.vibrate?.(ms); } catch { /* not supported */ } };
 
 // ---------- joystick ----------
@@ -111,7 +130,7 @@ function goFullscreen() {
   } catch { /* not supported */ }
   wakeLock();
 }
-$('#fs').addEventListener('click', goFullscreen);
+$('#fs').addEventListener('pointerdown', (e) => { e.preventDefault(); buzz(); goFullscreen(); });
 let lock: { release(): Promise<void> } | null = null;
 async function wakeLock() {
   try { lock = await (navigator as Navigator & { wakeLock?: { request(t: string): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen') ?? null; } catch { /* not allowed */ }
@@ -119,23 +138,33 @@ async function wakeLock() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && lock) wakeLock(); });
 
 // ---------- link to the game ----------
-const conn = $('#conn'), status = $('#status'), menu = $('#menu-overlay'), menuMsg = $('#menu-msg');
+const conn = $('#conn'), connText = $('#conn em'), prompt = $('#prompt'), menu = $('#menu-overlay'), menuMsg = $('#menu-msg');
 let lastStatus = 0;
 const hot = import.meta.hot;
 if (!hot) {
-  conn.textContent = 'No link';
+  connText.textContent = 'No link';
   menuMsg.textContent = 'This controller only works while the game runs from the dev server (npm run dev).';
 }
 hot?.on('ls:game', (s: GameStatus) => {
   lastStatus = performance.now();
   const mine = !s.driver || s.driver === id;
-  conn.textContent = mine ? 'Connected' : 'Another phone is driving';
+  connText.textContent = mine ? 'Connected' : 'Another phone is driving';
   conn.classList.toggle('off', !mine);
-  const crouch = $('#crouch');
-  crouch.classList.toggle('on', s.crouching);
+  $('#crouch').classList.toggle('on', s.crouching);
+  // buttons follow what you're doing
+  const mode = s.vehicle === 'heli' ? 'flying' : s.vehicle ? 'driving' : 'on-foot';
+  document.body.classList.toggle('on-foot', mode === 'on-foot');
+  document.body.classList.toggle('driving', mode === 'driving');
+  document.body.classList.toggle('flying', mode === 'flying');
+  document.body.classList.toggle('panel', !!s.panel);
+  if (mode !== 'on-foot' && toggled.size) { toggled.clear(); $('#sprint').classList.remove('on'); }
   if (s.state === 'playing') {
     menu.classList.add('hidden');
-    status.textContent = `Health ${Math.round(s.hp)} · Stamina ${Math.round(s.stamina)} · ${s.weapon}${s.ammo ? ' ' + s.ammo : ''}${s.prompt ? ' · ' + s.prompt : ''}`;
+    $('#hp-fill').style.width = `${Math.max(0, Math.min(100, s.hp))}%`;
+    $('#st-fill').style.width = `${Math.max(0, Math.min(100, s.stamina))}%`;
+    $('#weapon-name').textContent = s.weapon || '—';
+    $('#weapon-ammo').textContent = s.ammo;
+    if (prompt.textContent !== s.prompt) prompt.textContent = s.prompt;
   } else {
     menu.classList.remove('hidden');
     $('#start').textContent = s.state === 'dead' ? 'Try again' : 'Start';
@@ -144,7 +173,7 @@ hot?.on('ls:game', (s: GameStatus) => {
 });
 setInterval(() => {
   if (performance.now() - lastStatus > 2500) {
-    conn.textContent = 'Looking for the game…'; conn.classList.add('off');
+    connText.textContent = 'Looking for the game'; conn.classList.add('off');
     if (!menu.classList.contains('hidden')) menuMsg.textContent = 'Open the game on your computer (same Wi-Fi), then press Start.';
   }
 }, 1000);

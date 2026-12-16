@@ -88,6 +88,7 @@ export class PhoneLink {
       crouching: g.player.crouching,
       sprinting: g.player.sprinting,
       prompt: txt('prompt'),
+      vehicle: g.vehicles?.driving?.kind ?? null,
       driver: this.active ? this.driver : null,
     };
     hot.send('ls:game', s);
