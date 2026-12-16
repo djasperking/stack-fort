@@ -165,7 +165,7 @@ export class PlayerController {
       const stride = this.sprinting ? 1.9 : this.crouching ? 1.0 : 1.45;
       if (this.strideDist > stride) {
         this.strideDist = 0;
-        const radius = this.sprinting ? 14 : this.crouching ? 1.8 : 6;
+        const radius = (this.sprinting ? 14 : this.crouching ? 1.8 : 6) * this.game.weather.noiseMul;
         this.noise = Math.max(this.noise, radius);
         this.game.noise(this.pos, radius, true);
         this.game.sound.footstep(this.sprinting ? 0.35 : this.crouching ? 0.06 : 0.16);

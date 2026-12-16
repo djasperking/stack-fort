@@ -93,6 +93,15 @@ export class SoundSystem {
     return o;
   }
 
+  /** Distant rolling thunder. */
+  thunder() {
+    const o = this.out(null, 0.9);
+    if (!o) return;
+    const t = this.ctx!.currentTime;
+    this.noise(o, t, 3.2, 'lowpass', 160, 0.6, 0.25, 1.4);
+    this.noise(o, t + 0.3, 2.4, 'lowpass', 90, 0.8, 0.4, 1.0);
+  }
+
   gunshot(kind: string) {
     const o = this.out(null, 1);
     if (!o) return;

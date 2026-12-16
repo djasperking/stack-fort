@@ -13,6 +13,7 @@ import { Effects } from './systems/Effects';
 import { DayNightSystem } from './systems/DayNightSystem';
 import { InteractSystem } from './systems/InteractSystem';
 import { BuildSystem } from './systems/BuildSystem';
+import { WeatherSystem } from './systems/WeatherSystem';
 import { STRUCTURE } from './data/structures';
 import type { StationKind } from './world/World';
 import { UIManager } from './ui/UIManager';
@@ -45,6 +46,7 @@ export class Game {
   readonly day: DayNightSystem;
   readonly interact: InteractSystem;
   readonly build: BuildSystem;
+  readonly weather: WeatherSystem;
   private autoT = 0;
   private clock = new THREE.Timer();
   state: 'menu' | 'playing' = 'menu';
@@ -103,6 +105,7 @@ export class Game {
     this.day = new DayNightSystem(this, this.sun, hemiLight, { hemi, env: 0.85, bg: 1.0 });
     this.interact = new InteractSystem(this);
     this.build = new BuildSystem(this);
+    this.weather = new WeatherSystem(this);
     this.inv.onChange = () => this.ui.renderInventory();
 
     this.player.spawn(this.world.playerSpawn, Math.PI / 2);
@@ -358,6 +361,7 @@ export class Game {
     this.loot.update(dt);
     this.interact.update(dt);
     this.build.update(dt);
+    this.weather.update(dt);
     this.zombies.update(dt);
     this.effects.update(dt);
     this.world.update(dt, this.player.pos);
@@ -394,6 +398,7 @@ export class Game {
         g.cam.yaw = Math.atan2(-dx, -dz);
       },
       build(id: string, x: number, z: number, rot: 0 | 1 = 0) { return g.build.place(STRUCTURE[id], x, z, rot, true); },
+      weather(w: 'clear' | 'cloudy' | 'rain' | 'storm') { g.weather.set(w); g.weather.dim = 0; g.weather.rain = 0; },
       setHour(h: number) { g.day.totalHours = Math.floor(g.day.totalHours / 24) * 24 + h; },
       state() {
         return {

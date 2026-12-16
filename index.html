@@ -19,29 +19,44 @@
       <div id="toast"></div>
       <div id="feed"></div>
 
-      <div id="conditions"></div>
-      <div id="vitals">
-        <div class="row"><span class="ico">✚</span><div class="bar health"><div class="fill"></div></div><span class="val" id="hp-val"></span></div>
-        <div class="row"><span class="ico">⚡</span><div class="bar stamina"><div class="fill"></div></div><span class="val" id="st-val"></span></div>
-        <div class="row small"><span class="ico">◉</span><div class="bar noise"><div class="fill"></div></div><span class="val" id="noise-val">Quiet</span></div>
-        <div class="needs">
-          <div class="need" id="need-food" title="Food"><span>🍖</span><div class="bar"><div class="fill"></div></div></div>
-          <div class="need" id="need-water" title="Water"><span>💧</span><div class="bar"><div class="fill"></div></div></div>
-          <div class="need" id="need-rest" title="Rest"><span>☾</span><div class="bar"><div class="fill"></div></div></div>
-        </div>
-        <div class="row small"><span class="ico">⚖</span><span class="val wide" id="weight-val"></span><span class="tag" id="stance"></span></div>
+      <!-- top left: player status -->
+      <div id="status" class="hud-card">
+        <div class="stat health"><i class="ic" style="--ic:url(/ui/icons/health.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div><div class="ghost"></div></div><span class="lbl">Health</span></div><span class="val" id="hp-val"></span></div>
+        <div class="stat stamina"><i class="ic" style="--ic:url(/ui/icons/stamina.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div></div><span class="lbl">Stamina</span></div><span class="val" id="st-val"></span></div>
+        <div class="stat food need" id="need-food"><i class="ic" style="--ic:url(/ui/icons/food.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div></div><span class="lbl">Hunger</span></div><span class="val"></span></div>
+        <div class="stat water need" id="need-water"><i class="ic" style="--ic:url(/ui/icons/water.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div></div><span class="lbl">Thirst</span></div><span class="val"></span></div>
       </div>
 
-      <div id="weapon">
-        <div class="slots"><span data-slot="1">1</span><span data-slot="2">2</span><span data-slot="3">3</span></div>
-        <div class="name" id="weapon-name"></div>
-        <div class="ammo" id="weapon-ammo"></div>
+      <!-- bottom left: survival indicators, carrying capacity, status effects -->
+      <div id="survival" class="hud-card">
+        <div id="conditions"></div>
+        <div class="stat rest need" id="need-rest"><i class="ic" style="--ic:url(/ui/icons/rest.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div></div><span class="lbl">Rest</span></div><span class="val"></span></div>
+        <div class="stat noise"><i class="ic" style="--ic:url(/ui/icons/noise.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div></div><span class="lbl">Noise</span></div><span class="val" id="noise-val">Quiet</span></div>
+        <div class="stat carry"><i class="ic" style="--ic:url(/ui/icons/weight.svg)"></i><div class="meter"><div class="bar"><div class="fill" id="carry-fill"></div></div><span class="lbl">Carrying</span></div><span class="val" id="weight-val"></span></div>
+        <div class="stance-tag" id="stance"></div>
+      </div>
+
+      <!-- bottom right: weapon and quick slots -->
+      <div id="weapon" class="hud-card">
+        <div class="wtop">
+          <i class="wicon" id="weapon-icon"></i>
+          <div class="winfo"><div class="name" id="weapon-name"></div><div class="ammo" id="weapon-ammo"></div></div>
+        </div>
+        <div class="dur"><div class="bar"><div class="fill" id="weapon-dur"></div></div><span id="weapon-dur-val"></span></div>
+        <div class="slots"><span data-slot="1"><i></i><b>1</b></span><span data-slot="2"><i></i><b>2</b></span><span data-slot="3"><i></i><b>3</b></span></div>
       </div>
 
       <div id="buildbar" class="hidden"></div>
-      <div id="minimap-wrap"><canvas id="minimap" width="200" height="200"></canvas><div class="n">N</div></div>
-      <div id="clock"></div>
-      <div id="stats-line"></div>
+      <!-- top right: compass, minimap, place, time, weather -->
+      <div id="nav">
+        <div id="compass"><div class="strip" id="compass-strip"></div><b class="mark"></b></div>
+        <div id="minimap-wrap"><canvas id="minimap" width="220" height="220"></canvas><div class="n">N</div></div>
+        <div class="navinfo">
+          <div id="place-name">Hollow Creek</div>
+          <div class="row"><span id="clock"></span><span id="weather"><i class="ic" id="weather-ic"></i><span id="weather-txt">Clear</span></span></div>
+          <div id="stats-line"></div>
+        </div>
+      </div>
     </div>
 
     <div id="loot-panel" class="panel hidden">
@@ -70,15 +85,15 @@
         <h1>LAST SHELTER</h1>
         <p class="tag">The town fell three weeks ago. Scavenge what you can, stay quiet, and stay alive.</p>
         <button id="start-btn">Click to start</button>
-        <button class="view-toggle" data-view-toggle>View: behind the shoulder</button>
+        <button class="view-toggle" data-view-toggle>Camera: third person</button>
         <div class="controls">
           <div><kbd>W A S D</kbd> move</div><div><kbd>Shift</kbd> sprint</div>
-          <div><kbd>C</kbd> crouch (quiet)</div><div><kbd>Space</kbd> jump</div>
+          <div><kbd>Ctrl / C</kbd> crouch (quiet)</div><div><kbd>Space</kbd> jump</div>
           <div><kbd>Mouse</kbd> look</div><div><kbd>LMB</kbd> attack / fire</div>
           <div><kbd>RMB</kbd> aim</div><div><kbd>R</kbd> reload</div>
           <div><kbd>Hold E</kbd> search</div><div><kbd>1 2 3</kbd> weapons</div>
           <div><kbd>Tab</kbd> backpack, crafting, status</div><div><kbd>F</kbd> flashlight</div>
-          <div><kbd>B</kbd> build (at your bunker)</div><div><kbd>P</kbd> graphics quality</div><div><kbd>V</kbd> switch view</div>
+          <div><kbd>B</kbd> build (at your bunker)</div><div><kbd>P</kbd> graphics quality</div><div><kbd>V</kbd> tactical camera</div><div><kbd>Wheel</kbd> zoom</div>
         </div>
         <p class="hint">Gunshots are loud. Every zombie nearby will hear them. Eat, drink and sleep at your camp to stay alive.</p>
       </div>
@@ -90,7 +105,7 @@
       <div class="title-card small">
         <h1>PAUSED</h1>
         <button id="resume-btn">Click to resume</button>
-        <button class="view-toggle" data-view-toggle>View: behind the shoulder</button>
+        <button class="view-toggle" data-view-toggle>Camera: third person</button>
       </div>
     </div>
 

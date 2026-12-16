@@ -6,6 +6,7 @@ import type { InvEntry } from '../systems/InventorySystem';
 import { MAP_SIZE } from '../world/World';
 import { STATION_NAME, type Recipe, type CraftStation } from '../data/recipes';
 import { TOOLS } from '../systems/BuildSystem';
+import { icon, itemIcon } from './icons';
 
 type InvTab = 'bag' | 'craft' | 'status';
 const FILTERS: [string, string][] = [['all', 'All'], ['weapons', 'Weapons'], ['ammo', 'Ammo'], ['medical', 'Medical'], ['food', 'Food & drink'], ['material', 'Materials'], ['gear', 'Gear']];
@@ -109,19 +110,24 @@ export class UIManager {
     const { health, player, combat, inv, loot } = g;
 
     $('vignette').style.opacity = String(Math.max(health.hurtFlash, health.health < 30 ? 0.35 + Math.sin(g.time * 4) * 0.1 : 0));
-    (document.querySelector('#vitals .health .fill') as HTMLElement).style.width = `${health.health}%`;
+    (document.querySelector('#status .health .fill') as HTMLElement).style.width = `${health.health}%`;
+    (document.querySelector('#status .health .ghost') as HTMLElement).style.width = `${health.health}%`;
     $('hp-val').textContent = `${Math.ceil(health.health)}`;
-    const st = document.querySelector('#vitals .stamina') as HTMLElement;
+    const st = document.querySelector('#status .stamina') as HTMLElement;
     (st.querySelector('.fill') as HTMLElement).style.width = `${health.stamina}%`;
     st.classList.toggle('exhausted', health.exhausted);
     $('st-val').textContent = health.exhausted ? 'Winded' : `${Math.round(health.stamina)}`;
     const noisePct = Math.min(100, (player.noise / 20) * 100);
-    (document.querySelector('#vitals .noise .fill') as HTMLElement).style.width = `${noisePct}%`;
+    (document.querySelector('#survival .noise .fill') as HTMLElement).style.width = `${noisePct}%`;
     $('noise-val').textContent = player.noise > 12 ? 'Loud' : player.noise > 4 ? 'Audible' : player.noise > 0.5 ? 'Soft' : 'Quiet';
-    $('weight-val').textContent = `${inv.weight.toFixed(1)} / ${inv.capacity} kg`;
+    $('weight-val').textContent = `${inv.weight.toFixed(1)}/${inv.capacity}`;
+    const carry = Math.min(100, (inv.weight / inv.capacity) * 100);
+    $('carry-fill').style.width = `${carry}%`;
+    document.querySelector('#survival .carry')!.classList.toggle('heavy', carry > 85);
     for (const [id, v] of [['need-food', health.food], ['need-water', health.water], ['need-rest', health.rest]] as [string, number][]) {
       const el = $(id);
       (el.querySelector('.fill') as HTMLElement).style.width = `${v}%`;
+      (el.querySelector('.val') as HTMLElement).textContent = `${Math.round(v)}`;
       el.classList.toggle('low', v < 25 && v >= 8);
       el.classList.toggle('crit', v < 8);
     }
@@ -130,8 +136,14 @@ export class UIManager {
       const ce = $('conditions');
       if (ce.dataset.v !== html) { ce.innerHTML = html; ce.dataset.v = html; }
       const ck = $('clock');
-      ck.textContent = (g.day.isNight ? '☾ ' : '☀ ') + g.day.label;
+      ck.textContent = g.day.label;
       ck.classList.toggle('night', g.day.isNight);
+      const w = g.weather?.state ?? 'clear';
+      const wIc = g.day.isNight && (w === 'clear' || w === 'cloudy') ? 'moon' : w === 'clear' ? 'sun' : w === 'cloudy' ? 'cloud' : w === 'rain' ? 'rain' : 'storm';
+      $('weather-ic').style.setProperty('--ic', `url(${icon(wIc)})`);
+      $('weather-txt').textContent = g.weather?.label ?? 'Clear';
+      const bp = g.world.insideBuilding(player.pos.x, player.pos.z);
+      $('place-name').textContent = bp ? bp.name : g.world.inBuildZone(player.pos.x, player.pos.z, 0) ? 'Your bunker' : 'Hollow Creek';
     }
     $('stance').textContent = player.crouching ? 'Crouched' : player.sprinting ? 'Sprinting' : '';
 
@@ -139,18 +151,31 @@ export class UIManager {
     const s = combat.stats;
     const e = combat.entry;
     $('weapon-name').textContent = e ? item(e.id).name : 'Fists';
+    const wkey = e ? e.id : 'fist';
+    const wic = $('weapon-icon');
+    if (wic.dataset.v !== wkey) { wic.dataset.v = wkey; wic.style.setProperty('--ic', `url(${e ? itemIcon(e.id) : icon('fist')})`); }
+    const maxDur = 'durability' in s ? s.durability : 0;
+    const durPct = e && maxDur ? Math.max(0, ((e.durability ?? maxDur) / maxDur) * 100) : 100;
+    const durEl = $('weapon-dur');
+    durEl.style.width = `${durPct}%`;
+    durEl.classList.toggle('warn', durPct < 50 && durPct >= 20);
+    durEl.classList.toggle('bad', durPct < 20);
+    $('weapon-dur-val').textContent = e && maxDur ? `${Math.round(durPct)}%` : e ? 'Firearm' : '';
     const ammo = $('weapon-ammo');
     if (s.kind === 'gun') {
       ammo.innerHTML = `${e?.loaded ?? 0}<small> / ${inv.count(s.ammo)}</small>`;
       ammo.classList.toggle('low', (e?.loaded ?? 0) <= Math.ceil(s.magSize / 4));
     } else {
-      ammo.innerHTML = e ? `<small>Durability ${Math.max(0, Math.round(((e.durability ?? 0) / s.durability) * 100))}%</small>` : '<small>Unarmed</small>';
+      ammo.innerHTML = e ? '<small>Melee</small>' : '<small>Unarmed</small>';
       ammo.classList.remove('low');
     }
     document.querySelectorAll<HTMLElement>('#weapon .slots span').forEach((el) => {
       const slot = Number(el.dataset.slot) as 1 | 2 | 3;
       el.classList.toggle('on', combat.slot === slot);
       el.classList.toggle('has', slot === 1 || !!combat.slots[slot]);
+      const se2 = combat.slots[slot];
+      const k = se2 ? se2.id : slot === 1 ? 'fist' : '';
+      if (el.dataset.v !== k) { el.dataset.v = k; (el.querySelector('i') as HTMLElement).style.setProperty('--ic', k ? `url(${se2 ? itemIcon(se2.id) : icon('fist')})` : 'none'); }
     });
 
     // crosshair
@@ -195,12 +220,34 @@ export class UIManager {
     $('stats-line').textContent = `${mins}:${secs.toString().padStart(2, '0')} survived · ${g.zombies.kills} killed`;
 
     if (++this.mapFrame % 3 === 0) this.drawMinimap();
+    this.updateCompass();
+  }
+
+  private compassBuilt = false;
+  /** Heading strip: N/E/S/W and degree ticks sliding under a centre mark. */
+  private updateCompass() {
+    const strip = $('compass-strip');
+    const PX = 2.2; // pixels per degree
+    if (!this.compassBuilt) {
+      this.compassBuilt = true;
+      const names: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+      let html = '';
+      for (let d = -360; d <= 720; d += 15) {
+        const n = ((d % 360) + 360) % 360;
+        html += names[n] ? `<span class="${n % 90 === 0 ? 'c' : ''}" style="left:${(d + 360) * PX}px">${names[n]}</span>` : `<span class="t" style="left:${(d + 360) * PX}px">|</span>`;
+      }
+      strip.innerHTML = html;
+    }
+    // heading in degrees, 0 = north (-z), 90 = east (+x)
+    const f = this.game.cam.forward;
+    const deg = ((Math.atan2(f.x, -f.z) * 180) / Math.PI + 360) % 360;
+    strip.style.transform = `translateX(${115 - (deg + 360) * PX}px)`;
   }
 
   private drawMinimap() {
     const g = this.game;
     const ctx = this.mapCtx;
-    const W = 200, R = 70; // metres shown from centre to edge
+    const W = 220, R = 70; // metres shown from centre to edge
     const scale = W / 2 / R;
     const p = g.player.pos;
     ctx.clearRect(0, 0, W, W);
@@ -285,11 +332,17 @@ export class UIManager {
     list.innerHTML = '';
     const items = c.items ?? [];
     if (!items.length) list.innerHTML = '<div class="empty">Nothing useful here.</div>';
+    list.className = 'list lootgrid';
     items.forEach((s, i) => {
       const d = item(s.id);
-      const row = this.itemRow(d, s.qty, `<button data-i="${i}">Take</button>`);
-      row.querySelector('button')!.addEventListener('click', () => this.takeOne(i));
-      list.appendChild(row);
+      const col = RARITY_COLOR[d.rarity];
+      const tile = document.createElement('div');
+      tile.className = 'ltile';
+      tile.style.setProperty('--rar', col);
+      tile.style.animationDelay = `${i * 60}ms`;
+      tile.innerHTML = `<i style="--ic:url(${itemIcon(d.id)})"></i><div class="ln"><b style="color:${col}">${d.name}</b><small>${d.rarity} · ${(d.weight * s.qty).toFixed(1)} kg</small></div>${s.qty > 1 ? `<span class="qty">×${s.qty}</span>` : ''}<button>Take</button>`;
+      tile.addEventListener('click', () => this.takeOne(i));
+      list.appendChild(tile);
     });
     const inv = this.game.inv;
     $('loot-weight').textContent = `Carrying ${inv.weight.toFixed(1)} / ${inv.capacity} kg`;
@@ -349,6 +402,9 @@ export class UIManager {
     else this.renderBag();
   }
 
+  private selected: object | null = null;
+
+  /** Backpack: equipment slots, a grid of item tiles, and a detail card for the selected item. */
   private renderBag() {
     const g = this.game;
     const inv = g.inv;
@@ -363,36 +419,82 @@ export class UIManager {
     const match = (d: ItemDef) => this.invFilter === 'all' || (this.invFilter === 'weapons' ? !!d.weapon : d.category === this.invFilter);
     const list = $('inv-list');
     list.innerHTML = '';
+    list.className = 'list bag';
     const all = inv.sorted();
     const rows = all.filter((r) => match(r.def));
-    if (!rows.length) list.innerHTML = `<div class="empty">${all.length ? 'Nothing of that kind.' : 'Your backpack is empty.'}</div>`;
+
+    // equipment strip
+    const eq = document.createElement('div');
+    eq.className = 'equip';
+    const slotTile = (label: string, id: string | null, key: string) =>
+      `<div class="eslot${id ? ' full' : ''}"><i style="--ic:url(${id ? itemIcon(id) : icon(key)})"></i><span>${label}</span><b>${id ? item(id).name : 'Empty'}</b></div>`;
+    eq.innerHTML = slotTile('Melee · 1', g.combat.slots[1]?.id ?? null, 'fist') + slotTile('Primary · 2', g.combat.slots[2]?.id ?? null, 'service_pistol')
+      + slotTile('Secondary · 3', g.combat.slots[3]?.id ?? null, 'hunting_rifle') + slotTile('Backpack', inv.equippedPack ?? null, 'small_backpack');
+    list.appendChild(eq);
+
+    const grid = document.createElement('div');
+    grid.className = 'grid';
+    if (!rows.length) grid.innerHTML = `<div class="empty">${all.length ? 'Nothing of that kind.' : 'Your backpack is empty.'}</div>`;
+    if (!rows.some((r) => r.entry === this.selected)) this.selected = rows[0]?.entry ?? null;
     for (const { entry, def } of rows) {
-      const btns: string[] = [];
-      let tag = '';
-      if (def.weapon) {
-        const equipped = Object.values(g.combat.slots).includes(entry);
-        if (equipped) tag = 'Equipped';
-        else btns.push('<button data-a="equip">Equip</button>');
-      }
-      if (usable(def)) btns.push(`<button data-a="use">${def.category === 'food' ? (def.water && !def.food ? 'Drink' : 'Eat') : 'Use'}</button>`);
-      if (def.carryBonus) {
-        if (inv.equippedPack === def.id) tag = 'Worn';
-        else btns.push('<button data-a="wear">Wear</button>');
-      }
-      btns.push('<button data-a="drop" class="danger">Discard</button>');
-      const extra = def.weapon?.kind === 'gun' ? ` · ${entry.loaded ?? 0}/${def.weapon.magSize} loaded`
-        : def.weapon?.kind === 'melee' ? ` · ${Math.round(((entry.durability ?? 0) / def.weapon.durability) * 100)}% durability` : '';
-      const row = this.itemRow(def, entry.qty, btns.join(''), tag, extra);
-      row.addEventListener('mouseenter', () => { $('inv-desc').textContent = def.desc; });
-      row.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => this.invAction(entry, b.dataset.a!)));
-      list.appendChild(row);
+      const tile = document.createElement('div');
+      const col = RARITY_COLOR[def.rarity];
+      const equipped = Object.values(g.combat.slots).includes(entry) || inv.equippedPack === def.id;
+      tile.className = `tile${entry === this.selected ? ' sel' : ''}${equipped ? ' eq' : ''}`;
+      tile.style.setProperty('--rar', col);
+      tile.innerHTML = `<i style="--ic:url(${itemIcon(def.id)})"></i>${entry.qty > 1 ? `<span class="qty">${entry.qty}</span>` : ''}${equipped ? '<span class="eqb">E</span>' : ''}<span class="wt">${(def.weight * entry.qty).toFixed(1)}</span>`;
+      tile.title = def.name;
+      tile.addEventListener('click', () => { this.selected = entry; this.renderInventory(); });
+      tile.addEventListener('dblclick', () => {
+        if (usable(def)) this.invAction(entry, 'use');
+        else if (def.weapon && !equipped) this.invAction(entry, 'equip');
+        else if (def.carryBonus && !equipped) this.invAction(entry, 'wear');
+      });
+      grid.appendChild(tile);
     }
+    // a few empty cells so it reads as a grid
+    for (let k = rows.length; k < Math.max(24, Math.ceil(rows.length / 6) * 6); k++) grid.insertAdjacentHTML('beforeend', '<div class="tile empty-cell"></div>');
+    list.appendChild(grid);
+
+    // detail card
+    const sel = rows.find((r) => r.entry === this.selected);
+    const det = document.createElement('div');
+    det.className = 'detail';
+    if (sel) {
+      const { entry, def } = sel;
+      const col = RARITY_COLOR[def.rarity];
+      const btns: string[] = [];
+      const equipped = Object.values(g.combat.slots).includes(entry);
+      if (def.weapon && !equipped) btns.push('<button data-a="equip" class="primary">Equip</button>');
+      if (usable(def)) btns.push(`<button data-a="use" class="primary">${def.category === 'food' ? (def.water && !def.food ? 'Drink' : 'Eat') : 'Use'}</button>`);
+      if (def.carryBonus && inv.equippedPack !== def.id) btns.push('<button data-a="wear" class="primary">Wear</button>');
+      btns.push('<button data-a="drop" class="danger">Discard</button>');
+      const stats: string[] = [];
+      const w = def.weapon;
+      if (w?.kind === 'gun') stats.push(`Damage ${w.damage}${w.pellets > 1 ? ` ×${w.pellets}` : ''}`, `Magazine ${entry.loaded ?? 0}/${w.magSize}`, `Range ${w.range} m`);
+      if (w?.kind === 'melee') stats.push(`Damage ${w.damage}`, `Durability ${Math.round(((entry.durability ?? 0) / w.durability) * 100)}%`);
+      if (def.food) stats.push(`Food +${def.food}`);
+      if (def.water) stats.push(`Water ${def.water > 0 ? '+' : ''}${def.water}`);
+      if (def.heal) stats.push(`Heals ${def.heal}`);
+      if (def.carryBonus) stats.push(`Carry +${def.carryBonus} kg`);
+      det.style.setProperty('--rar', col);
+      det.innerHTML = `<div class="big"><i style="--ic:url(${itemIcon(def.id)})"></i></div>
+        <div class="dname" style="color:${col}">${def.name}</div>
+        <div class="dmeta">${def.rarity[0].toUpperCase() + def.rarity.slice(1)} · ${def.category} · ${entry.qty > 1 ? entry.qty + ' × ' : ''}${def.weight} kg</div>
+        <p>${def.desc}</p>
+        ${stats.length ? `<div class="dstats">${stats.map((x) => `<span>${x}</span>`).join('')}</div>` : ''}
+        <div class="dbtns">${btns.join('')}</div>`;
+      det.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => this.invAction(entry, b.dataset.a!)));
+    } else det.innerHTML = '<p class="dim">Select an item.</p>';
+    list.appendChild(det);
+    $('inv-desc').textContent = 'Click an item to inspect · double-click to use or equip';
     $('inv-sub').textContent = `${all.length} item stacks`;
   }
 
   private renderCrafting() {
     const g = this.game;
     const list = $('inv-list');
+    list.className = 'list';
     list.innerHTML = '';
     const here: CraftStation[] = ['hand', 'workbench', 'campfire'];
     const atStation = here.filter((s) => s !== 'hand' && g.interact.canUseStation(s));
@@ -431,6 +533,7 @@ export class UIManager {
     const g = this.game;
     const h = g.health;
     const list = $('inv-list');
+    list.className = 'list';
     $('inv-sub').textContent = g.day.label;
     const bar = (label: string, v: number, color: string, text = `${Math.round(v)}%`) =>
       `<span>${label}</span><div class="bar"><div class="fill" style="width:${v}%;background:${color}"></div></div><span class="v">${text}</span>`;
@@ -464,18 +567,6 @@ export class UIManager {
       }
     }
     this.renderInventory();
-  }
-
-  private itemRow(def: ItemDef, qty: number, buttons: string, tag = '', extra = ''): HTMLElement {
-    const row = document.createElement('div');
-    row.className = 'item';
-    const col = RARITY_COLOR[def.rarity];
-    row.innerHTML = `<div class="rar" style="background:${col}"></div>
-      <div class="nm"><span style="color:${col}">${def.name}</span> ${tag ? `<span class="tagline">${tag}</span>` : ''}
-        <small>${def.rarity[0].toUpperCase() + def.rarity.slice(1)} · ${def.category}${extra}</small></div>
-      <div class="q">${qty > 1 ? '×' + qty : ''}</div>
-      <div class="w">${(def.weight * qty).toFixed(1)} kg</div>${buttons}`;
-    return row;
   }
 
   // ---------- overlays ----------

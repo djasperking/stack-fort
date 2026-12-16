@@ -23,6 +23,7 @@ export class DayNightSystem {
   private sunDay = new THREE.Color(0xfff0dc);
   private sunLow = new THREE.Color(0xff9348);
   private moon = new THREE.Color(0x8fa6d8);
+  private fogRain = new THREE.Color();
   private wasNight = false;
 
   constructor(
@@ -85,6 +86,8 @@ export class DayNightSystem {
     }
     this.sun.target.position.set(p.x, 0, p.z);
 
+    const wd = this.game.weather?.dim ?? 0;
+    this.sun.intensity *= 1 - wd * 0.8;
     const d = this.daylight;
     this.hemi.intensity = this.base.hemi * (0.12 + 0.88 * d);
     this.hemi.color.setHex(0xbcd3f0).lerp(this.moon, 1 - d);
@@ -92,7 +95,10 @@ export class DayNightSystem {
     scene.backgroundIntensity = this.base.bg * (0.03 + 0.97 * d);
     const fog = scene.fog as THREE.FogExp2;
     fog.color.copy(this.fogNight).lerp(this.fogDay, d).lerp(this.fogDusk, low * d * 0.6);
-    fog.density = 0.0055 + (1 - d) * 0.012 + low * d * 0.003;
+    fog.color.lerp(this.fogRain.copy(fog.color).multiplyScalar(0.62), wd);
+    fog.density = 0.0055 + (1 - d) * 0.012 + low * d * 0.003 + wd * 0.011;
+    scene.backgroundIntensity *= 1 - wd * 0.55;
+    scene.environmentIntensity *= 1 - wd * 0.35;
     if (!(scene.background as THREE.Texture)?.isTexture && scene.background instanceof THREE.Color) scene.background.copy(fog.color);
     this.game.renderer.toneMappingExposure = 1.0 + (1 - d) * 0.35;
   }

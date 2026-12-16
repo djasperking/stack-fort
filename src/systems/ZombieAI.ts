@@ -68,7 +68,7 @@ export class Zombie {
     this.kind = r < 0.1 ? 'brute' : r < 0.25 ? 'runner' : 'walker';
     this.maxHealth = this.health = Math.round(rand(70, 110) * (this.kind === 'brute' ? 2.4 : this.kind === 'runner' ? 0.8 : 1));
     if (this.kind === 'brute') this.speedMul = rand(0.62, 0.75);
-    if (this.kind === 'runner') this.speedMul = rand(1.25, 1.4);
+    if (this.kind === 'runner') this.speedMul = rand(1.2, 1.3);
     if (CharLib.ready) {
       const sex = this.kind === 'brute' || Math.random() < 0.55 ? 'male' : 'female';
       this.char = new Character({
@@ -378,7 +378,7 @@ export class ZombieManager {
             const t = z.seesPlayer ? player.pos : z.lastSeen;
             tx = t.x; tz = t.z;
             const d = Math.hypot(tx - z.pos.x, tz - z.pos.z);
-            speed = 3.4 * z.speedMul * (this.game.day.isNight ? 1.15 : 1);
+            speed = Math.min(3.4, 2.6 * z.speedMul * (this.game.day.isNight ? 1.08 : 1)); // always slower than your 3.7 m/s jog
             const pd = Math.hypot(player.pos.x - z.pos.x, player.pos.z - z.pos.z);
             const dy = Math.abs(player.pos.y - z.pos.y);
             if (z.windup >= 0) {
