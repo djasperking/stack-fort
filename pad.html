@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0d0f0e" />
+  <title>Last Shelter — Controller</title>
+  <link rel="stylesheet" href="/src/pad/pad.css" />
+</head>
+<body>
+  <div id="rotate">Turn your phone sideways<br><small>Landscape works best</small></div>
+  <div id="pad">
+    <div id="topbar">
+      <span id="conn" class="off">Connecting…</span>
+      <span id="status"></span>
+      <span class="tb-btns">
+        <button data-tap="KeyV" class="mini">Camera</button>
+        <button data-tap="KeyP" class="mini">Quality</button>
+        <button id="fs" class="mini">Full screen</button>
+      </span>
+    </div>
+
+    <!-- left: movement stick lives wherever your thumb lands -->
+    <div id="move-zone"><div id="stick-base"><div id="stick-knob"></div></div><span class="zone-hint">Move</span></div>
+    <!-- right: drag to look -->
+    <div id="look-zone"><span class="zone-hint">Drag to look</span></div>
+
+    <div id="left-btns">
+      <button data-toggle="ShiftLeft" id="sprint">Sprint</button>
+      <button data-tap="KeyC" id="crouch">Crouch</button>
+    </div>
+
+    <div id="right-btns">
+      <button data-hold="Mouse0" id="attack" class="big">Attack</button>
+      <button data-hold="Mouse2" id="aim">Aim</button>
+      <button data-tap="Space" id="jump">Jump</button>
+      <button data-hold="KeyE" id="use">Use<small>hold to search</small></button>
+      <button data-tap="KeyR" id="reload">Reload</button>
+    </div>
+
+    <div id="bottom-btns">
+      <button data-tap="Digit1">1</button>
+      <button data-tap="Digit2">2</button>
+      <button data-tap="Digit3">3</button>
+      <button data-tap="Tab">Bag</button>
+      <button data-tap="takeAll">Take all</button>
+      <button data-tap="KeyF">Light</button>
+      <button data-tap="KeyB">Build</button>
+      <button data-tap="Escape">Close</button>
+    </div>
+
+    <div id="menu-overlay">
+      <h1>LAST SHELTER</h1>
+      <p id="menu-msg">Open the game on your computer, then press Start.</p>
+      <button id="start" data-tap="start" class="big">Start</button>
+    </div>
+  </div>
+  <script type="module" src="/src/pad/pad.ts"></script>
+</body>
+</html>

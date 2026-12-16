@@ -1,0 +1,57 @@
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f0e; color: #ece8dc; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; user-select: none; -webkit-user-select: none; touch-action: none; overscroll-behavior: none; }
+button { font: inherit; color: inherit; touch-action: none; }
+
+#rotate { display: none; position: fixed; inset: 0; z-index: 50; background: #0d0f0e; align-items: center; justify-content: center; text-align: center; font-size: 22px; font-weight: 700; }
+#rotate small { font-weight: 400; font-size: 14px; color: #9a9484; }
+@media (orientation: portrait) { #rotate { display: flex; } }
+
+#pad { position: fixed; inset: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: radial-gradient(ellipse at 25% 70%, #1d2420 0%, #0d0f0e 60%), #0d0f0e; }
+
+#topbar { position: absolute; top: max(8px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; align-items: center; gap: 12px; font-size: 13px; z-index: 5; }
+#conn { padding: 4px 10px; border-radius: 99px; background: rgba(120, 220, 140, 0.16); color: #9be37a; font-weight: 600; }
+#conn.off { background: rgba(229, 72, 77, 0.16); color: #ff8a80; }
+#status { flex: 1; color: #c9c3b3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-btns { display: flex; gap: 6px; }
+.mini { padding: 5px 10px; border-radius: 8px; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.12); font-size: 12px; }
+
+#move-zone, #look-zone { position: absolute; top: 44px; bottom: 64px; }
+#move-zone { left: 0; width: 46%; }
+#look-zone { right: 0; width: 54%; }
+.zone-hint { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(255,255,255,0.22); pointer-events: none; }
+
+#stick-base { position: absolute; width: 140px; height: 140px; margin: -70px 0 0 -70px; left: 30%; top: 58%; border-radius: 50%; border: 2px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.04); pointer-events: none; transition: opacity 0.2s; opacity: 0.55; }
+#stick-base.on { opacity: 1; transition: none; }
+#stick-knob { position: absolute; left: 50%; top: 50%; width: 62px; height: 62px; margin: -31px 0 0 -31px; border-radius: 50%; background: rgba(236, 232, 220, 0.85); box-shadow: 0 4px 14px rgba(0,0,0,0.5); }
+
+#pad button:not(.mini) { border-radius: 50%; background: rgba(255,255,255,0.08); border: 2px solid rgba(255,255,255,0.18); font-weight: 700; font-size: 13px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
+#pad button.down, #pad button.on { background: rgba(217, 164, 65, 0.4); border-color: #d9a441; color: #fff; }
+#pad button small { font-size: 9px; font-weight: 400; opacity: 0.7; }
+
+#left-btns { position: absolute; left: 14px; bottom: 76px; display: flex; gap: 10px; z-index: 3; }
+#left-btns button { width: 64px; height: 64px; }
+
+#right-btns { position: absolute; right: 16px; bottom: 74px; width: 250px; height: 210px; z-index: 3; pointer-events: none; }
+#right-btns button { position: absolute; width: 64px; height: 64px; pointer-events: auto; }
+#right-btns #attack { right: 0; bottom: 0; width: 96px; height: 96px; font-size: 16px; background: rgba(229, 72, 77, 0.22); border-color: rgba(229, 72, 77, 0.55); }
+#right-btns #attack.down { background: rgba(229, 72, 77, 0.6); }
+#right-btns #aim { right: 108px; bottom: 6px; }
+#right-btns #jump { right: 14px; bottom: 108px; }
+#right-btns #use { right: 100px; bottom: 82px; }
+#right-btns #reload { right: 186px; bottom: 42px; }
+
+#bottom-btns { position: absolute; left: 0; right: 0; bottom: max(8px, env(safe-area-inset-bottom)); display: flex; justify-content: center; gap: 8px; z-index: 3; }
+#bottom-btns button { width: auto !important; min-width: 50px; height: 44px !important; border-radius: 10px !important; padding: 0 12px; font-size: 13px !important; }
+
+#menu-overlay { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(13, 15, 14, 0.94); text-align: center; }
+#menu-overlay.hidden { display: none; }
+#menu-overlay h1 { margin: 0; font-size: 30px; letter-spacing: 0.25em; }
+#menu-overlay p { margin: 0; color: #c9c3b3; max-width: 420px; }
+#menu-overlay #start { width: 150px; height: 64px; border-radius: 14px !important; background: #d9a441 !important; color: #17130a !important; border: none !important; font-size: 18px; }
+
+@media (max-height: 360px) {
+  #right-btns { transform: scale(0.85); transform-origin: bottom right; }
+  #left-btns button { width: 54px; height: 54px; }
+  #stick-base { width: 120px; height: 120px; margin: -60px 0 0 -60px; }
+}

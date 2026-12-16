@@ -104,13 +104,14 @@ export class PlayerController {
     // --- intent ---
     let fx = 0, fz = 0;
     if (alive && !this.game.uiOpen && !this.game.interact.sleeping) {
-      const f = (input.down('KeyW') ? 1 : 0) - (input.down('KeyS') ? 1 : 0);
-      const s = (input.down('KeyD') ? 1 : 0) - (input.down('KeyA') ? 1 : 0);
+      // keyboard, plus the phone stick (analog: a light push walks, a full push jogs)
+      const f = (input.down('KeyW') ? 1 : 0) - (input.down('KeyS') ? 1 : 0) + input.padMoveY;
+      const s = (input.down('KeyD') ? 1 : 0) - (input.down('KeyA') ? 1 : 0) + input.padMoveX;
       const my = cam.moveYaw;
       fx = -Math.sin(my) * f + Math.cos(my) * s;
       fz = (-Math.cos(my)) * f + (-Math.sin(my)) * s;
       const l = Math.hypot(fx, fz);
-      if (l > 0) { fx /= l; fz /= l; }
+      if (l > 1) { fx /= l; fz /= l; }
       if (input.pressed('KeyC') || input.pressed('ControlLeft')) this.crouching = !this.crouching;
       if (input.pressed('Space') && this.grounded) {
         if (this.crouching) this.crouching = false;

@@ -7,6 +7,12 @@ export class Input {
   /** Keys/buttons held by the debug API (lets automated play-tests drive the game). */
   readonly virtualKeys = new Set<string>();
   readonly virtualButtons = new Set<number>();
+  /** Held by a phone controller (see PhoneLink). */
+  readonly padKeys = new Set<string>();
+  readonly padButtons = new Set<number>();
+  /** Phone joystick, -1..1 (x right, y forward). */
+  padMoveX = 0;
+  padMoveY = 0;
   mouseDX = 0;
   mouseDY = 0;
   /** Mouse wheel notches this frame (+ = scroll down / zoom out). */
@@ -66,9 +72,9 @@ export class Input {
     if (document.pointerLockElement) document.exitPointerLock();
   }
 
-  down(code: string) { return this.keys.has(code) || this.virtualKeys.has(code); }
+  down(code: string) { return this.keys.has(code) || this.virtualKeys.has(code) || this.padKeys.has(code); }
   pressed(code: string) { return this.pressedKeys.has(code); }
-  mouseDown(b: number) { return this.buttons.has(b) || this.virtualButtons.has(b); }
+  mouseDown(b: number) { return this.buttons.has(b) || this.virtualButtons.has(b) || this.padButtons.has(b); }
   mousePressed(b: number) { return this.pressedButtons.has(b); }
 
   /** Simulate an edge press (used by the debug API). */

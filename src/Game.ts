@@ -14,6 +14,7 @@ import { DayNightSystem } from './systems/DayNightSystem';
 import { InteractSystem } from './systems/InteractSystem';
 import { BuildSystem } from './systems/BuildSystem';
 import { WeatherSystem } from './systems/WeatherSystem';
+import { PhoneLink } from './core/PhoneLink';
 import { STRUCTURE } from './data/structures';
 import type { StationKind } from './world/World';
 import { UIManager } from './ui/UIManager';
@@ -47,6 +48,7 @@ export class Game {
   readonly interact: InteractSystem;
   readonly build: BuildSystem;
   readonly weather: WeatherSystem;
+  readonly phone: PhoneLink;
   private autoT = 0;
   private clock = new THREE.Timer();
   state: 'menu' | 'playing' = 'menu';
@@ -106,6 +108,7 @@ export class Game {
     this.interact = new InteractSystem(this);
     this.build = new BuildSystem(this);
     this.weather = new WeatherSystem(this);
+    this.phone = new PhoneLink(this);
     this.inv.onChange = () => this.ui.renderInventory();
 
     this.player.spawn(this.world.playerSpawn, Math.PI / 2);
@@ -154,7 +157,7 @@ export class Game {
   private manualPause = false;
 
   /** In control of the game right now (mouse captured, or overhead view and not paused). */
-  private get engaged() { return this.input.locked || (this.cam.mode === 'top' && !this.manualPause); }
+  private get engaged() { return this.input.locked || this.phone.active || (this.cam.mode === 'top' && !this.manualPause); }
 
   get paused(): boolean {
     return this.state !== 'playing' || (!this.debug && !this.engaged && !this.uiOpen && !this.health.dead);
@@ -345,7 +348,9 @@ export class Game {
         } else localStorage.setItem('ls.qualityChosen', '1');
       }
     }
+    this.phone.update(realDt);
     if (!this.paused) this.update(dt);
+    this.updatePause();
     this.input.endFrame();
     this.post.render(this.time, this.health.hurtFlash);
   }
