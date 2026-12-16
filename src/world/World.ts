@@ -87,7 +87,7 @@ export class World {
   private rng = seeded(1337);
   private shared = {
     trunk: S('pine_bark', 0xb0a090, 0x4a3628),
-    leaves: [foliageMaterial(0x4a5e34, 1), foliageMaterial(0x56683a, 2), foliageMaterial(0x3e5030, 3), foliageMaterial(0x66703c, 4)],
+    leaves: [foliageMaterial(0x4f6e32, 1), foliageMaterial(0x5d7a36, 2), foliageMaterial(0x41602e, 3), foliageMaterial(0x6e8038, 4)],
     needles: [foliageMaterial(0x34482c, 5, true), foliageMaterial(0x3c5030, 6, true)],
     deadLeaves: foliageMaterial(0x7a6438, 7),
     glass: mat(0x10161c, { roughness: 0.06, metalness: 0.9 }),
@@ -114,6 +114,7 @@ export class World {
     this.buildProps();
     this.buildCamp();
     this.buildTrees();
+    this.buildStreetDetail();
     this.buildBorder();
     this.nav.build(this.col, 0.35);
     this.mergeStatic();
@@ -201,14 +202,15 @@ export class World {
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
       const n = Math.sin(x * 0.07) * Math.cos(z * 0.06) + Math.sin(x * 0.21 + z * 0.13) * 0.5 + (this.rng() - 0.5) * 0.6;
-      const k = 0.78 + n * 0.12;
-      c.setRGB(k * (1 + n * 0.04), k, k * (0.95 - n * 0.03));
+      const k = 0.8 + n * 0.12;
+      // mostly green, with drier patches where the noise dips
+      c.setRGB(k * (0.86 - n * 0.06), k * (1.02 + n * 0.03), k * (0.74 - n * 0.04));
       colors.push(c.r, c.g, c.b);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     worldUVPlane(geo as unknown as THREE.PlaneGeometry, MAP_SIZE + 80, MAP_SIZE + 80, 5);
     const gm = Assets.textures.sparse_grass
-      ? S('sparse_grass', 0xc8c4b0, 0, { vertexColors: true })
+      ? S('sparse_grass', 0xb4cc8c, 0, { vertexColors: true })
       : new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x46502e, roughness: 1 });
     const ground = new THREE.Mesh(geo, gm);
     ground.receiveShadow = true;
@@ -583,26 +585,6 @@ export class World {
     for (const [x, z, loc, place] of [[52, -24, 'police', 'Precinct Yard'], [41, 50, 'hardware', 'Hardware Yard'], [-72, 60.3, 'residential', 'Old Shed']] as [number, number, LocationKind, string][]) {
       this.addContainer('crate', x, z, 0, loc, place);
     }
-    // street lights
-    const lamps: [number, number, number][] = [];
-    for (let x = -90; x <= 90; x += 24) {
-      if (Math.abs(x) < 8) continue;
-      for (const side of [-1, 1]) lamps.push([x, side * 6.4, side > 0 ? Math.PI : 0]);
-    }
-    const pole = S('rusty_metal_02', 0x7a8084, 0x3a3d40);
-    const head = mat(0x2a2d30, { roughness: 0.5, metalness: 0.6 });
-    const lens = mat(0xffe6b0, { emissive: 0xffc870, emissiveIntensity: 0.6, roughness: 0.3 });
-    for (const [x, z, r] of lamps) {
-      const dir = r === 0 ? 1 : -1; // arm reaches over the road
-      const g = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 5.6, 10), pole);
-      g.position.set(x, 2.8, z); g.castShadow = true; this.group.add(g);
-      this.box(0.08, 0.08, 1.6, pole, x, 5.5, z + dir * 0.8);
-      this.box(0.28, 0.12, 0.55, head, x, 5.42, z + dir * 1.6);
-      this.box(0.22, 0.02, 0.45, lens, x, 5.41, z + dir * 1.6, false);
-      this.box(0.3, 0.4, 0.3, this.shared.plinth, x, 0, z, false);
-    }
-    for (const [x, z] of lamps) this.col.addCentered(x, 0, z, 0.25, 5.5, 0.25, false);
-
     // barrels
     const barrels: [number, number, number][] = [[-31.5, 27, 0], [-31, 28.4, 1], [66, 51, 2], [54, -26, 0.5], [55, -25.2, 3], [-75.5, 58, 1], [12, -8, 0], [-7.5, 40, 2]];
     if (!this.instances('Barrel_01', { height: 0.95 }, barrels, [0.66, 0.95, 0.66])) {
@@ -802,6 +784,9 @@ export class World {
       if (blocked(x, z, 2)) continue;
       rocks.push([x, z, this.rng() * 6, 0.5 + this.rng() * 0.9]);
     }
+    const ferns: [number, number, number, number][] = [];
+    for (const [x, z, , s] of shrubs) for (let i = 0; i < 4; i++) ferns.push([x + (this.rng() - 0.5) * 1.4 * s, z + (this.rng() - 0.5) * 1.4 * s, this.rng() * 6.3, s * (0.9 + this.rng() * 0.6)]);
+    if (this.instances('fern_02', { size: 1.3 }, ferns)) shrubs.length = 0;
     for (const [x, z, r, s] of shrubs) {
       const bushM = this.shared.leaves[Math.floor(r) % this.shared.leaves.length];
       for (let i = 0; i < 3; i++) {
@@ -835,7 +820,7 @@ export class World {
     const tuft = mergeGeometries([quad, q2])!;
     const tufts: THREE.Matrix4[] = [];
     const tmp = new THREE.Object3D();
-    for (let i = 0; i < 14000 && tufts.length < 6000; i++) {
+    for (let i = 0; i < 26000 && tufts.length < 11000; i++) {
       const x = (this.rng() * 2 - 1) * (HALF + 6), z = (this.rng() * 2 - 1) * (HALF + 6);
       if (this.nearRoad(x, z, 1.8) || this.insideBuilding(x, z, 0.8) || Math.hypot(x - this.camp.x, z - this.camp.z) < 5) continue;
       // clumped: skip some areas
@@ -854,10 +839,10 @@ export class World {
     this.group.add(grass);
     // patches of leaf litter and dirt
     const dirt = S('forest_ground_04', 0xb8b0a0, 0x3a3428, { transparent: false });
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0; i < 12; i++) {
       const x = (this.rng() * 2 - 1) * (HALF - 10), z = (this.rng() * 2 - 1) * (HALF - 10);
       if (this.nearRoad(x, z, 2) || this.insideBuilding(x, z, 2)) continue;
-      const r = 3 + this.rng() * 6;
+      const r = 1.6 + this.rng() * 2.6;
       const geo = new THREE.CircleGeometry(r, 14);
       const pos = geo.attributes.position as THREE.BufferAttribute;
       for (let k = 1; k < pos.count; k++) { const f = 0.7 + this.rng() * 0.45; pos.setXY(k, pos.getX(k) * f, pos.getY(k) * f); }
@@ -869,6 +854,204 @@ export class World {
       patch.receiveShadow = true;
       this.group.add(patch);
     }
+  }
+
+  /** Street dressing: lamps, utility poles and wires, signs, carts, barriers, hydrants, rubble and weeds in the cracks. */
+  private buildStreetDetail() {
+    const free = (x: number, z: number, m: number) => !this.insideBuilding(x, z, m) &&
+      !this.col.boxes.some((b) => x > b.minX - m && x < b.maxX + m && z > b.minZ - m && z < b.maxZ + m);
+
+    // weeds pushing through the asphalt and sidewalks
+    const weeds: [number, number, number, number][] = [], dand: [number, number, number, number][] = [], nettles: [number, number, number, number][] = [];
+    for (let i = 0; i < 4000 && weeds.length < 260; i++) {
+      const r = this.roads[Math.floor(this.rng() * this.roads.length)];
+      const edge = this.rng() < 0.7;
+      const alongX = r.maxX - r.minX > r.maxZ - r.minZ;
+      let x = r.minX + this.rng() * (r.maxX - r.minX), z = r.minZ + this.rng() * (r.maxZ - r.minZ);
+      if (edge) { if (alongX) z = this.rng() < 0.5 ? r.minZ - 1.5 + this.rng() * 1.9 : r.maxZ - 0.4 + this.rng() * 1.9; else x = this.rng() < 0.5 ? r.minX - 1.5 + this.rng() * 1.9 : r.maxX - 0.4 + this.rng() * 1.9; }
+      if (!free(x, z, 0.3)) continue;
+      const k = this.rng();
+      (k < 0.5 ? weeds : k < 0.8 ? dand : nettles).push([x, z, this.rng() * 6.3, 0.7 + this.rng() * 0.8]);
+    }
+    this.instances('weed_plant_02', { size: 0.55 }, weeds);
+    this.instances('dandelion_01', { size: 0.4 }, dand);
+    this.instances('nettle_plant', { height: 0.5 }, nettles);
+    // grass cards in the cracks too
+    const quad = new THREE.PlaneGeometry(1, 0.5); quad.translate(0, 0.25, 0);
+    const tuft = mergeGeometries([quad, quad.clone().rotateY(Math.PI / 2)])!;
+    const cracks: THREE.Matrix4[] = [];
+    const o = new THREE.Object3D();
+    for (let i = 0; i < 3000 && cracks.length < 900; i++) {
+      const r = this.roads[Math.floor(this.rng() * this.roads.length)];
+      const x = r.minX - 1.6 + this.rng() * (r.maxX - r.minX + 3.2), z = r.minZ - 1.6 + this.rng() * (r.maxZ - r.minZ + 3.2);
+      if (!free(x, z, 0.2) || Math.sin(x * 0.9 + z * 0.3) < 0.2) continue;
+      o.position.set(x, 0.02, z); o.rotation.set(0, this.rng() * 3, 0); o.scale.setScalar(0.35 + this.rng() * 0.45); o.updateMatrix();
+      cracks.push(o.matrix.clone());
+    }
+    const crackGrass = new THREE.InstancedMesh(tuft, grassMaterial(), cracks.length);
+    cracks.forEach((m, i) => crackGrass.setMatrixAt(i, m));
+    crackGrass.computeBoundingSphere();
+    this.group.add(crackGrass);
+
+    // fire hydrants on corners, concrete barriers across lanes, carts and trolleys by the shops
+    this.instances('fire_hydrant', { height: 0.8 }, [[-6.9, -9, 0], [6.9, 11, 2], [-34, -6.9, 1], [29, 6.9, 3], [-6.9, 44, 0.4], [6.9, -58, 1.2]], [0.35, 0.8, 0.35]);
+    this.instances('concrete_road_barrier_02', { size: 1.6 }, [[-3.4, 70, 0], [-1.7, 70.4, 0.1], [0.2, 70.1, -0.05], [79, -2.5, 1.57], [79.3, -0.8, 1.5], [26, -45, 0.8], [27.4, -43.9, 0.7], [-60, 3.2, 0.2]], [1.6, 1.1, 0.5]);
+    this.instances('hand_truck', { height: 1.4 }, [[44, 38.4, 0.5], [-27.8, 19.6, 2.4]], [0.6, 1.4, 0.6]);
+    this.instances('industrial_storage_cart', { size: 1.6 }, [[47.5, 38.6, 0.1], [57, 37.8, 3.2]], [1.6, 1.4, 1.1]);
+    this.instances('plastic_crate_02', { size: 0.5 }, [[46.4, 38.2, 0.3], [46.5, 38.9, 1.2], [-20.6, 19.4, 0.4], [-20.3, 19.6, 2], [-29.5, 13, 0.2]]);
+    this.instances('wooden_crate_02', { size: 1.15 }, [[43, 37.6, 0.1], [-71.8, 58.6, 1.5]], [1.15, 0.47, 0.55]);
+    this.instances('propane_tank', { height: 0.55 }, [[-17.6, 19.8, 0], [-17.2, 19.9, 1], [-16.8, 19.7, 2], [61.5, 37.4, 0.4]], [0.35, 0.55, 0.35]);
+    this.instances('tree_stump_01', { size: 1.3 }, [[-58, -40, 0.4], [70, -60, 1.5], [-80, 46, 2.2], [18, 60, 1]], [1, 0.4, 1]);
+    this.instances('WetFloorSign_01', { height: 0.62 }, [[-15, -52, 0.6]]);
+    for (const [x, z, r, tip] of [[-29.8, 11.6, 0.3, 0], [-26.8, 9.4, 2.2, 1.3], [-18.4, 9.9, 4.0, 0], [49.5, 14.2, 1.1, 0], [53, 18.6, 3.6, 1.45], [60.5, 10.6, 0.2, 0]] as [number, number, number, number][]) this.shoppingCart(x, z, r, tip);
+
+    // street lamps (Poly Haven model), falling back to simple poles
+    const lamps: [number, number, number][] = [];
+    for (let x = -90; x <= 90; x += 24) {
+      if (Math.abs(x) < 8) continue;
+      for (const side of [-1, 1]) lamps.push([x, side * 6.4, side > 0 ? Math.PI : 0]);
+    }
+    if (!this.instances('street_lamp_01', { height: 4.3 }, lamps, [0.3, 4.3, 0.3])) {
+      const pole = S('rusty_metal_02', 0x7a8084, 0x3a3d40);
+      for (const [x, z] of lamps) {
+        const g = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 4.3, 10), pole);
+        g.position.set(x, 2.15, z); g.castShadow = true; this.group.add(g);
+        this.col.addCentered(x, 0, z, 0.25, 4.3, 0.25, false);
+      }
+    }
+
+    // wooden utility poles with sagging power lines along the north side of the main road
+    const poleM = S('pine_bark', 0x9a8a78, 0x4a3a2c);
+    const armM = S('weathered_planks', 0xa09080, 0x5a4a38);
+    const ins = mat(0x4a5a48, { roughness: 0.35 });
+    const wireM = mat(0x161616, { roughness: 0.6 });
+    const poles: [number, number][] = [];
+    for (let x = -96; x <= 96; x += 32) if (Math.abs(x) > 10) poles.push([x + 4, -9.2]);
+    for (let z = -88; z <= 88; z += 32) if (Math.abs(z) > 12) poles.push([9.2, z + 4]);
+    const H = 8.2;
+    const tops: THREE.Vector3[][] = [];
+    for (const [x, z] of poles) {
+      const tilt = (this.rng() - 0.5) * 0.06;
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, H, 10), poleM);
+      p.position.set(x, H / 2, z); p.rotation.z = tilt; p.castShadow = true; this.group.add(p);
+      const alongX = Math.abs(z) > 8.9 && Math.abs(z) < 9.5;
+      const arm = this.box(alongX ? 0.12 : 2.2, 0.12, alongX ? 2.2 : 0.12, armM, x, H - 0.75, z);
+      arm.castShadow = true;
+      const ends: THREE.Vector3[] = [];
+      for (const k of [-0.95, 0, 0.95]) {
+        const ix = alongX ? x : x + k, iz = alongX ? z + k : z;
+        this.box(0.08, 0.16, 0.08, ins, ix, H - 0.63, iz, false);
+        ends.push(new THREE.Vector3(ix, H - 0.47, iz));
+      }
+      tops.push(ends);
+      this.box(0.4, 0.55, 0.4, mat(0x6b7075, { metalness: 0.6, roughness: 0.5 }), x + (alongX ? 0.28 : 0), H - 2.2, z + (alongX ? 0 : 0.28), false); // transformer
+      this.col.addCentered(x, 0, z, 0.32, H, 0.32, false);
+    }
+    const wire = (a: THREE.Vector3, b: THREE.Vector3, sag: number) => {
+      const pts: THREE.Vector3[] = [];
+      for (let t = 0; t <= 1.0001; t += 1 / 16) pts.push(new THREE.Vector3().lerpVectors(a, b, t).add(new THREE.Vector3(0, -sag * 4 * t * (1 - t), 0)));
+      const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.012, 4), wireM);
+      this.group.add(m);
+    };
+    const linked = (i: number, j: number) => Math.hypot(poles[i][0] - poles[j][0], poles[i][1] - poles[j][1]) < 34;
+    for (let i = 0; i + 1 < poles.length; i++) if (linked(i, i + 1)) for (let k = 0; k < 3; k++) wire(tops[i][k], tops[i + 1][k], 0.55 + this.rng() * 0.35);
+
+    // road signs
+    const signs: [number, number, number, string][] = [[-6.8, -7.2, Math.PI / 4, 'stop'], [6.8, 7.2, -Math.PI * 0.75, 'stop'], [-40, -7.1, 0, 'MAPLE ST'], [9, -40, Math.PI / 2, 'CLINIC RD'], [70, 7.2, Math.PI, '35'], [-70, -7.2, 0, '35'], [7.2, 70, -Math.PI / 2, 'ROAD CLOSED']];
+    for (const [x, z, r, t] of signs) this.roadSign(x, z, r, t);
+
+    // rubble and broken masonry around the worst-hit buildings
+    const rubbleM = S('cracked_concrete', 0xa49e94, 0x6a6660);
+    const brickM = S('red_brick_03', 0xc8b0a0, 0x7a4a3a);
+    const chunk = new THREE.DodecahedronGeometry(0.22, 0);
+    const brick = new THREE.BoxGeometry(0.22, 0.07, 0.1);
+    const piles: [number, number, number][] = [[-37.5, -14.5, 1.4], [-22.6, -26, 1.1], [31, -24.6, 1.2], [46.4, -24.8, 0.9], [-24.5, -48.6, 1.3], [-62, 17, 1], [44, 38.8, 0.8], [22.5, 30.8, 0.9], [-4, 18, 0.7], [3.5, -36, 0.8]];
+    const cm: THREE.Matrix4[] = [], bm: THREE.Matrix4[] = [];
+    for (const [px, pz, s] of piles) {
+      for (let i = 0; i < 26 * s; i++) {
+        const a = this.rng() * 6.28, d = Math.sqrt(this.rng()) * 1.3 * s;
+        const h = Math.max(0, (1 - d / (1.3 * s)) * 0.35 * s);
+        o.position.set(px + Math.cos(a) * d, h * this.rng(), pz + Math.sin(a) * d);
+        o.rotation.set(this.rng() * 6, this.rng() * 6, this.rng() * 6);
+        const sc = 0.4 + this.rng() * 1.1;
+        o.scale.set(sc * (0.8 + this.rng() * 0.6), sc * 0.6, sc);
+        o.updateMatrix();
+        (this.rng() < 0.35 ? bm : cm).push(o.matrix.clone());
+      }
+    }
+    for (const [geo, m, list] of [[chunk, rubbleM, cm], [brick, brickM, bm]] as [THREE.BufferGeometry, THREE.Material, THREE.Matrix4[]][]) {
+      const im = new THREE.InstancedMesh(geo, m, list.length);
+      list.forEach((mm, i) => im.setMatrixAt(i, mm));
+      im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere();
+      this.group.add(im);
+    }
+  }
+
+  /** Wire shopping cart: basket of thin chrome bars on a wheeled frame. tip > 0 lays it on its side. */
+  private shoppingCart(x: number, z: number, r: number, tip: number) {
+    const parts: THREE.BufferGeometry[] = [];
+    const bar = (w: number, h: number, d: number, px: number, py: number, pz: number, rx = 0) => {
+      const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); g.translate(px, py, pz); parts.push(g);
+    };
+    const L = 0.9, W = 0.55, B = 0.42, T = 0.95;
+    for (let i = 0; i <= 8; i++) { const zz = -L / 2 + (L * i) / 8; bar(0.012, T - B, 0.012, -W / 2, (T + B) / 2, zz); bar(0.012, T - B, 0.012, W / 2, (T + B) / 2, zz); }
+    for (let i = 0; i <= 5; i++) { const xx = -W / 2 + (W * i) / 5; bar(0.012, T - B, 0.012, xx, (T + B) / 2, L / 2); bar(0.012, T - B, 0.012, xx, (T + B) / 2, -L / 2); bar(0.012, 0.012, L, xx, B, 0); }
+    for (const y of [B, (B + T) / 2, T]) { bar(W, 0.015, 0.015, 0, y, L / 2); bar(W, 0.015, 0.015, 0, y, -L / 2); bar(0.015, 0.015, L, -W / 2, y, 0); bar(0.015, 0.015, L, W / 2, y, 0); }
+    bar(W + 0.06, 0.03, 0.03, 0, T + 0.12, -L / 2 - 0.12); // handle
+    for (const sx of [-1, 1]) { bar(0.02, 0.2, 0.02, sx * (W / 2 + 0.02), T + 0.02, -L / 2 - 0.06, 0.6); bar(0.025, B - 0.1, 0.025, sx * W * 0.42, (B + 0.1) / 2, L * 0.42); bar(0.025, B - 0.1, 0.025, sx * W * 0.42, (B + 0.1) / 2, -L * 0.42); }
+    bar(W * 0.84, 0.02, 0.02, 0, 0.1, L * 0.42); bar(W * 0.84, 0.02, 0.02, 0, 0.1, -L * 0.42); bar(0.02, 0.02, L * 0.84, 0, 0.12, 0);
+    const frame = new THREE.Mesh(mergeGeometries(parts)!, mat(0xb8bec4, { metalness: 0.9, roughness: 0.38 }));
+    const wheelM = mat(0x1c1c1c, { roughness: 0.8 });
+    const g = new THREE.Group();
+    g.add(frame);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 12), wheelM);
+      w.rotation.z = Math.PI / 2; w.position.set(sx * W * 0.42, 0.05, sz * L * 0.42); g.add(w);
+    }
+    g.traverse((m) => { m.castShadow = true; });
+    g.position.set(x, 0, z); g.rotation.y = r;
+    if (tip) { g.rotation.z = tip; g.position.y = 0.29; }
+    this.group.add(g);
+    this.col.addCentered(x, 0, z, 0.8, 1, 0.8, false);
+  }
+
+  /** Metal sign on a post: a stop sign, a speed limit number, or white-on-green street/road text. */
+  private roadSign(x: number, z: number, r: number, text: string) {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const g = c.getContext('2d')!;
+    const stop = text === 'stop', limit = /^\d+$/.test(text), closed = text === 'ROAD CLOSED';
+    let w = 0.75, h = 0.75;
+    if (stop) {
+      g.fillStyle = '#b3261e'; g.beginPath();
+      for (let i = 0; i < 8; i++) { const a = Math.PI / 8 + (i * Math.PI) / 4; g.lineTo(128 + Math.cos(a) * 124, 128 + Math.sin(a) * 124); }
+      g.fill(); g.strokeStyle = '#eee'; g.lineWidth = 8; g.stroke();
+      g.fillStyle = '#f4f4f4'; g.font = 'bold 72px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('STOP', 128, 132);
+    } else if (limit) {
+      h = 0.9; w = 0.65;
+      g.fillStyle = '#ecebe4'; g.fillRect(0, 0, 256, 256); g.strokeStyle = '#111'; g.lineWidth = 8; g.strokeRect(10, 10, 236, 236);
+      g.fillStyle = '#111'; g.textAlign = 'center'; g.font = 'bold 30px Arial'; g.fillText('SPEED', 128, 58); g.fillText('LIMIT', 128, 92); g.font = 'bold 110px Arial'; g.fillText(text, 128, 210);
+    } else {
+      w = closed ? 1.2 : 1.1; h = closed ? 0.4 : 0.26;
+      g.fillStyle = closed ? '#e08a1e' : '#1d6a3a'; g.fillRect(0, 0, 256, 256);
+      g.strokeStyle = closed ? '#111' : '#eee'; g.lineWidth = 10; g.strokeRect(8, 8, 240, 240);
+      g.fillStyle = closed ? '#111' : '#f4f4f4'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 44px Arial'; g.fillText(text, 128, 132);
+    }
+    // grime
+    for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(60,45,30,${this.rng() * 0.12})`; g.fillRect(this.rng() * 256, this.rng() * 256, 2 + this.rng() * 12, 2 + this.rng() * 8); }
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const grp = new THREE.Group();
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.4, 8), mat(0x8a9096, { metalness: 0.8, roughness: 0.45 }));
+    post.position.y = 1.2; grp.add(post);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, transparent: stop, alphaTest: stop ? 0.5 : 0, roughness: 0.55, metalness: 0.3 }));
+    face.position.set(0, 2.4 - h / 2, 0.035);
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat(0x7a8086, { metalness: 0.7, roughness: 0.5 }));
+    back.position.set(0, 2.4 - h / 2, 0.03); back.rotation.y = Math.PI;
+    if (stop) back.visible = false;
+    grp.add(face, back);
+    grp.traverse((m) => { m.castShadow = true; });
+    grp.position.set(x, 0, z); grp.rotation.set(0, r, (this.rng() - 0.5) * 0.08);
+    this.group.add(grp);
+    this.col.addCentered(x, 0, z, 0.12, 2.4, 0.12, false);
   }
 
   private buildBorder() {

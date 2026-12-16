@@ -63,5 +63,5 @@ export function grassMaterial(): THREE.MeshStandardMaterial {
     }
   });
   tex.wrapS = THREE.ClampToEdgeWrapping;
-  return new THREE.MeshStandardMaterial({ color: 0x8a8f5a, map: tex, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.95 });
+  return new THREE.MeshStandardMaterial({ color: 0x7c9c46, map: tex, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.95 });
 }
