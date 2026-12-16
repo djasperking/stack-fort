@@ -4,6 +4,9 @@ import { CollisionWorld } from './Collision';
 import { NavGrid } from './NavGrid';
 import { CONTAINERS, type ContainerKind, type ItemStack, type LocationKind } from '../data/loot';
 import { seeded } from '../core/math';
+import { Assets, worldUVBox, worldUVPlane } from '../core/Assets';
+import { foliageMaterial, grassMaterial } from './Foliage';
+import { flattenStatic } from '../core/mergeGroup';
 
 export const MAP_SIZE = 200;
 const HALF = MAP_SIZE / 2;
@@ -19,6 +22,8 @@ export interface Container {
   pos: THREE.Vector3;
   mesh: THREE.Object3D;
   mats: THREE.MeshStandardMaterial[];
+  /** Inside a building (hidden sooner when the player is far). */
+  indoor: boolean;
   searched: boolean;
   items: ItemStack[] | null;
 }
@@ -45,7 +50,16 @@ interface BuildingDef {
 }
 
 const mat = (color: number, extra: THREE.MeshStandardMaterialParameters = {}) =>
-  new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.9, ...extra });
+  new THREE.MeshStandardMaterial({ color, roughness: 0.9, ...extra });
+const S = (id: string, tint = 0xffffff, fallback = 0x888888, extra: THREE.MeshStandardMaterialParameters = {}) =>
+  Assets.surface(id, tint, fallback, extra);
+let cardboard: THREE.MeshStandardMaterial | null = null;
+/** Brown corrugated cardboard (shared). */
+function cardboardMaterial(): THREE.MeshStandardMaterial {
+  if (!cardboard) cardboard = Assets.surface('wooden_rough_planks', 0xd8b080, 0xa07c4e, { roughness: 1, metalness: 0 });
+  return cardboard;
+}
+const lighten = (c: number, k: number) => new THREE.Color(c).lerp(new THREE.Color(0xffffff), k).getHex();
 
 /** Builds the town of Hollow Creek: ground, roads, buildings, props, loot containers. */
 export class World {
@@ -58,17 +72,21 @@ export class World {
   readonly playerSpawn = new THREE.Vector3(-82, 0, 2.5);
   private rng = seeded(1337);
   private shared = {
-    trunk: mat(0x4a3628),
-    leaves: [mat(0x3d5a2e), mat(0x4b6631), mat(0x34502a), mat(0x5a6b30)],
-    deadLeaves: mat(0x6b5a35),
-    glass: mat(0x1b2733, { roughness: 0.2, metalness: 0.3, emissive: 0x0a1118 }),
-    metal: mat(0x555b60, { metalness: 0.4, roughness: 0.6 }),
-    darkMetal: mat(0x2c2f33, { metalness: 0.4, roughness: 0.6 }),
+    trunk: S('pine_bark', 0xb0a090, 0x4a3628),
+    leaves: [foliageMaterial(0x4a5e34, 1), foliageMaterial(0x56683a, 2), foliageMaterial(0x3e5030, 3), foliageMaterial(0x66703c, 4)],
+    needles: [foliageMaterial(0x34482c, 5, true), foliageMaterial(0x3c5030, 6, true)],
+    deadLeaves: foliageMaterial(0x7a6438, 7),
+    glass: mat(0x10161c, { roughness: 0.06, metalness: 0.9 }),
+    frame: S('weathered_planks', 0xd8d2c4, 0xb0aaa0),
+    boards: S('wooden_rough_planks', 0xc8b8a0, 0x6a5038),
+    metal: S('rusty_metal_02', 0xb8bcc0, 0x555b60),
+    darkMetal: S('rusty_metal_02', 0x606468, 0x2c2f33),
     tire: mat(0x161616),
-    road: mat(0x2e2f31),
-    line: mat(0xb8a75a),
-    concrete: mat(0x6a6863),
-    sidewalk: mat(0x7d7b75),
+    road: S('worn_asphalt', 0xd0d0d0, 0x2e2f31),
+    line: mat(0xb8a75a, { roughness: 0.8 }),
+    concrete: S('cracked_concrete', 0xa8a8a4, 0x6a6863),
+    sidewalk: S('cracked_concrete', 0xd8d8d4, 0x7d7b75),
+    plinth: S('concrete_block_wall', 0x8a8a86, 0x5a5a56),
   };
   private nextContainerId = 1;
 
@@ -91,16 +109,17 @@ export class World {
    * one mesh each. Thousands of boxes become a few dozen draw calls.
    */
   private mergeStatic() {
-    const groups = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const groups = new Map<THREE.MeshStandardMaterial, THREE.BufferGeometry[]>();
     const merged: THREE.Mesh[] = [];
     this.group.updateMatrixWorld(true);
     for (const child of [...this.group.children]) {
       const mesh = child as THREE.Mesh;
-      if (!mesh.isMesh || Array.isArray(mesh.material)) continue;
+      if (!mesh.isMesh || Array.isArray(mesh.material) || (mesh as THREE.InstancedMesh).isInstancedMesh) continue;
       const m = mesh.material as THREE.MeshStandardMaterial;
-      if (m.transparent || m.map || m.vertexColors || !mesh.geometry.attributes.normal) continue;
+      if (m.transparent || m.userData.noMerge || m.vertexColors || !mesh.geometry.attributes.normal) continue;
       let geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-      for (const name of Object.keys(geo.attributes)) if (name !== 'position' && name !== 'normal') geo.deleteAttribute(name);
+      for (const name of Object.keys(geo.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') geo.deleteAttribute(name);
+      if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
       geo.applyMatrix4(mesh.matrixWorld);
       if (!groups.has(m)) groups.set(m, []);
       groups.get(m)!.push(geo);
@@ -113,7 +132,8 @@ export class World {
       const big = mergeGeometries(geos, false);
       if (!big) continue;
       const out = new THREE.Mesh(big, m);
-      out.castShadow = true;
+      out.castShadow = !m.alphaTest; // foliage cards cast shadows via their own depth material below
+      if (m.alphaTest) { out.castShadow = true; out.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: m.map, alphaTest: m.alphaTest }); }
       out.receiveShadow = true;
       this.group.add(out);
     }
@@ -121,7 +141,10 @@ export class World {
 
   // ---------- helpers ----------
   private box(sx: number, sy: number, sz: number, m: THREE.Material, x: number, y: number, z: number, shadow = true): THREE.Mesh {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m);
+    const geo = new THREE.BoxGeometry(sx, sy, sz);
+    const tile = (m as THREE.MeshStandardMaterial).userData?.tile;
+    if (tile) worldUVBox(geo, sx, sy, sz, tile);
+    const mesh = new THREE.Mesh(geo, m);
     mesh.position.set(x, y + sy / 2, z);
     mesh.castShadow = shadow;
     mesh.receiveShadow = true;
@@ -163,17 +186,25 @@ export class World {
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
       const n = Math.sin(x * 0.07) * Math.cos(z * 0.06) + Math.sin(x * 0.21 + z * 0.13) * 0.5 + (this.rng() - 0.5) * 0.6;
-      c.setHSL(0.2 + n * 0.02, 0.28 + n * 0.05, 0.2 + n * 0.035);
+      const k = 0.78 + n * 0.12;
+      c.setRGB(k * (1 + n * 0.04), k, k * (0.95 - n * 0.03));
       colors.push(c.r, c.g, c.b);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));
+    worldUVPlane(geo as unknown as THREE.PlaneGeometry, MAP_SIZE + 80, MAP_SIZE + 80, 5);
+    const gm = Assets.textures.sparse_grass
+      ? S('sparse_grass', 0xc8c4b0, 0, { vertexColors: true })
+      : new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x46502e, roughness: 1 });
+    const ground = new THREE.Mesh(geo, gm);
     ground.receiveShadow = true;
     this.group.add(ground);
   }
 
   private flat(minX: number, maxX: number, minZ: number, maxZ: number, m: THREE.Material, y: number) {
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(maxX - minX, maxZ - minZ), m);
+    const geo = new THREE.PlaneGeometry(maxX - minX, maxZ - minZ);
+    const tile = (m as THREE.MeshStandardMaterial).userData?.tile;
+    if (tile) worldUVPlane(geo, maxX - minX, maxZ - minZ, tile);
+    const mesh = new THREE.Mesh(geo, m);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set((minX + maxX) / 2, y, (minZ + maxZ) / 2);
     mesh.receiveShadow = true;
@@ -230,7 +261,25 @@ export class World {
         const count = Math.floor(L / 3.2);
         for (let i = 0; i < count; i++) {
           const c = a + (L / count) * (i + 0.5);
-          place(c - 0.6, c + 0.6, 1.15, 2.1, this.shared.glass, WALL_T + 0.06, false);
+          place(c - 0.6, c + 0.6, 1.15, 2.1, this.shared.glass, WALL_T + 0.02, false);
+          place(c - 0.68, c + 0.68, 1.07, 1.15, this.shared.frame, WALL_T + 0.1, false);   // sill
+          place(c - 0.68, c + 0.68, 2.1, 2.18, this.shared.frame, WALL_T + 0.1, false);    // lintel
+          place(c - 0.68, c - 0.6, 1.15, 2.1, this.shared.frame, WALL_T + 0.1, false);
+          place(c + 0.6, c + 0.68, 1.15, 2.1, this.shared.frame, WALL_T + 0.1, false);
+          if (this.rng() < 0.45) {
+            // boarded up: planks across the outside of the window
+            for (const [y, tilt] of [[1.35, 0.12], [1.62, -0.08], [1.9, 0.1]] as [number, number][]) {
+              if (this.rng() < 0.2) continue;
+              const plank = this.box(axis === 'x' ? 1.5 : 0.04, 0.16, axis === 'x' ? 0.04 : 1.5, this.shared.boards, axis === 'x' ? c : fixed, y, axis === 'x' ? fixed : c, false);
+              for (const sgn of [-1, 1]) {
+                const pl = plank.clone();
+                pl.position[axis === 'x' ? 'z' : 'x'] = fixed + sgn * (WALL_T / 2 + 0.04);
+                pl.rotation[axis === 'x' ? 'z' : 'x'] = tilt * sgn;
+                this.group.add(pl);
+              }
+              this.group.remove(plank);
+            }
+          }
         }
       }
     }
@@ -239,7 +288,8 @@ export class World {
 
   private buildBuilding(def: BuildingDef) {
     const { x, z, w, d, h } = def;
-    const wallM = mat(def.wall);
+    const wallTex = def.kind === 'hardware' ? 'red_brick_03' : def.kind === 'police' || def.kind === 'medical' ? 'concrete_block_wall' : def.kind === 'residential' ? 'weathered_planks' : 'worn_plaster_wall';
+    const wallM = S(wallTex, def.kind === 'hardware' ? 0xd8c8c0 : lighten(def.wall, 0.55), def.wall);
     const minX = x - w / 2, maxX = x + w / 2, minZ = z - d / 2, maxZ = z + d / 2;
     const gapsFor = (side: Side) => def.doors.filter((dd) => dd.side === side)
       .map((dd) => ({ c: (side === 'n' || side === 's' ? x : z) + dd.at, w: dd.width }));
@@ -248,7 +298,7 @@ export class World {
     this.wallLine('z', minX, minZ + WALL_T / 2, maxZ - WALL_T / 2, h, gapsFor('w'), wallM, true);
     this.wallLine('z', maxX, minZ + WALL_T / 2, maxZ - WALL_T / 2, h, gapsFor('e'), wallM, true);
 
-    const innerM = mat(new THREE.Color(def.wall).multiplyScalar(0.85).getHex());
+    const innerM = S('worn_plaster_wall', lighten(def.wall, 0.6), def.wall);
     for (const iw of def.inner ?? []) {
       const gaps = iw.doorAt !== undefined ? [{ c: 0, w: iw.doorWidth ?? 1.8 }] : [];
       if (iw.z1 === iw.z2) {
@@ -263,11 +313,32 @@ export class World {
     }
 
     // floor
-    this.flat(minX, maxX, minZ, maxZ, mat(def.floor), 0.03);
+    this.flat(minX, maxX, minZ, maxZ, def.kind === 'residential'
+      ? S('wood_planks_dirt', 0xd8ccc0, def.floor) : S('concrete_floor_worn_001', 0xc8c8c4, def.floor), 0.03);
+    // concrete foundation strip
+    this.box(w + 0.5, 0.22, 0.12, this.shared.plinth, x, 0, minZ - 0.2, false);
+    this.box(w + 0.5, 0.22, 0.12, this.shared.plinth, x, 0, maxZ + 0.2, false);
+    this.box(0.12, 0.22, d + 0.3, this.shared.plinth, minX - 0.2, 0, z, false);
+    this.box(0.12, 0.22, d + 0.3, this.shared.plinth, maxX + 0.2, 0, z, false);
+    // door frames
+    for (const dd of def.doors) {
+      const along = dd.side === 'n' || dd.side === 's';
+      const c = (along ? x : z) + dd.at;
+      const fixed = dd.side === 'n' ? minZ : dd.side === 's' ? maxZ : dd.side === 'w' ? minX : maxX;
+      for (const sgn of [-1, 1]) {
+        const p = c + sgn * (dd.width / 2 + 0.05);
+        if (along) this.box(0.1, DOOR_H, WALL_T + 0.1, this.shared.frame, p, 0, fixed, false);
+        else this.box(WALL_T + 0.1, DOOR_H, 0.1, this.shared.frame, fixed, 0, p, false);
+      }
+      if (along) this.box(dd.width + 0.2, 0.12, WALL_T + 0.1, this.shared.frame, c, DOOR_H, fixed, false);
+      else this.box(WALL_T + 0.1, 0.12, dd.width + 0.2, this.shared.frame, fixed, DOOR_H, c, false);
+    }
 
     // roof (fades out when the player walks inside)
     const roofMats: THREE.MeshStandardMaterial[] = [];
-    const roofM = mat(def.roof, { transparent: true, opacity: 1 });
+    const roofM = (def.pitched ? S('roof_tiles', lighten(def.roof, 0.35), def.roof) : S('rusty_corrugated_iron', 0x9a9890, def.roof)).clone();
+    roofM.transparent = true;
+    roofM.opacity = 1;
     roofMats.push(roofM);
     const slab = this.box(w + 0.8, 0.3, d + 0.8, roofM, x, h, z);
     slab.renderOrder = 2;
@@ -281,6 +352,9 @@ export class World {
       const geo = new THREE.ExtrudeGeometry(shape, { depth: w + 0.8, bevelEnabled: false });
       geo.rotateY(Math.PI / 2);
       geo.translate(-(w + 0.8) / 2, 0, 0);
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 3, uv.getY(i) / 3);
+      geo.computeVertexNormals();
       const pr = new THREE.Mesh(geo, roofM);
       pr.position.set(x, h + 0.3, z);
       pr.castShadow = true;
@@ -288,7 +362,9 @@ export class World {
       this.group.add(pr);
     } else {
       // parapet
-      const trimM = mat(new THREE.Color(def.wall).multiplyScalar(0.7).getHex(), { transparent: true, opacity: 1 });
+      const trimM = S('concrete_block_wall', 0x7a7a76, def.wall).clone();
+      trimM.transparent = true;
+      trimM.opacity = 1;
       roofMats.push(trimM);
       this.box(w + 0.8, 0.5, 0.3, trimM, x, h + 0.3, minZ - 0.25).renderOrder = 2;
       this.box(w + 0.8, 0.5, 0.3, trimM, x, h + 0.3, maxZ + 0.25).renderOrder = 2;
@@ -322,6 +398,7 @@ export class World {
     const signW = Math.min(def.w * 0.8, 6);
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(signW, signW * 112 / 512),
       new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8, emissive: 0x222222, emissiveMap: tex }));
+    (mesh.material as THREE.MeshStandardMaterial).userData.noMerge = true;
     const y = def.h - 0.45;
     const off = WALL_T / 2 + 0.03;
     const { x, z, w, d } = def;
@@ -344,12 +421,14 @@ export class World {
       mats = existingMats ?? [];
     } else {
       const built = buildContainerMesh(kind);
+      flattenStatic(built.group);
       mesh = built.group;
       mats = built.mats;
       size = built.size;
       mesh.position.set(x, 0, z);
       mesh.rotation.y = rot;
-      mesh.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      const indoor = !!this.insideBuilding(x, z);
+      mesh.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = !indoor; o.receiveShadow = true; } });
       this.group.add(mesh);
       const turned = Math.abs(Math.sin(rot)) > 0.5;
       const sx = turned ? size[2] : size[0], sz = turned ? size[0] : size[2];
@@ -358,13 +437,13 @@ export class World {
     // interaction point: a little in front of the container
     const front = existing ? 0 : size[2] / 2 + 0.35;
     const pos = new THREE.Vector3(x + Math.sin(rot) * front, 0, z + Math.cos(rot) * front);
-    this.containers.push({ id: this.nextContainerId++, kind, location, place, pos, mesh, mats, searched: false, items: null });
+    this.containers.push({ id: this.nextContainerId++, kind, location, place, pos, mesh, mats, indoor: !!this.insideBuilding(x, z), searched: false, items: null });
   }
 
   // ---------- outdoor props ----------
   private buildGasCanopy() {
-    const m = mat(0xb9b3a5);
-    const stripe = mat(0xa8442f);
+    const m = S('worn_plaster_wall', 0xe0dcd0, 0xb9b3a5);
+    const stripe = S('rusty_metal_02', 0xc05040, 0xa8442f);
     const cx = -24, cz = 12.5;
     for (const [px, pz] of [[-5, -2.2], [5, -2.2], [-5, 2.2], [5, 2.2]]) {
       this.box(0.35, 4.2, 0.35, m, cx + px, 0, cz + pz);
@@ -379,39 +458,90 @@ export class World {
     }
   }
 
+  /** Place many copies of a downloaded model cheaply (one draw call per model part). */
+  private instances(id: string, fit: { size?: number; height?: number }, list: [number, number, number, number?][], collide?: [number, number, number]): boolean {
+    if (!list.length) return true;
+    const f = Assets.fitted(id, fit);
+    if (!f) return false;
+    f.updateMatrixWorld(true);
+    const meshes: THREE.Mesh[] = [];
+    f.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
+    const place = new THREE.Matrix4(), out = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
+    const Y = new THREE.Vector3(0, 1, 0);
+    for (const m of meshes) {
+      const inst = new THREE.InstancedMesh(m.geometry, m.material, list.length);
+      list.forEach(([x, z, r, s = 1], i) => {
+        place.compose(pos.set(x, 0, z), q.setFromAxisAngle(Y, r), sc.setScalar(s));
+        inst.setMatrixAt(i, out.multiplyMatrices(place, m.matrixWorld));
+      });
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      inst.computeBoundingSphere();
+      this.group.add(inst);
+    }
+    if (collide) for (const [x, z, , s = 1] of list) this.col.addCentered(x, 0, z, collide[0] * s, collide[1] * s, collide[2] * s, false);
+    return true;
+  }
+
   private makeCar(x: number, z: number, rot: number, color: number, police = false) {
     const g = new THREE.Group();
-    const body = mat(color, { roughness: 0.7, metalness: 0.2 });
-    const rust = mat(0x6b4630);
+    const body = S('rusty_metal_02', lighten(color, 0.3), color).clone();
+    const roofM = police ? S('rusty_metal_02', 0xf0f0f0, 0xe8e8e8) : body;
+    const rust = S('rusty_metal_02', 0x8a5a3a, 0x6b4630);
+    const trim = mat(0x1a1a1a, { roughness: 0.6 });
+    const chrome = mat(0x9aa0a6, { metalness: 0.9, roughness: 0.3 });
     const mats = [body];
     const add = (geo: THREE.BufferGeometry, m: THREE.Material, px: number, py: number, pz: number) => {
+      const tile = (m as THREE.MeshStandardMaterial).userData?.tile;
+      if (tile && (geo as THREE.BoxGeometry).parameters?.width !== undefined) {
+        const p = (geo as THREE.BoxGeometry).parameters;
+        worldUVBox(geo as THREE.BoxGeometry, p.width, p.height, p.depth, tile);
+      }
       const mesh = new THREE.Mesh(geo, m);
       mesh.position.set(px, py, pz);
       mesh.castShadow = true; mesh.receiveShadow = true;
       g.add(mesh);
       return mesh;
     };
-    add(new THREE.BoxGeometry(4.2, 0.65, 1.8), body, 0, 0.7, 0);
-    add(new THREE.BoxGeometry(2.2, 0.6, 1.65), police ? mat(0xe8e8e8) : body, -0.2, 1.32, 0);
-    add(new THREE.BoxGeometry(2.0, 0.5, 1.68), this.shared.glass, -0.2, 1.3, 0);
-    add(new THREE.BoxGeometry(0.9, 0.3, 1.0), rust, 1.2, 1.05, 0.25);
+    add(new THREE.BoxGeometry(4.2, 0.55, 1.8), body, 0, 0.68, 0);                 // lower body
+    add(new THREE.BoxGeometry(1.1, 0.14, 1.78), body, 1.45, 1.0, 0).rotation.z = -0.08; // hood
+    add(new THREE.BoxGeometry(0.8, 0.14, 1.78), body, -1.7, 1.0, 0);             // trunk lid
+    const cabin = add(new THREE.BoxGeometry(2.1, 0.62, 1.66), roofM, -0.25, 1.3, 0);
+    cabin.scale.set(1, 1, 1);
+    add(new THREE.BoxGeometry(1.9, 0.48, 1.69), this.shared.glass, -0.25, 1.28, 0); // windows
+    add(new THREE.BoxGeometry(0.06, 0.5, 1.5), this.shared.glass, 0.82, 1.27, 0).rotation.z = 0.5; // windscreen
+    add(new THREE.BoxGeometry(0.9, 0.28, 0.9), rust, 1.1, 0.98, 0.3);            // rust patch
+    add(new THREE.BoxGeometry(0.18, 0.22, 1.86), trim, 2.1, 0.55, 0);           // bumpers
+    add(new THREE.BoxGeometry(0.18, 0.22, 1.86), trim, -2.1, 0.55, 0);
+    add(new THREE.BoxGeometry(0.05, 0.12, 0.3), chrome, 2.12, 0.78, 0.6);         // headlights
+    add(new THREE.BoxGeometry(0.05, 0.12, 0.3), chrome, 2.12, 0.78, -0.6);
+    add(new THREE.BoxGeometry(0.05, 0.1, 0.3), mat(0x5a1010, { roughness: 0.4 }), -2.12, 0.8, 0.6);
+    add(new THREE.BoxGeometry(0.05, 0.1, 0.3), mat(0x5a1010, { roughness: 0.4 }), -2.12, 0.8, -0.6);
     if (police) {
-      add(new THREE.BoxGeometry(0.3, 0.15, 1.1), mat(0x2244aa, { emissive: 0x112266 }), -0.2, 1.7, 0);
-      add(new THREE.BoxGeometry(4.22, 0.2, 1.82), mat(0x111111), 0, 0.75, 0);
+      add(new THREE.BoxGeometry(0.3, 0.12, 1.1), mat(0x2244aa, { emissive: 0x112266 }), -0.25, 1.67, 0.3);
+      add(new THREE.BoxGeometry(0.3, 0.12, 1.1), mat(0xaa2222, { emissive: 0x661111 }), -0.25, 1.67, -0.3);
+      add(new THREE.BoxGeometry(4.22, 0.22, 1.82), mat(0x111111, { roughness: 0.5 }), 0, 0.75, 0);
     }
-    const wheel = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 10);
+    const wheel = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 16);
     wheel.rotateX(Math.PI / 2);
-    for (const [wx, wz] of [[1.35, 0.85], [-1.35, 0.85], [1.35, -0.85], [-1.35, -0.85]]) add(wheel, this.shared.tire, wx, 0.38, wz);
+    const hub = new THREE.CylinderGeometry(0.18, 0.18, 0.27, 10);
+    hub.rotateX(Math.PI / 2);
+    for (const [wx, wz, flat] of [[1.35, 0.85, 0], [-1.35, 0.85, 1], [1.35, -0.85, 0], [-1.35, -0.85, 0]]) {
+      const w = add(wheel, this.shared.tire, wx, flat ? 0.3 : 0.36, wz);
+      if (flat) w.scale.set(1, 0.8, 1);
+      add(hub, this.shared.darkMetal, wx, flat ? 0.3 : 0.36, wz);
+    }
     g.position.set(x, 0, z);
     g.rotation.y = rot;
+    g.rotation.z = (this.rng() - 0.5) * 0.03;
     this.group.add(g);
-    // collision: approximate rotated car with up to 3 boxes along its length
+    // collision: approximate rotated car with boxes along its length
     const dirX = Math.cos(rot), dirZ = -Math.sin(rot);
     for (const t of [-1.4, 0, 1.4]) {
       const cx = x + dirX * t, cz = z + dirZ * t;
       this.col.add(cx - 0.9, 0, cz - 0.9, cx + 0.9, 1.05, cz + 0.9, false);
     }
-    this.col.add(x + dirX * -0.2 - 0.8, 1.05, z + dirZ * -0.2 - 0.8, x + dirX * -0.2 + 0.8, 1.62, z + dirZ * -0.2 + 0.8, false);
+    this.col.add(x + dirX * -0.25 - 0.8, 1.05, z + dirZ * -0.25 - 0.8, x + dirX * -0.25 + 0.8, 1.62, z + dirZ * -0.25 + 0.8, false);
     // trunk at the back (-x local)
     const tx = x - dirX * 2.6, tz = z - dirZ * 2.6;
     this.addContainer('car_trunk', tx, tz, 0, 'street', 'Wrecked Car', g, mats);
@@ -425,6 +555,8 @@ export class World {
       [-88, 2.4, 3.1, 0x55624a], [24, -2.6, 0.2, 0x2f3d55],
     ];
     for (const [x, z, r, c, p] of cars) this.makeCar(x, z, r, c, p);
+    // tarp-covered cars in driveways and lots
+    this.instances('covered_car', { size: 4.4 }, [[58, 28, 0.05], [-44, 12, 1.5], [33, 12, -0.1]], [2.2, 1.5, 2.2]);
   }
 
   private buildProps() {
@@ -437,41 +569,57 @@ export class World {
       this.addContainer('crate', x, z, 0, loc, place);
     }
     // street lights
-    const pole = mat(0x3a3d40);
-    const bulb = mat(0xffe6a8, { emissive: 0xffc870, emissiveIntensity: 0.9 });
+    const lamps: [number, number, number][] = [];
     for (let x = -90; x <= 90; x += 24) {
       if (Math.abs(x) < 8) continue;
-      for (const side of [-1, 1]) {
-        const z = side * 6.4;
-        this.box(0.18, 5.5, 0.18, pole, x, 0, z);
-        this.box(0.12, 0.12, 1.4, pole, x, 5.4, z - side * 0.7);
-        this.box(0.35, 0.12, 0.5, bulb, x, 5.3, z - side * 1.3, false);
-        this.col.addCentered(x, 0, z, 0.2, 5.5, 0.2, false);
-      }
+      for (const side of [-1, 1]) lamps.push([x, side * 6.4, side > 0 ? Math.PI : 0]);
     }
-    // barrels & rubble clusters
-    const barrelGeo = new THREE.CylinderGeometry(0.33, 0.33, 0.95, 10);
-    const barrelMats = [mat(0x5b3b2a), mat(0x3e5262), mat(0x6e6a2e)];
-    const barrels: [number, number][] = [[-31.5, 27], [-31, 28.4], [66, 51], [54, -26], [55, -25.2], [-75.5, 58], [12, -8], [-7.5, 40]];
-    for (const [x, z] of barrels) {
-      const m = new THREE.Mesh(barrelGeo, barrelMats[Math.floor(this.rng() * 3)]);
-      m.position.set(x, 0.475, z);
-      m.castShadow = true;
-      this.group.add(m);
-      this.col.addCentered(x, 0, z, 0.66, 0.95, 0.66, false);
+    const pole = S('rusty_metal_02', 0x7a8084, 0x3a3d40);
+    const head = mat(0x2a2d30, { roughness: 0.5, metalness: 0.6 });
+    const lens = mat(0xffe6b0, { emissive: 0xffc870, emissiveIntensity: 0.6, roughness: 0.3 });
+    for (const [x, z, r] of lamps) {
+      const dir = r === 0 ? 1 : -1; // arm reaches over the road
+      const g = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 5.6, 10), pole);
+      g.position.set(x, 2.8, z); g.castShadow = true; this.group.add(g);
+      this.box(0.08, 0.08, 1.6, pole, x, 5.5, z + dir * 0.8);
+      this.box(0.28, 0.12, 0.55, head, x, 5.42, z + dir * 1.6);
+      this.box(0.22, 0.02, 0.45, lens, x, 5.41, z + dir * 1.6, false);
+      this.box(0.3, 0.4, 0.3, this.shared.plinth, x, 0, z, false);
     }
+    for (const [x, z] of lamps) this.col.addCentered(x, 0, z, 0.25, 5.5, 0.25, false);
+
+    // barrels
+    const barrels: [number, number, number][] = [[-31.5, 27, 0], [-31, 28.4, 1], [66, 51, 2], [54, -26, 0.5], [55, -25.2, 3], [-75.5, 58, 1], [12, -8, 0], [-7.5, 40, 2]];
+    if (!this.instances('Barrel_01', { height: 0.95 }, barrels, [0.66, 0.95, 0.66])) {
+      for (const [x, z] of barrels) { this.box(0.6, 0.95, 0.6, this.shared.metal, x, 0, z); this.col.addCentered(x, 0, z, 0.66, 0.95, 0.66, false); }
+    }
+    // debris: tyres, bin bags, trash cans, jerrycans, boxes, utility boxes
+    this.instances('old_tyre', { size: 0.75 }, [[-66, -5.6, 0.3], [-43, 5.8, 1], [16, 6, 2], [69, 52, 0], [-29.5, 31.6, 1.2], [-86, 6, 0.4], [12, -6.4, 2.2]]);
+    this.instances('trashbag', { size: 0.6 }, [[-31.5, 31, 0], [-28.5, 31.4, 1], [66.5, 56, 2], [51.5, -41.5, 0.4], [-18, -65.5, 1], [-26, -13.6, 2], [-50, 16, 0.3], [25.5, 18.5, 1.1]]);
+    this.instances('metal_trash_can', { height: 0.9 }, [[-26.5, -14, 0], [-49, 16.3, 1], [24.5, 18.2, 2], [-11, -48.4, 0.5]], [0.55, 0.9, 0.55]);
+    const can = mat(0x8a1c14, { roughness: 0.5, metalness: 0.4 });
+    for (const [x, z] of [[-27.5, 12.4], [-21.2, 13.1], [56, 30], [-71, 61]]) this.box(0.35, 0.45, 0.17, can, x, 0, z);
+    const card = cardboardMaterial();
+    for (const [x, z, s] of [[44.5, 37.8, 0.55], [45.2, 38.2, 0.45], [60, 38, 0.6], [-19, 19.5, 0.5], [41.5, -24.6, 0.5]]) this.box(s, s * 0.75, s * 0.8, card, x, 0, z).rotation.y = x;
+    this.instances('utility_box_01', { height: 1.3 }, [[7.2, 7.2, Math.PI], [-7.2, -7.2, 0], [-41, 7.6, Math.PI]], [0.8, 1.3, 0.5]);
+    this.instances('sofa_02', { size: 1.9 }, [[-27, -13.2, Math.PI + 0.3]], [1.9, 0.8, 0.9]);
+    this.instances('portable_generator', { size: 0.8 }, [[65.5, 43, 0.6]], [0.8, 0.6, 0.6]);
+    this.instances('wooden_military_crate', { size: 1.1 }, [[53.6, -23.8, 0.2], [53.8, -22.6, 0.1]], [1.1, 0.5, 0.6]);
+
     // wooden fences around the house yards
-    const fenceM = mat(0x6a5038);
+    const fenceM = S('weathered_planks', 0xbfb0a0, 0x6a5038);
     const fence = (x1: number, z1: number, x2: number, z2: number) => {
       const horizontal = z1 === z2;
       const len = horizontal ? Math.abs(x2 - x1) : Math.abs(z2 - z1);
       const cx = (x1 + x2) / 2, cz = (z1 + z2) / 2;
       for (const y of [0.35, 0.85]) {
-        if (horizontal) this.box(len, 0.12, 0.08, fenceM, cx, y, cz); else this.box(0.08, 0.12, len, fenceM, cx, y, cz);
+        if (horizontal) this.box(len, 0.12, 0.05, fenceM, cx, y, cz); else this.box(0.05, 0.12, len, fenceM, cx, y, cz);
       }
-      for (let t = 0; t <= len; t += 2) {
+      for (let t = 0; t <= len; t += 0.5) {
+        if (this.rng() < 0.12) continue; // missing slats
         const px = horizontal ? Math.min(x1, x2) + t : x1, pz = horizontal ? z1 : Math.min(z1, z2) + t;
-        this.box(0.14, 1.1, 0.14, fenceM, px, 0, pz);
+        const h = 1.0 + this.rng() * 0.15;
+        if (horizontal) this.box(0.14, h, 0.03, fenceM, px, 0, pz + 0.04); else this.box(0.03, h, 0.14, fenceM, px + 0.04, 0, pz);
       }
       if (horizontal) this.col.add(Math.min(x1, x2), 0, z1 - 0.08, Math.max(x1, x2), 1.1, z1 + 0.08, false);
       else this.col.add(x1 - 0.08, 0, Math.min(z1, z2), x1 + 0.08, 1.1, Math.max(z1, z2), false);
@@ -480,64 +628,168 @@ export class World {
     fence(-64, 34, -46, 34); fence(-64, 34, -64, 26);
     fence(21, 36, 40, 36); fence(40, 36, 40, 28);
     // shed near the west fields
-    const shedM = mat(0x5f4a3a);
+    const shedM = S('weathered_planks', 0xa89888, 0x5f4a3a);
     this.box(4, 2.6, 0.2, shedM, -72, 0, 62); this.col.add(-74, 0, 61.9, -70, 2.6, 62.1);
     this.box(0.2, 2.6, 3, shedM, -74, 0, 60.5); this.col.add(-74.1, 0, 59, -73.9, 2.6, 62);
     this.box(0.2, 2.6, 3, shedM, -70, 0, 60.5); this.col.add(-70.1, 0, 59, -69.9, 2.6, 62);
-    this.box(4.4, 0.15, 3.6, mat(0x45362b), -72, 2.6, 60.5);
+    this.box(4.4, 0.15, 3.6, S('rusty_corrugated_iron', 0x9a9890, 0x45362b), -72, 2.6, 60.5);
   }
 
   private tree(x: number, z: number, scale: number) {
-    const dead = this.rng() < 0.18;
-    const h = (2.2 + this.rng() * 1.4) * scale;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * scale, 0.22 * scale, h, 6), this.shared.trunk);
+    const dead = this.rng() < 0.15;
+    const h = (2.4 + this.rng() * 1.6) * scale;
+    const trunkGeo = new THREE.CylinderGeometry(0.12 * scale, 0.24 * scale, h, 9, 3);
+    const uv = trunkGeo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2, (uv.getY(i) * h) / 1.2);
+    // slightly crooked trunk
+    const p = trunkGeo.attributes.position as THREE.BufferAttribute;
+    const bendX = (this.rng() - 0.5) * 0.3, bendZ = (this.rng() - 0.5) * 0.3;
+    for (let i = 0; i < p.count; i++) {
+      const t = (p.getY(i) + h / 2) / h;
+      p.setX(i, p.getX(i) + bendX * t * t);
+      p.setZ(i, p.getZ(i) + bendZ * t * t);
+    }
+    trunkGeo.computeVertexNormals();
+    const trunk = new THREE.Mesh(trunkGeo, this.shared.trunk);
     trunk.position.set(x, h / 2, z);
     trunk.castShadow = true;
     this.group.add(trunk);
     this.col.addCentered(x, 0, z, 0.4 * scale, h, 0.4 * scale, false);
-    if (dead) return;
-    const m = this.shared.leaves[Math.floor(this.rng() * this.shared.leaves.length)];
+    const tx = x + bendX, tz = z + bendZ;
+    if (dead) {
+      // bare branches
+      for (let i = 0; i < 4; i++) {
+        const b = new THREE.Mesh(new THREE.CylinderGeometry(0.03 * scale, 0.07 * scale, 1.3 * scale, 5), this.shared.trunk);
+        b.position.set(tx, h * (0.6 + i * 0.1), tz);
+        b.rotation.set((this.rng() - 0.5) * 2, this.rng() * 6, (this.rng() - 0.5) * 2);
+        b.castShadow = true;
+        this.group.add(b);
+      }
+      return;
+    }
     const conifer = this.rng() < 0.55;
     if (conifer) {
-      for (let i = 0; i < 3; i++) {
-        const r = (1.7 - i * 0.4) * scale;
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(r, 1.9 * scale, 7), m);
-        cone.position.set(x, h * 0.55 + i * 1.05 * scale + 0.9 * scale, z);
+      const m = this.shared.needles[Math.floor(this.rng() * this.shared.needles.length)];
+      const layers = 5;
+      for (let i = 0; i < layers; i++) {
+        const r = (2.0 - i * 0.33) * scale;
+        const geo = new THREE.ConeGeometry(r, 1.7 * scale, 10, 1, true);
+        const cuv = geo.attributes.uv as THREE.BufferAttribute;
+        for (let k = 0; k < cuv.count; k++) cuv.setXY(k, cuv.getX(k) * 3, cuv.getY(k) * 1.2);
+        const cone = new THREE.Mesh(geo, m);
+        cone.position.set(tx, h * 0.45 + i * 0.85 * scale + 0.9 * scale, tz);
         cone.rotation.y = this.rng() * 3;
         cone.castShadow = true;
         this.group.add(cone);
       }
     } else {
-      const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(1.6 * scale, 0), this.rng() < 0.3 ? this.shared.deadLeaves : m);
-      blob.position.set(x, h + 0.8 * scale, z);
-      blob.scale.y = 0.85;
-      blob.rotation.set(this.rng(), this.rng(), 0);
-      blob.castShadow = true;
-      this.group.add(blob);
+      const m = this.rng() < 0.25 ? this.shared.deadLeaves : this.shared.leaves[Math.floor(this.rng() * this.shared.leaves.length)];
+      const blobs = 5 + Math.floor(this.rng() * 3);
+      for (let i = 0; i < blobs; i++) {
+        const geo = new THREE.IcosahedronGeometry((0.9 + this.rng() * 0.6) * scale, 1);
+        const blob = new THREE.Mesh(geo, m);
+        const a = this.rng() * Math.PI * 2, rr = this.rng() * 1.1 * scale;
+        blob.position.set(tx + Math.cos(a) * rr, h + (this.rng() - 0.2) * 1.2 * scale, tz + Math.sin(a) * rr);
+        blob.scale.set(1, 0.8, 1);
+        blob.rotation.set(this.rng() * 3, this.rng() * 3, 0);
+        blob.castShadow = true;
+        this.group.add(blob);
+      }
     }
   }
 
   private buildTrees() {
     let placed = 0;
+    const blocked = (x: number, z: number, m: number) =>
+      this.nearRoad(x, z, m) || this.insideBuilding(x, z, m + 1.5) ||
+      this.col.boxes.some((b) => x > b.minX - m && x < b.maxX + m && z > b.minZ - m && z < b.maxZ + m);
     for (let i = 0; i < 2000 && placed < 140; i++) {
       const x = (this.rng() * 2 - 1) * (HALF - 6);
       const z = (this.rng() * 2 - 1) * (HALF - 6);
-      if (this.nearRoad(x, z, 3.5)) continue;
-      if (this.insideBuilding(x, z, 5)) continue;
-      if (this.col.boxes.some((b) => x > b.minX - 2.5 && x < b.maxX + 2.5 && z > b.minZ - 2.5 && z < b.maxZ + 2.5)) continue;
+      if (blocked(x, z, 2.5)) continue;
       if (Math.hypot(x - this.playerSpawn.x, z - this.playerSpawn.z) < 8) continue;
       this.tree(x, z, 0.8 + this.rng() * 0.6);
       placed++;
     }
-    // bushes (no collision)
-    const bushM = mat(0x3e5530);
-    for (let i = 0; i < 90; i++) {
+    // shrubs and rocks
+    const shrubs: [number, number, number, number][] = [];
+    const rocks: [number, number, number, number][] = [];
+    for (let i = 0; i < 400 && shrubs.length < 60; i++) {
       const x = (this.rng() * 2 - 1) * (HALF - 4), z = (this.rng() * 2 - 1) * (HALF - 4);
-      if (this.nearRoad(x, z, 1) || this.insideBuilding(x, z, 1)) continue;
-      const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6 + this.rng() * 0.5, 0), bushM);
-      b.position.set(x, 0.35, z);
-      b.scale.y = 0.7;
-      this.group.add(b);
+      if (blocked(x, z, 1.2)) continue;
+      shrubs.push([x, z, this.rng() * 6, 0.7 + this.rng() * 0.7]);
+    }
+    for (let i = 0; i < 300 && rocks.length < 22; i++) {
+      const x = (this.rng() * 2 - 1) * (HALF - 4), z = (this.rng() * 2 - 1) * (HALF - 4);
+      if (blocked(x, z, 2)) continue;
+      rocks.push([x, z, this.rng() * 6, 0.5 + this.rng() * 0.9]);
+    }
+    for (const [x, z, r, s] of shrubs) {
+      const bushM = this.shared.leaves[Math.floor(r) % this.shared.leaves.length];
+      for (let i = 0; i < 3; i++) {
+        const b = new THREE.Mesh(new THREE.IcosahedronGeometry((0.45 + this.rng() * 0.25) * s, 1), bushM);
+        b.position.set(x + (this.rng() - 0.5) * 0.7 * s, 0.35 * s, z + (this.rng() - 0.5) * 0.7 * s);
+        b.scale.y = 0.75;
+        b.castShadow = true;
+        this.group.add(b);
+      }
+    }
+    const rockM = S('cracked_concrete', 0x9a948a, 0x6a6660);
+    for (const [x, z, r, s] of rocks) {
+      const geo = new THREE.DodecahedronGeometry(0.5 * s, 1);
+      const p = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < p.count; i++) {
+        const k = 0.8 + Math.sin(p.getX(i) * 9 + r) * 0.1 + Math.cos(p.getZ(i) * 7) * 0.1;
+        p.setXYZ(i, p.getX(i) * k * 1.3, p.getY(i) * k * 0.6, p.getZ(i) * k);
+      }
+      geo.computeVertexNormals();
+      const rock = new THREE.Mesh(geo, rockM);
+      rock.position.set(x, 0.12 * s, z);
+      rock.rotation.y = r;
+      rock.castShadow = true; rock.receiveShadow = true;
+      this.group.add(rock);
+      this.col.addCentered(x, 0, z, 0.9 * s, 0.4 * s, 0.7 * s, false);
+    }
+    // grass tufts: thousands of instanced crossed cards
+    const quad = new THREE.PlaneGeometry(1, 0.7);
+    quad.translate(0, 0.35, 0);
+    const q2 = quad.clone().rotateY(Math.PI / 2);
+    const tuft = mergeGeometries([quad, q2])!;
+    const tufts: THREE.Matrix4[] = [];
+    const tmp = new THREE.Object3D();
+    for (let i = 0; i < 14000 && tufts.length < 6000; i++) {
+      const x = (this.rng() * 2 - 1) * (HALF + 6), z = (this.rng() * 2 - 1) * (HALF + 6);
+      if (this.nearRoad(x, z, 1.8) || this.insideBuilding(x, z, 0.8)) continue;
+      // clumped: skip some areas
+      if (Math.sin(x * 0.11) * Math.cos(z * 0.13) + Math.sin((x + z) * 0.05) < -0.4) continue;
+      tmp.position.set(x, 0, z);
+      tmp.rotation.set(0, this.rng() * Math.PI, 0);
+      const s = 0.5 + this.rng() * 0.7;
+      tmp.scale.set(s * (0.8 + this.rng() * 0.5), s, s);
+      tmp.updateMatrix();
+      tufts.push(tmp.matrix.clone());
+    }
+    const grass = new THREE.InstancedMesh(tuft, grassMaterial(), tufts.length);
+    tufts.forEach((m, i) => grass.setMatrixAt(i, m));
+    grass.receiveShadow = true;
+    grass.computeBoundingSphere();
+    this.group.add(grass);
+    // patches of leaf litter and dirt
+    const dirt = S('forest_ground_04', 0xb8b0a0, 0x3a3428, { transparent: false });
+    for (let i = 0; i < 26; i++) {
+      const x = (this.rng() * 2 - 1) * (HALF - 10), z = (this.rng() * 2 - 1) * (HALF - 10);
+      if (this.nearRoad(x, z, 2) || this.insideBuilding(x, z, 2)) continue;
+      const r = 3 + this.rng() * 6;
+      const geo = new THREE.CircleGeometry(r, 14);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      for (let k = 1; k < pos.count; k++) { const f = 0.7 + this.rng() * 0.45; pos.setXY(k, pos.getX(k) * f, pos.getY(k) * f); }
+      const cuv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let k = 0; k < cuv.count; k++) cuv.setXY(k, (cuv.getX(k) * r * 2) / 4, (cuv.getY(k) * r * 2) / 4);
+      geo.rotateX(-Math.PI / 2);
+      const patch = new THREE.Mesh(geo, dirt);
+      patch.position.set(x, 0.008 + i * 0.0003, z);
+      patch.receiveShadow = true;
+      this.group.add(patch);
     }
   }
 
@@ -548,18 +800,29 @@ export class World {
     this.col.add(-e - 2, 0, e, e + 2, 6, e + 2);
     this.col.add(-e - 2, 0, -e, -e, 6, e);
     this.col.add(e, 0, -e, e + 2, 6, e);
-    const fenceMat = new THREE.MeshStandardMaterial({ color: 0x8a9096, transparent: true, opacity: 0.35, side: THREE.DoubleSide, metalness: 0.5 });
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    g.strokeStyle = '#ffffff'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(64, 64); g.moveTo(64, 0); g.lineTo(0, 64); g.stroke();
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    const fenceMat = new THREE.MeshStandardMaterial({ color: 0x8a9096, map: tex, alphaTest: 0.5, side: THREE.DoubleSide, metalness: 0.7, roughness: 0.5 });
+    fenceMat.userData.noMerge = true;
     const postM = this.shared.metal;
     const sides: [number, number, number, number][] = [[-e, -e, e, -e], [-e, e, e, e], [-e, -e, -e, e], [e, -e, e, e]];
     for (const [x1, z1, x2, z2] of sides) {
       const horizontal = z1 === z2;
       const len = horizontal ? x2 - x1 : z2 - z1;
-      const panel = new THREE.Mesh(new THREE.PlaneGeometry(len, 2.4), fenceMat);
+      const geo = new THREE.PlaneGeometry(len, 2.4);
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * len) / 0.12, (uv.getY(i) * 2.4) / 0.12);
+      const panel = new THREE.Mesh(geo, fenceMat);
       panel.position.set((x1 + x2) / 2, 1.2, (z1 + z2) / 2);
       if (!horizontal) panel.rotation.y = Math.PI / 2;
       this.group.add(panel);
       for (let t = 0; t <= len; t += 4) {
-        this.box(0.1, 2.6, 0.1, postM, horizontal ? x1 + t : x1, 0, horizontal ? z1 : z1 + t, false);
+        this.box(0.08, 2.6, 0.08, postM, horizontal ? x1 + t : x1, 0, horizontal ? z1 : z1 + t, false);
       }
     }
     for (let i = 0; i < 160; i++) {
@@ -583,111 +846,160 @@ export class World {
         m.visible = b.roofOpacity > 0.02;
       }
     }
+    // furniture far away is hidden in the haze anyway: skip drawing it
+    this.cullT -= dt;
+    if (this.cullT <= 0) {
+      this.cullT = 0.25;
+      for (const c of this.containers) {
+        const d = Math.hypot(c.pos.x - playerPos.x, c.pos.z - playerPos.z);
+        c.mesh.visible = c.kind === 'car_trunk' || d < (c.indoor ? 38 : 75);
+      }
+    }
   }
+  private cullT = 0;
 }
 
 // ---------- container meshes ----------
 function buildContainerMesh(kind: ContainerKind): { group: THREE.Group; mats: THREE.MeshStandardMaterial[]; size: [number, number, number] } {
   const g = new THREE.Group();
   const mats: THREE.MeshStandardMaterial[] = [];
+  // every container gets its own material copies so it can glow when targeted
+  const T = (id: string, tint: number, fallback: number) => { const m = Assets.surface(id, tint, fallback).clone(); mats.push(m); return m; };
   const M = (c: number, extra: THREE.MeshStandardMaterialParameters = {}) => { const m = mat(c, extra); mats.push(m); return m; };
-  const add = (sx: number, sy: number, sz: number, m: THREE.Material, x: number, y: number, z: number) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m);
+  const add = (sx: number, sy: number, sz: number, m: THREE.MeshStandardMaterial, x: number, y: number, z: number) => {
+    const geo = new THREE.BoxGeometry(sx, sy, sz);
+    if (m.userData.tile) worldUVBox(geo, sx, sy, sz, Math.min(m.userData.tile, 1.5));
+    const mesh = new THREE.Mesh(geo, m);
     mesh.position.set(x, y + sy / 2, z);
     g.add(mesh);
+  };
+  /** Real model squeezed to exactly fit w×h×d (returns false if not downloaded). */
+  const model = (id: string, w: number, h: number, d: number, x = 0, y = 0, z = 0, rot = 0): boolean => {
+    const m = Assets.model(id);
+    if (!m) return false;
+    const holder = new THREE.Group();
+    holder.add(m);
+    m.rotation.y = rot;
+    const box = new THREE.Box3().setFromObject(holder);
+    const s = box.getSize(new THREE.Vector3());
+    holder.scale.set(w / s.x, h / s.y, d / s.z);
+    const c = box.getCenter(new THREE.Vector3());
+    m.position.set(-c.x, -box.min.y, -c.z);
+    holder.position.set(x, y, z);
+    holder.traverse((o) => {
+      const me = o as THREE.Mesh;
+      if (me.isMesh) { me.material = (me.material as THREE.MeshStandardMaterial).clone(); mats.push(me.material as THREE.MeshStandardMaterial); }
+    });
+    g.add(holder);
+    return true;
+  };
+  const prop = (id: string, size: number, x: number, y: number, z: number, rot = 0) => {
+    const f = Assets.fitted(id, { size });
+    if (!f) return;
+    f.position.set(x, y, z);
+    f.rotation.y = rot;
+    g.add(f);
   };
   let size: [number, number, number];
   switch (kind) {
     case 'kitchen_cabinet': {
       size = [1.6, 0.95, 0.6];
-      const wood = M(0x7a5a3c), top = M(0x9a9a94);
-      add(1.6, 0.9, 0.6, wood, 0, 0, 0); add(1.64, 0.06, 0.64, top, 0, 0.9, 0);
-      add(0.7, 0.7, 0.02, M(0x6a4c32), -0.4, 0.1, 0.31); add(0.7, 0.7, 0.02, M(0x6a4c32), 0.4, 0.1, 0.31);
+      const wood = T('weathered_planks', 0xd8cdb8, 0x7a5a3c), top = T('concrete_floor_worn_001', 0xb8b4ac, 0x9a9a94);
+      const door = T('weathered_planks', 0xb8a890, 0x6a4c32);
+      add(1.6, 0.9, 0.6, wood, 0, 0, 0); add(1.64, 0.05, 0.64, top, 0, 0.9, 0);
+      add(0.74, 0.74, 0.02, door, -0.4, 0.08, 0.31); add(0.74, 0.74, 0.02, door, 0.4, 0.08, 0.31);
+      add(0.12, 0.02, 0.03, M(0x888888, { metalness: 0.8, roughness: 0.3 }), -0.1, 0.72, 0.33);
+      add(0.12, 0.02, 0.03, M(0x888888, { metalness: 0.8, roughness: 0.3 }), 0.1, 0.72, 0.33);
+      prop('russian_food_cans_01', 0.28, 0.45, 0.95, 0);
       break;
     }
     case 'fridge': {
       size = [0.8, 1.8, 0.7];
-      const w = M(0xd9d6cc);
-      add(0.8, 1.8, 0.7, w, 0, 0, 0); add(0.04, 0.5, 0.05, M(0x777777), 0.3, 1.0, 0.37);
-      add(0.78, 0.02, 0.02, M(0x999999), 0, 1.15, 0.36);
+      const w = T('rusty_metal_02', 0xf2efe6, 0xd9d6cc);
+      add(0.8, 1.8, 0.7, w, 0, 0, 0);
+      add(0.03, 0.45, 0.04, M(0x8a8a8a, { metalness: 0.8, roughness: 0.3 }), 0.32, 1.05, 0.37);
+      add(0.03, 0.3, 0.04, M(0x8a8a8a, { metalness: 0.8, roughness: 0.3 }), 0.32, 0.55, 0.37);
+      add(0.78, 0.015, 0.02, M(0x333333), 0, 1.2, 0.36);
       break;
     }
-    case 'wardrobe': {
+    case 'wardrobe':
       size = [1.2, 2.0, 0.6];
-      add(1.2, 2.0, 0.6, M(0x4e3626), 0, 0, 0); add(0.02, 1.8, 0.02, M(0x2c1e14), 0, 0.1, 0.31);
-      add(0.05, 0.2, 0.04, M(0xb89b5e), -0.1, 1.0, 0.32); add(0.05, 0.2, 0.04, M(0xb89b5e), 0.1, 1.0, 0.32);
+      if (!model('painted_wooden_cabinet', 1.2, 2.0, 0.6)) add(1.2, 2.0, 0.6, T('weathered_planks', 0x8a7060, 0x4e3626), 0, 0, 0);
       break;
-    }
-    case 'desk': {
+    case 'desk':
       size = [1.4, 0.78, 0.7];
-      const w = M(0x80603f);
-      add(1.4, 0.06, 0.7, w, 0, 0.72, 0); add(0.06, 0.72, 0.66, w, -0.67, 0, 0); add(0.45, 0.72, 0.66, w, 0.47, 0, 0);
-      add(0.4, 0.28, 0.3, M(0x2a2c2e), -0.2, 0.78, -0.1);
+      if (!model('metal_office_desk', 1.4, 0.78, 0.7)) add(1.4, 0.78, 0.7, T('weathered_planks', 0xc0a888, 0x80603f), 0, 0, 0);
+      add(0.32, 0.22, 0.26, cardboardMaterial(), -0.35, 0.78, -0.05);
       break;
-    }
     case 'medicine_cabinet': {
       size = [0.8, 1.4, 0.45];
-      add(0.8, 1.4, 0.45, M(0xe6e6e0), 0, 0, 0);
-      add(0.3, 0.08, 0.02, M(0xc0392b), 0, 1.05, 0.23); add(0.08, 0.3, 0.02, M(0xc0392b), 0, 0.94, 0.23);
+      add(0.8, 1.4, 0.45, T('rusty_metal_02', 0xf4f2ec, 0xe6e6e0), 0, 0, 0);
+      add(0.3, 0.07, 0.02, M(0xb0302a), 0, 1.06, 0.23); add(0.07, 0.3, 0.02, M(0xb0302a), 0, 0.945, 0.23);
+      prop('medical_box', 0.42, 0, 1.4, 0);
       break;
     }
-    case 'medical_shelf': {
+    case 'medical_shelf':
       size = [1.8, 1.9, 0.5];
-      const f = M(0xc8cdd0);
-      add(1.8, 0.05, 0.5, f, 0, 0.0, 0); add(1.8, 0.05, 0.5, f, 0, 0.65, 0); add(1.8, 0.05, 0.5, f, 0, 1.3, 0); add(1.8, 0.05, 0.5, f, 0, 1.85, 0);
-      add(0.05, 1.9, 0.5, f, -0.88, 0, 0); add(0.05, 1.9, 0.5, f, 0.88, 0, 0);
-      const box1 = M(0xf2f2f2), box2 = M(0x5d9bc9);
-      add(0.4, 0.3, 0.35, box1, -0.5, 0.05, 0); add(0.3, 0.25, 0.3, box2, 0.3, 0.7, 0); add(0.5, 0.3, 0.35, box1, 0.2, 1.35, 0);
-      add(0.2, 0.3, 0.3, M(0xc0392b), -0.4, 1.35, 0);
+      if (!model('steel_frame_shelves_01', 1.8, 1.9, 0.5)) add(1.8, 1.9, 0.5, T('rusty_metal_02', 0xd0d4d8, 0xc8cdd0), 0, 0, 0);
+      prop('medical_box', 0.45, -0.45, 0.02, 0, 0.2);
+      prop('medical_box', 0.45, 0.35, 1.9, 0, -0.3);
+      add(0.42, 0.32, 0.36, cardboardMaterial(), 0.45, 0.02, 0);
       break;
-    }
     case 'locker': {
       size = [0.6, 1.9, 0.5];
-      add(0.6, 1.9, 0.5, M(0x4a5a6a, { metalness: 0.4 }), 0, 0, 0);
-      for (let i = 0; i < 3; i++) add(0.4, 0.03, 0.02, M(0x2b3540), 0, 1.5 + i * 0.08, 0.26);
+      const m = T('rusty_metal_02', 0x8a9cae, 0x4a5a6a);
+      add(0.6, 1.9, 0.5, m, 0, 0, 0);
+      for (let i = 0; i < 4; i++) add(0.36, 0.025, 0.02, M(0x1e252c), 0, 1.45 + i * 0.07, 0.26);
+      add(0.03, 0.12, 0.03, M(0x999999, { metalness: 0.8, roughness: 0.3 }), 0.22, 1.0, 0.27);
       break;
     }
     case 'gun_locker': {
       size = [1.0, 1.9, 0.55];
-      add(1.0, 1.9, 0.55, M(0x2f3d2c, { metalness: 0.5 }), 0, 0, 0);
-      add(1.0, 0.1, 0.57, M(0xc9a227), 0, 1.6, 0);
-      add(0.12, 0.12, 0.05, M(0x999999, { metalness: 0.8 }), 0.3, 1.0, 0.29);
+      add(1.0, 1.9, 0.55, T('rusty_metal_02', 0x6e7e5e, 0x2f3d2c), 0, 0, 0);
+      add(1.0, 0.08, 0.57, M(0xc9a227, { roughness: 0.6 }), 0, 1.62, 0);
+      add(0.02, 1.7, 0.02, M(0x1a1a1a), 0, 0.1, 0.285);
+      add(0.12, 0.12, 0.05, M(0x999999, { metalness: 0.8, roughness: 0.3 }), 0.3, 1.0, 0.29);
+      prop('ammo_box', 0.38, 0, 1.9, 0, 0.3);
       break;
     }
     case 'toolbox': {
       size = [1.6, 1.1, 0.7];
-      const w = M(0x6b5136);
-      add(1.6, 0.08, 0.7, w, 0, 0.82, 0); add(0.08, 0.82, 0.08, w, -0.74, 0, -0.3); add(0.08, 0.82, 0.08, w, 0.74, 0, -0.3);
-      add(0.08, 0.82, 0.08, w, -0.74, 0, 0.3); add(0.08, 0.82, 0.08, w, 0.74, 0, 0.3);
-      add(0.6, 0.22, 0.3, M(0xb3322a, { metalness: 0.3 }), 0.2, 0.9, 0);
+      const w = T('wooden_rough_planks', 0xc0a888, 0x6b5136);
+      add(1.6, 0.08, 0.7, w, 0, 0.82, 0);
+      for (const [lx, lz] of [[-0.74, -0.3], [0.74, -0.3], [-0.74, 0.3], [0.74, 0.3]]) add(0.08, 0.82, 0.08, w, lx, 0, lz);
+      add(1.5, 0.04, 0.6, w, 0, 0.2, 0);
+      if (!Assets.models.metal_toolbox) add(0.6, 0.22, 0.3, M(0xb3322a, { metalness: 0.3 }), 0.2, 0.9, 0);
+      else prop('metal_toolbox', 0.6, 0.2, 0.9, 0, 0.2);
+      add(0.32, 0.4, 0.16, M(0x8a1c14, { roughness: 0.5, metalness: 0.4 }), -0.45, 0.24, 0);
       break;
     }
-    case 'metal_shelf': {
+    case 'metal_shelf':
       size = [2.2, 2.0, 0.6];
-      const f = M(0x6e7378, { metalness: 0.5 });
-      for (const y of [0, 0.66, 1.32, 1.95]) add(2.2, 0.05, 0.6, f, 0, y, 0);
-      add(0.05, 2.0, 0.05, f, -1.08, 0, -0.28); add(0.05, 2.0, 0.05, f, 1.08, 0, -0.28);
-      add(0.05, 2.0, 0.05, f, -1.08, 0, 0.28); add(0.05, 2.0, 0.05, f, 1.08, 0, 0.28);
-      const card = M(0xa07c4e);
-      add(0.6, 0.45, 0.45, card, -0.6, 0.05, 0); add(0.5, 0.35, 0.4, card, 0.5, 0.71, 0); add(0.7, 0.4, 0.45, card, 0, 1.37, 0);
-      add(0.3, 0.5, 0.3, M(0xb03a2e), 0.7, 0.05, 0);
+      if (!model('steel_frame_shelves_01', 2.2, 2.0, 0.6)) add(2.2, 2.0, 0.6, T('rusty_metal_02', 0xb0b4b8, 0x6e7378), 0, 0, 0);
+      add(0.5, 0.38, 0.42, cardboardMaterial(), -0.6, 0.02, 0);
+      add(0.45, 0.34, 0.4, cardboardMaterial(), 0.15, 0.02, 0);
+      add(0.55, 0.4, 0.45, cardboardMaterial(), 0.5, 2.0, 0);
+      add(0.32, 0.42, 0.16, M(0x8a1c14, { roughness: 0.5, metalness: 0.4 }), 0.75, 0.02, 0);
       break;
-    }
-    case 'crate': {
+    case 'crate':
       size = [1.0, 0.9, 1.0];
-      add(1.0, 0.9, 1.0, M(0x8a6a42), 0, 0, 0);
-      add(1.02, 0.1, 1.02, M(0x5e472c), 0, 0.4, 0);
+      if (!model('wooden_crate_01', 1.0, 0.9, 1.0)) add(1.0, 0.9, 1.0, T('wooden_rough_planks', 0xc8b090, 0x8a6a42), 0, 0, 0);
       break;
-    }
     case 'counter': {
       size = [2.2, 1.0, 0.7];
-      add(2.2, 0.95, 0.7, M(0x5a4a3e), 0, 0, 0); add(2.24, 0.05, 0.74, M(0x8c8c88), 0, 0.95, 0);
-      add(0.4, 0.25, 0.35, M(0x2a2a2a), 0.6, 1.0, 0); add(0.3, 0.12, 0.02, M(0x335544, { emissive: 0x112211 }), 0.6, 1.12, -0.18);
+      add(2.2, 0.95, 0.7, T('weathered_planks', 0xa89480, 0x5a4a3e), 0, 0, 0);
+      add(2.24, 0.05, 0.74, T('concrete_floor_worn_001', 0xa8a8a4, 0x8c8c88), 0, 0.95, 0);
+      add(0.4, 0.22, 0.35, M(0x2a2a2a, { roughness: 0.5 }), 0.6, 1.0, 0);
+      add(0.3, 0.12, 0.02, M(0x223322, { emissive: 0x0a140a }), 0.6, 1.14, -0.18);
+      prop('russian_food_cans_01', 0.3, -0.5, 1.0, 0, 0.8);
       break;
     }
     case 'dumpster': {
       size = [2.0, 1.3, 1.2];
-      add(2.0, 1.2, 1.2, M(0x2e5a3a, { metalness: 0.3 }), 0, 0, 0); add(2.04, 0.1, 1.24, M(0x223f2a), 0, 1.2, 0);
+      const m = T('rusty_metal_02', 0x5e7e62, 0x2e5a3a);
+      add(2.0, 1.15, 1.2, m, 0, 0.05, 0);
+      add(2.04, 0.08, 1.24, T('rusty_metal_02', 0x40584a, 0x223f2a), 0, 1.2, 0);
+      for (const lx of [-0.8, 0.8]) for (const lz of [-0.45, 0.45]) add(0.12, 0.08, 0.12, M(0x111111), lx, 0, lz);
       break;
     }
     default:

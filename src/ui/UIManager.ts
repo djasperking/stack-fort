@@ -105,6 +105,8 @@ export class UIManager {
 
     // crosshair
     const ch = $('crosshair');
+    if (g.cam.mode === 'top') { ch.style.left = `${g.input.mouseX}px`; ch.style.top = `${g.input.mouseY}px`; }
+    else if (ch.style.left) { ch.style.left = ''; ch.style.top = ''; }
     const gap = 6 + combat.spread * 260;
     const lines = ch.querySelectorAll('i');
     (lines[0] as HTMLElement).style.left = `${-gap - 8}px`;

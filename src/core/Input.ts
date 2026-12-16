@@ -10,6 +10,11 @@ export class Input {
   mouseDX = 0;
   mouseDY = 0;
   locked = false;
+  /** Overhead view: the mouse is a free cursor instead of being captured. */
+  free = false;
+  /** Cursor position in window pixels. */
+  mouseX = window.innerWidth / 2;
+  mouseY = window.innerHeight / 2;
   onLockChange: (locked: boolean) => void = () => {};
   onKey: (code: string) => void = () => {};
 
@@ -26,13 +31,15 @@ export class Input {
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => { this.keys.clear(); this.buttons.clear(); });
     el.addEventListener('mousedown', (e) => {
-      if (!this.locked) return;
+      if (!this.locked && !this.free) return;
       this.buttons.add(e.button);
       this.pressedButtons.add(e.button);
     });
     window.addEventListener('mouseup', (e) => this.buttons.delete(e.button));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('mousemove', (e) => {
+      this.mouseX = e.clientX;
+      this.mouseY = e.clientY;
       if (!this.locked) return;
       this.mouseDX += e.movementX;
       this.mouseDY += e.movementY;

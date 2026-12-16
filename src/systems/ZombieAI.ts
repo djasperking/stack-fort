@@ -15,6 +15,7 @@ export interface ZombieHit { zombie: Zombie; dist: number; head: boolean; point:
 export class Zombie {
   model: Humanoid;
   pos = new THREE.Vector3();
+  castsShadow = true;
   vel = new THREE.Vector3();
   yaw = Math.random() * Math.PI * 2;
   maxHealth: number;
@@ -277,6 +278,12 @@ export class ZombieManager {
   update(dt: number) {
     const { player, health, world, sound } = this.game;
     for (const z of this.zombies) {
+      const far = Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z);
+      z.model.root.visible = far < 85;
+      if (z.castsShadow !== far < 35) {
+        z.castsShadow = far < 35;
+        z.model.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = z.castsShadow; });
+      }
       if (!z.alive) { this.updateDead(z, dt); continue; }
 
       z.senseT -= dt;

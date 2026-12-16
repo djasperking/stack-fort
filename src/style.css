@@ -18,7 +18,10 @@ kbd { font-family: inherit; font-size: 11px; padding: 1px 6px; border: 1px solid
 /* ---------- HUD ---------- */
 #hud { position: fixed; inset: 0; pointer-events: none; }
 #vignette { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(150, 10, 10, 0.75) 100%); }
-#crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+#crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+body.topdown canvas { cursor: none; }
+.view-toggle { display: block; margin: 14px auto 0; background: none; border: 1px solid #5a554a; color: #cfc8b4; padding: 8px 16px; border-radius: 4px; font: inherit; font-size: 14px; cursor: pointer; }
+.view-toggle:hover { border-color: #c9a227; color: #fff; }
 #crosshair i { position: absolute; background: rgba(255,255,255,0.85); box-shadow: 0 0 2px #000; }
 #crosshair i:nth-child(1), #crosshair i:nth-child(2) { width: 8px; height: 2px; top: -1px; }
 #crosshair i:nth-child(3), #crosshair i:nth-child(4) { width: 2px; height: 8px; left: -1px; }

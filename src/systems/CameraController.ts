@@ -2,8 +2,17 @@ import * as THREE from 'three';
 import type { Game } from '../Game';
 import { clamp, damp } from '../core/math';
 
-/** Third-person over-the-shoulder camera with mouse look, aim zoom and wall avoidance. */
+export type ViewMode = 'third' | 'top';
+
+/**
+ * Two ways to see the game:
+ *  - 'third': over-the-shoulder camera with mouse look, aim zoom and wall avoidance.
+ *  - 'top': overhead camera, north always up; you aim at the mouse cursor.
+ * yaw/forward/right always mean "where the player is aiming", so combat,
+ * looting and the minimap work the same in both.
+ */
 export class CameraController {
+  mode: ViewMode = (localStorage.getItem('ls.view') as ViewMode) === 'top' ? 'top' : 'third';
   yaw = -Math.PI / 2;
   pitch = -0.12;
   aim = 0; // 0..1 blend
@@ -26,10 +35,52 @@ export class CameraController {
     this.yaw += (Math.random() - 0.5) * amount * 0.6;
   }
 
+  /** Direction W walks: the camera's heading behind the shoulder, straight up the screen (north) overhead. */
+  get moveYaw() { return this.mode === 'top' ? 0 : this.yaw; }
+
+  private ray = new THREE.Raycaster();
+  private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private ndc = new THREE.Vector2();
+  private hitPt = new THREE.Vector3();
+  private height = 24;
+
+  private updateTop(dt: number) {
+    const { input, player } = this.game;
+    this.aim = damp(this.aim, this.game.combat.isAiming ? 1 : 0, 12, dt);
+    const cam = this.game.camera;
+    // camera above and a little south of the player, looking down at them
+    this.height = damp(this.height, THREE.MathUtils.lerp(24, 19, this.aim), 6, dt);
+    cam.position.set(player.pos.x, player.pos.y + this.height, player.pos.z + this.height * 0.38);
+    if (this.shakeAmt > 0) {
+      const s = this.shakeAmt * this.shakeAmt * 0.25;
+      cam.position.x += (Math.random() - 0.5) * s;
+      cam.position.z += (Math.random() - 0.5) * s;
+      this.shakeAmt = Math.max(0, this.shakeAmt - dt * 2.5);
+    }
+    cam.lookAt(player.pos.x, player.pos.y + 0.6, player.pos.z);
+    if (Math.abs(cam.fov - 50) > 0.01) { cam.fov = 50; cam.updateProjectionMatrix(); }
+    cam.updateMatrixWorld();
+    player.model.root.visible = true;
+    // aim: where the cursor points on a level with the player's chest
+    const rect = this.game.renderer.domElement.getBoundingClientRect();
+    this.ndc.set(((input.mouseX - rect.left) / rect.width) * 2 - 1, -((input.mouseY - rect.top) / rect.height) * 2 + 1);
+    this.ray.setFromCamera(this.ndc, cam);
+    this.plane.constant = -(player.pos.y + 1.3);
+    if (this.ray.ray.intersectPlane(this.plane, this.hitPt)) {
+      const dx = this.hitPt.x - player.pos.x, dz = this.hitPt.z - player.pos.z;
+      if (dx * dx + dz * dz > 0.04) this.yaw = Math.atan2(-dx, -dz);
+    }
+    this.pitch = 0;
+    this.forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    this.right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    this.dist = 0;
+  }
+
   /** Look-direction yaw a character should face (models face +Z). */
   get facingYaw() { return this.yaw + Math.PI; }
 
   update(dt: number) {
+    if (this.mode === 'top') { this.updateTop(dt); return; }
     const { input, player, world } = this.game;
     this.yaw -= input.mouseDX * this.sensitivity * (1 - this.aim * 0.4);
     this.pitch = clamp(this.pitch - input.mouseDY * this.sensitivity * (1 - this.aim * 0.4), -1.25, 1.0);
@@ -71,6 +122,8 @@ export class CameraController {
 
   /** Origin for bullets: on the camera ray, roughly level with the player (so nothing behind you is hit). */
   rayOrigin(out: THREE.Vector3): THREE.Vector3 {
+    const p = this.game.player.pos;
+    if (this.mode === 'top') return out.set(p.x, p.y + 1.3, p.z).addScaledVector(this.forward, 0.3);
     return out.copy(this.game.camera.position).addScaledVector(this.forward, Math.max(0, this.dist - 0.2));
   }
 }

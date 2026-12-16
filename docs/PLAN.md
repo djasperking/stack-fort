@@ -136,4 +136,10 @@ Rules from the reference spec:
 - Playable systems first, visuals second. Don't build static scenes.
 - The target is a realistic PC survival look, with an architecture that can later be optimised for mobile.
 
-**Open decision:** Phase 1 uses the stylized low-poly look chosen at the start. The reference asks for realistic graphics. Getting there in Three.js means swapping the code-built shapes for realistic assets: PBR textures, HDRI sky lighting, rigged and animated character and zombie models, and post-processing. The systems (AI, loot, combat, inventory) don't change. Only the art layer does.
+**Decided: realistic.** The art layer was upgraded after Phase 1; the systems (AI, loot, combat, inventory) didn't change.
+- Textures, furniture and props are free CC0 assets from Poly Haven (about 110 MB). They are not stored in git. After cloning, run `npm run assets` once to download them into `public/assets`. The list lives in `src/data/assetList.js`. If an asset is missing, the game falls back to plain colours.
+- Real sky photo (HDRI) for lighting and reflections. Post-processing: ambient occlusion, bloom, colour grade, vignette, film grain, anti-aliasing.
+- Characters are still built in code (improved shapes). Rigged, animated models are a later upgrade.
+- Speed: on integrated laptop graphics a frame takes about 40 ms on High. The game steps graphics down automatically the first time if it runs slowly. P cycles Low / Medium / High.
+
+**Views.** V switches between behind the shoulder (default) and overhead. In overhead, north is always up, WASD moves relative to the screen, and you aim with the mouse cursor (hold right mouse to steady your aim). Esc pauses. The choice is remembered.

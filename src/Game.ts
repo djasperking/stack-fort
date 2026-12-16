@@ -12,6 +12,9 @@ import { HealthAndSurvivalSystem } from './systems/HealthAndSurvivalSystem';
 import { Effects } from './systems/Effects';
 import { UIManager } from './ui/UIManager';
 import { item } from './data/items';
+import { Assets } from './core/Assets';
+import { PostFX, type Quality } from './core/PostFX';
+import type { ViewMode } from './systems/CameraController';
 
 type PanelKind = 'loot' | 'inventory';
 
@@ -33,6 +36,8 @@ export class Game {
   readonly effects: Effects;
   readonly ui: UIManager;
   private sun: THREE.DirectionalLight;
+  readonly post: PostFX;
+  private autoT = 0;
   private clock = new THREE.Timer();
   state: 'menu' | 'playing' = 'menu';
   uiOpen: PanelKind | null = null;
@@ -51,12 +56,22 @@ export class Game {
     this.renderer.toneMappingExposure = 1.05;
     container.appendChild(this.renderer.domElement);
 
-    // overcast late-afternoon mood
-    const fogColor = 0x6d777a;
-    this.scene.background = new THREE.Color(fogColor);
-    this.scene.fog = new THREE.FogExp2(fogColor, 0.0135);
-    this.scene.add(new THREE.HemisphereLight(0xaab8c0, 0x3a3226, 1.25));
-    this.sun = new THREE.DirectionalLight(0xffd6a8, 1.9);
+    // overcast late-afternoon mood, lit by a real sky photo when available
+    const fogColor = 0x8d969b;
+    this.scene.fog = new THREE.FogExp2(fogColor, 0.012);
+    let hemi = 1.25;
+    if (Assets.sky) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromEquirectangular(Assets.sky).texture;
+      this.scene.environmentIntensity = 0.75;
+      this.scene.background = Assets.sky;
+      this.scene.backgroundIntensity = 0.6;
+      this.scene.backgroundBlurriness = 0.05;
+      pmrem.dispose();
+      hemi = 0.35;
+    } else this.scene.background = new THREE.Color(fogColor);
+    this.scene.add(new THREE.HemisphereLight(0xaab8c0, 0x3a3226, hemi));
+    this.sun = new THREE.DirectionalLight(0xffd6a8, 2.2);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
@@ -65,6 +80,7 @@ export class Game {
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
 
+    this.post = new PostFX(this.renderer, this.scene, this.camera);
     this.input = new Input(this.renderer.domElement);
     this.world = new World(this.scene);
     this.health = new HealthAndSurvivalSystem(this);
@@ -84,11 +100,17 @@ export class Game {
     this.input.onKey = (code) => this.onKey(code);
     this.input.onLockChange = () => this.updatePause();
     document.getElementById('start-btn')!.addEventListener('click', () => this.start());
-    document.getElementById('resume-btn')!.addEventListener('click', () => { this.sound.unlock(); this.input.requestLock(); });
+    document.getElementById('resume-btn')!.addEventListener('click', () => { this.sound.unlock(); this.manualPause = false; this.capture(); this.updatePause(); });
     document.getElementById('respawn-btn')!.addEventListener('click', () => this.respawn());
+    document.querySelectorAll<HTMLButtonElement>('[data-view-toggle]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setView(this.cam.mode === 'top' ? 'third' : 'top', false);
+    }));
     this.renderer.domElement.addEventListener('click', () => {
-      if (this.state === 'playing' && !this.uiOpen && !this.health.dead) this.input.requestLock();
+      if (this.state === 'playing' && !this.uiOpen && !this.health.dead) { this.manualPause = false; this.capture(); this.updatePause(); }
     });
+    window.addEventListener('blur', () => { if (this.cam.mode === 'top' && this.state === 'playing') { this.manualPause = true; this.updatePause(); } });
+    this.setView(this.cam.mode, false);
     window.addEventListener('resize', () => this.resize());
     this.resize();
     this.exposeDebugApi();
@@ -98,6 +120,7 @@ export class Game {
   private resize() {
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer.setSize(w, h);
+    this.post?.resize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -107,12 +130,37 @@ export class Game {
     this.state = 'playing';
     this.ui.hideStart();
     this.ui.showHud(true);
-    this.input.requestLock();
+    this.manualPause = false;
+    this.capture();
     this.ui.location('Hollow Creek', 'Outskirts · scavenge, stay quiet, survive');
   }
 
+  /** Overhead view has no captured mouse, so Esc / leaving the window pauses instead. */
+  private manualPause = false;
+
+  /** In control of the game right now (mouse captured, or overhead view and not paused). */
+  private get engaged() { return this.input.locked || (this.cam.mode === 'top' && !this.manualPause); }
+
   get paused(): boolean {
-    return this.state !== 'playing' || (!this.debug && !this.input.locked && !this.uiOpen && !this.health.dead);
+    return this.state !== 'playing' || (!this.debug && !this.engaged && !this.uiOpen && !this.health.dead);
+  }
+
+  /** Capture the mouse when playing behind the shoulder; overhead keeps a free cursor. */
+  private capture() { if (this.cam.mode === 'third') this.input.requestLock(); }
+
+  /** Switch between behind-the-shoulder and overhead view (remembered for next time). */
+  setView(mode: ViewMode, announce = true) {
+    this.cam.mode = mode;
+    localStorage.setItem('ls.view', mode);
+    this.input.free = mode === 'top';
+    document.body.classList.toggle('topdown', mode === 'top');
+    document.querySelectorAll<HTMLButtonElement>('[data-view-toggle]').forEach((b) => {
+      b.textContent = mode === 'top' ? 'View: overhead' : 'View: behind the shoulder';
+    });
+    if (mode === 'top') { this.input.exitLock(); this.manualPause = false; }
+    if (mode === 'third') { this.cam.pitch = -0.12; }
+    if (announce) this.ui.toast(mode === 'top' ? 'Overhead view: aim with the mouse cursor (V to switch back)' : 'Behind-the-shoulder view (V to switch)');
+    this.updatePause();
   }
 
   private updatePause() {
@@ -121,6 +169,25 @@ export class Game {
 
   private onKey(code: string) {
     if (this.state !== 'playing' || this.health.dead) return;
+    if (code === 'KeyP') {
+      const order: Quality[] = ['low', 'medium', 'high'];
+      const next = order[(order.indexOf(this.post.quality) + 1) % 3];
+      this.post.setQuality(next);
+      localStorage.setItem('ls.qualityChosen', '1');
+      this.ui.toast(`Graphics quality: ${next}`);
+      return;
+    }
+    if (code === 'KeyV' && !this.uiOpen) {
+      const wasPaused = this.paused;
+      this.setView(this.cam.mode === 'top' ? 'third' : 'top');
+      if (!wasPaused && this.cam.mode === 'third') this.input.requestLock();
+      return;
+    }
+    if (code === 'Escape' && !this.uiOpen && this.cam.mode === 'top') {
+      this.manualPause = !this.manualPause;
+      this.updatePause();
+      return;
+    }
     if (code === 'Tab') {
       if (this.uiOpen === 'inventory') this.closePanels();
       else { if (this.uiOpen) this.closePanels(false); this.openPanel('inventory'); }
@@ -149,7 +216,7 @@ export class Game {
     this.ui.closeLoot();
     this.ui.closeInventory();
     this.uiOpen = null;
-    if (relock) this.input.requestLock();
+    if (relock) this.capture();
     this.updatePause();
     // the E that closed the loot window must not start a new search
     this.input.endFrame();
@@ -218,7 +285,8 @@ export class Game {
     this.zombies.clearAround(this.world.playerSpawn, 40);
     this.survived = 0;
     this.sound.unlock();
-    this.input.requestLock();
+    this.manualPause = false;
+    this.capture();
     this.ui.location('Hollow Creek', 'Another survivor tries their luck');
   }
 
@@ -234,11 +302,23 @@ export class Game {
 
   private frame() {
     this.clock.update();
-    const dt = Math.min(0.05, this.clock.getDelta());
-    if (dt > 0) this.fps = this.fps * 0.95 + (1 / dt) * 0.05;
+    const realDt = this.clock.getDelta();
+    const dt = Math.min(0.05, realDt);
+    if (realDt > 0) this.fps = this.fps * 0.9 + (1 / realDt) * 0.1;
+    // first time on a new machine: step graphics down until it runs smoothly
+    if (this.state === 'playing' && !localStorage.getItem('ls.qualityChosen')) {
+      this.autoT += dt;
+      if (this.autoT > 5) {
+        this.autoT = 0;
+        if (this.fps < 34 && this.post.quality !== 'low') {
+          this.post.setQuality(this.post.quality === 'high' ? 'medium' : 'low');
+          this.ui.toast(`Graphics set to ${this.post.quality} for smoother play (P to change)`);
+        } else localStorage.setItem('ls.qualityChosen', '1');
+      }
+    }
     if (!this.paused) this.update(dt);
     this.input.endFrame();
-    this.renderer.render(this.scene, this.camera);
+    this.post.render(this.time, this.health.hurtFlash);
   }
 
   update(dt: number) {
@@ -258,7 +338,7 @@ export class Game {
     const p = this.player.pos;
     this.sun.position.set(p.x - 30, 55, p.z + 22);
     this.sun.target.position.set(p.x, 0, p.z);
-    this.sound.setListener(this.camera.position, this.cam.yaw);
+    this.sound.setListener(this.camera.position, this.cam.moveYaw);
     this.ui.update(dt);
   }
 

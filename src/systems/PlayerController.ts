@@ -82,8 +82,9 @@ export class PlayerController {
     if (alive && !this.game.uiOpen) {
       const f = (input.down('KeyW') ? 1 : 0) - (input.down('KeyS') ? 1 : 0);
       const s = (input.down('KeyD') ? 1 : 0) - (input.down('KeyA') ? 1 : 0);
-      fx = -Math.sin(cam.yaw) * f + Math.cos(cam.yaw) * s;
-      fz = (-Math.cos(cam.yaw)) * f + (-Math.sin(cam.yaw)) * s;
+      const my = cam.moveYaw;
+      fx = -Math.sin(my) * f + Math.cos(my) * s;
+      fz = (-Math.cos(my)) * f + (-Math.sin(my)) * s;
       const l = Math.hypot(fx, fz);
       if (l > 0) { fx /= l; fz /= l; }
       if (input.pressed('KeyC') || input.pressed('ControlLeft')) this.crouching = !this.crouching;
@@ -147,7 +148,7 @@ export class PlayerController {
 
     // --- facing ---
     this.faceTimer = Math.max(0, this.faceTimer - dt);
-    if (aiming || this.faceTimer > 0 || (combat.holdingGun && this.speed < 0.3 && alive)) {
+    if (aiming || this.faceTimer > 0 || (combat.holdingGun && (this.speed < 0.3 || cam.mode === 'top') && alive)) {
       this.yaw = dampAngle(this.yaw, cam.facingYaw, 18, dt);
     } else if (this.speed > 0.3) {
       this.yaw = dampAngle(this.yaw, Math.atan2(this.vel.x, this.vel.z), 10, dt);
