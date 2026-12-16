@@ -157,7 +157,8 @@ export class CombatSystem {
       })
       .sort((a, b) => a.d - b.d)
       .slice(0, 3);
-    if (!targets.length) return;
+    const hitAnimal = g.animals.melee(p, fwdX, fwdZ, stats.range, half, stats.damage * (weak ? 0.5 : 1));
+    if (!targets.length) { if (hitAnimal) { g.sound.hit(p); g.cam.shake(0.1); } return; }
     let dmg = stats.damage * (weak ? 0.5 : 1);
     if (g.player.crouching && targets[0].z.state !== 'chase') dmg *= 2; // sneak attack
     for (const { z } of targets) {
@@ -209,8 +210,13 @@ export class CombatSystem {
       this.dir.copy(fwd).addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
       const wall = g.world.col.raycast(this.origin, this.dir, stats.range);
       const zh = g.zombies.raycast(this.origin, this.dir, wall ? wall.dist : stats.range);
+      const ah = g.animals.raycast(this.origin, this.dir, zh ? zh.dist : wall ? wall.dist : stats.range);
       let end: THREE.Vector3;
-      if (zh) {
+      if (ah) {
+        end = ah.point;
+        g.animals.damage(ah.animal, stats.damage * (stats.pellets > 1 ? 0.8 : 1), this.dir.clone());
+        g.ui.hitmarker(false, !ah.animal.alive);
+      } else if (zh) {
         end = zh.point;
         const falloff = stats.pellets > 1 ? THREE.MathUtils.clamp(1.25 - zh.dist / stats.range, 0.25, 1) : 1;
         const dmg = stats.damage * falloff * (zh.head ? 2.5 : 1);

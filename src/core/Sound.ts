@@ -202,6 +202,41 @@ export class SoundSystem {
     this.noise(o, this.ctx!.currentTime, 0.07, 'lowpass', 420 + Math.random() * 200, 1, 0.003, 0.9);
   }
 
+  /** Screamer: a long rising shriek, heard from far away. */
+  scream(pos: THREE.Vector3) {
+    const o = this.out(pos, 0.7, 90);
+    if (!o) return;
+    const ctx = this.ctx!, t = ctx.currentTime, dur = 1.6;
+    const osc = ctx.createOscillator(); osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(420, t); osc.frequency.exponentialRampToValueAtTime(1500, t + 0.5); osc.frequency.exponentialRampToValueAtTime(900, t + dur);
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 11; const lg = ctx.createGain(); lg.gain.value = 60;
+    lfo.connect(lg).connect(osc.frequency);
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1400; f.Q.value = 1.4;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.9, t + 0.12); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    osc.connect(f).connect(g).connect(o);
+    osc.start(t); lfo.start(t); osc.stop(t + dur); lfo.stop(t + dur);
+  }
+
+  /** Radio: a burst of static when a transmission starts. */
+  radio() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this.noise(this.master, t, 0.35, 'bandpass', 1800, 0.8, 0.005, 0.35);
+    this.noise(this.master, t + 0.05, 0.12, 'highpass', 3000, 1, 0.002, 0.2);
+  }
+
+  /** A low horn for a new horde wave. */
+  horn() {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    for (const f0 of [110, 165]) {
+      const osc = ctx.createOscillator(); osc.type = 'sawtooth'; osc.frequency.setValueAtTime(f0, t); osc.frequency.linearRampToValueAtTime(f0 * 0.94, t + 2.4);
+      const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 600;
+      const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.16, t + 0.4); g.gain.exponentialRampToValueAtTime(0.001, t + 2.6);
+      osc.connect(f).connect(g).connect(this.master); osc.start(t); osc.stop(t + 2.7);
+    }
+  }
+
   groan(pos: THREE.Vector3, angry: boolean) {
     const o = this.out(pos, angry ? 0.5 : 0.3, 32);
     if (!o) return;

@@ -373,3 +373,48 @@ body.topdown #compass { display: none; }
   .pillars { display: none; }
   .home .credits { text-align: left; }
 }
+
+/* ---------- Story: objectives, radio, ending ---------- */
+#objective { left: 20px; top: 178px; width: clamp(220px, 19vw, 290px); padding: 10px 12px 8px; }
+#objective.hidden { display: none; }
+.o-head { display: flex; justify-content: space-between; gap: 8px; font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); margin-bottom: 6px; }
+.o-dist { color: rgba(255,255,255,0.6); letter-spacing: 0.04em; }
+.o-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.o-list li { position: relative; padding-left: 18px; font-size: 13px; line-height: 1.35; color: #f1ece0; }
+.o-list li::before { content: ''; position: absolute; left: 0; top: 4px; width: 9px; height: 9px; border-radius: 3px; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.55); }
+.o-list li.done { color: rgba(255,255,255,0.4); text-decoration: line-through; }
+.o-list li.done::before { background: #9be37a; box-shadow: none; }
+.o-list li.wave { color: #ff9a8a; font-weight: 600; }
+.o-list li.wave::before { box-shadow: none; background: #e0574a; border-radius: 50%; animation: pulse 1.6s infinite; }
+.o-list li.radio-wait { color: rgba(255,255,255,0.55); font-style: italic; }
+.o-list li.radio-wait::before { box-shadow: none; background: var(--accent); border-radius: 50%; }
+
+#radio { position: absolute; left: 50%; bottom: 150px; transform: translate(-50%, 12px); width: min(620px, 80vw); display: flex; gap: 14px; align-items: flex-start; padding: 14px 18px; border-radius: 16px;
+  background: rgba(10, 12, 11, 0.72); border: 1px solid rgba(255,255,255,0.1); backdrop-filter: blur(10px); box-shadow: 0 14px 40px rgba(0,0,0,0.4); opacity: 0; transition: opacity 0.3s, transform 0.3s; pointer-events: none; }
+#radio.show { opacity: 1; transform: translate(-50%, 0); }
+.r-ava { flex: none; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 15px; color: #17130b; background: linear-gradient(135deg, #e9e2cf, #a89f88); }
+#radio.radio .r-ava { background: linear-gradient(135deg, #f0c46a, #c88a24); }
+.r-body { flex: 1; min-width: 0; }
+.r-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.r-who { font-size: 14px; color: #fff; }
+.r-role { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
+.r-wave { display: none; gap: 2px; margin-left: auto; align-items: flex-end; height: 12px; }
+#radio.radio .r-wave { display: flex; }
+.r-wave i { width: 3px; background: var(--accent); border-radius: 2px; animation: wave 0.9s ease-in-out infinite; }
+.r-wave i:nth-child(2) { animation-delay: 0.15s; } .r-wave i:nth-child(3) { animation-delay: 0.3s; } .r-wave i:nth-child(4) { animation-delay: 0.45s; }
+@keyframes wave { 0%, 100% { height: 3px; } 50% { height: 12px; } }
+.r-text { margin: 0; font-size: 15px; line-height: 1.5; color: rgba(245,240,228,0.92); min-height: 22px; }
+
+#ending { z-index: 25; background: radial-gradient(ellipse at 30% 50%, rgba(20,22,20,0.55), rgba(6,8,8,0.94)); justify-content: flex-start; padding-left: 8vw; }
+#ending.hidden { display: none; }
+.end-card { max-width: 560px; animation: rise 1.2s cubic-bezier(.2,.7,.2,1) both; }
+.end-card h1 { margin: 0 0 18px; font-size: clamp(44px, 6vw, 84px); line-height: 0.95; font-weight: 800; text-transform: uppercase; letter-spacing: -0.01em;
+  background: linear-gradient(180deg, #fffaf0, #c9bc98); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.end-text { font-size: 17px; line-height: 1.6; color: rgba(240,234,220,0.75); margin: 0 0 16px; }
+#end-stats { color: var(--accent); font-size: 14px; letter-spacing: 0.04em; margin: 0 0 30px; }
+.end-btns { display: flex; gap: 14px; flex-wrap: wrap; }
+.newgame { margin-top: 16px; background: none; border: 0; padding: 4px 0; color: rgba(255,255,255,0.55); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.newgame:hover { color: #fff; }
+.newgame.hidden { display: none; }
+.play.has-sub { height: 64px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+.play .play-sub { position: relative; font-size: 10px; letter-spacing: 0.08em; text-transform: none; font-weight: 600; color: rgba(23,19,11,0.7); }

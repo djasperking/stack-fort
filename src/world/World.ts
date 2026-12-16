@@ -31,6 +31,8 @@ export interface Container {
   indoor: boolean;
   searched: boolean;
   items: ItemStack[] | null;
+  /** Story items waiting in this container (added when it's searched). */
+  extra?: ItemStack[];
 }
 
 export interface Building {

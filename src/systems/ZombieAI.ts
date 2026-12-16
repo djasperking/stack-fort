@@ -14,7 +14,8 @@ const PANTS = [0x2e3440, 0x4a3f33, 0x3b3b3b, 0x55503f, 0x2b3a4a];
 export interface ZombieHit { zombie: Zombie; dist: number; head: boolean; point: THREE.Vector3 }
 
 /** One walking corpse: senses, a small state machine, steering and pathfinding. */
-export type ZKind = 'walker' | 'runner' | 'brute';
+/** walker / runner / brute roam the town; hulk and screamer come with the night hordes. */
+export type ZKind = 'walker' | 'runner' | 'brute' | 'hulk' | 'screamer';
 
 const HAIRS_M = ['simpleparted', 'buzzed', null, null];
 const HAIRS_F = ['long', 'buns', 'buzzedfemale', 'long'];
@@ -63,23 +64,27 @@ export class Zombie {
   gone = false;
   readonly radius = 0.33;
 
-  constructor(at: THREE.Vector3) {
+  constructor(at: THREE.Vector3, kind?: ZKind) {
     const r = Math.random();
-    this.kind = r < 0.1 ? 'brute' : r < 0.25 ? 'runner' : 'walker';
-    this.maxHealth = this.health = Math.round(rand(70, 110) * (this.kind === 'brute' ? 2.4 : this.kind === 'runner' ? 0.8 : 1));
+    this.kind = kind ?? (r < 0.1 ? 'brute' : r < 0.25 ? 'runner' : 'walker');
+    const hpMul = { walker: 1, runner: 0.8, brute: 2.4, hulk: 6.5, screamer: 0.7 }[this.kind];
+    this.maxHealth = this.health = Math.round(rand(70, 110) * hpMul);
     if (this.kind === 'brute') this.speedMul = rand(0.62, 0.75);
+    if (this.kind === 'hulk') this.speedMul = rand(0.5, 0.58);
     if (this.kind === 'runner') this.speedMul = rand(1.2, 1.3);
+    if (this.kind === 'screamer') this.speedMul = rand(1.22, 1.3);
     if (CharLib.ready) {
-      const sex = this.kind === 'brute' || Math.random() < 0.55 ? 'male' : 'female';
+      const big = this.kind === 'brute' || this.kind === 'hulk';
+      const sex = big ? 'male' : this.kind === 'screamer' ? 'female' : Math.random() < 0.55 ? 'male' : 'female';
       this.char = new Character({
-        sex, light: Math.random() < 0.55, skinTint: pick(TINTS),
+        sex, light: Math.random() < 0.55, skinTint: this.kind === 'screamer' ? 0xe4e6dc : this.kind === 'hulk' ? 0x9aa88e : pick(TINTS),
         hair: sex === 'male' ? pick(HAIRS_M) : pick(HAIRS_F), hairColor: pick([0x2a2018, 0x4a3a2a, 0x6a6a6a, 0x1a1a1a, 0x8a6a3a]),
         beard: sex === 'male' && Math.random() < 0.3,
         shirt: pick(SHIRTS), pants: pick(PANTS), boots: pick([0x2a2420, 0x3a3a3a, 0x4a3828]),
         sleeves: pick([0, 1, 1, 2] as const), jacket: Math.random() < 0.3,
         decay: rand(0.55, 1), blood: rand(0.35, 1), tear: rand(0.3, 0.9),
-        height: (sex === 'male' ? 1.78 : 1.68) * rand(0.95, 1.05) * (this.kind === 'brute' ? 1.12 : 1),
-        bulk: this.kind === 'brute' ? 1.3 : 1,
+        height: (sex === 'male' ? 1.78 : 1.68) * rand(0.95, 1.05) * (this.kind === 'brute' ? 1.12 : this.kind === 'hulk' ? 1.42 : 1),
+        bulk: this.kind === 'brute' ? 1.3 : this.kind === 'hulk' ? 1.75 : 1,
       });
     } else {
       this.model = buildHumanoid({
@@ -96,7 +101,7 @@ export class Zombie {
 
   get alive() { return this.state !== 'dead'; }
   get root(): THREE.Object3D { return this.char ? this.char.root : this.model!.root; }
-  get scale() { return this.char ? (this.kind === 'brute' ? 1.12 : 1) : this.model!.root.scale.x; }
+  get scale() { return this.char ? (this.kind === 'brute' ? 1.12 : this.kind === 'hulk' ? 1.42 : 1) : this.model!.root.scale.x; }
 }
 
 /** Spawns, updates and senses for every zombie; also answers "did this bullet hit a zombie?". */
@@ -110,8 +115,8 @@ export class ZombieManager {
 
   constructor(private game: Game) {}
 
-  spawn(at: THREE.Vector3): Zombie {
-    const z = new Zombie(at);
+  spawn(at: THREE.Vector3, kind?: ZKind): Zombie {
+    const z = new Zombie(at, kind);
     this.game.scene.add(z.root);
     this.zombies.push(z);
     z.root.position.copy(z.pos);
@@ -186,10 +191,17 @@ export class ZombieManager {
     }
   }
 
-  private startChase(z: Zombie, at: THREE.Vector3) {
+  startChase(z: Zombie, at: THREE.Vector3) {
     if (z.state !== 'chase') {
       this.game.sound.groan(z.pos, true);
       z.groanT = rand(2, 4);
+      // a screamer's shriek brings every zombie in earshot running
+      if (z.kind === 'screamer') {
+        this.game.sound.scream?.(z.pos);
+        for (const o of this.zombies) {
+          if (o !== z && o.alive && o.state !== 'chase' && o.pos.distanceTo(z.pos) < 55) { o.state = 'investigate'; o.target.copy(at); o.awareness = 0.8; o.path = null; o.repathT = 0; }
+        }
+      }
     }
     z.state = 'chase';
     z.awareness = 1;
@@ -277,7 +289,7 @@ export class ZombieManager {
           : [[z.model!.torso, 0.45, 0.3], [z.model!.torso, 0.15, 0.28]];
         for (const [obj, ly, r] of parts) {
           if (z.char) obj.getWorldPosition(c); else obj.localToWorld(c.set(0, ly, 0));
-          const tt = test(c.x, c.y, c.z, r * s * (z.kind === 'brute' ? 1.25 : 1));
+          const tt = test(c.x, c.y, c.z, r * s * (z.kind === 'brute' ? 1.25 : z.kind === 'hulk' ? 1.5 : 1));
           if (tt >= 0 && (t < 0 || tt < t)) t = tt;
         }
         for (const ly of [0.3, 0.65]) {
@@ -388,7 +400,8 @@ export class ZombieManager {
               if (z.windup >= 0.5) {
                 const facing = Math.cos(Math.atan2(player.pos.x - z.pos.x, player.pos.z - z.pos.z) - z.yaw);
                 if (!health.dead && pd < 1.95 && dy < 1.7 && facing > 0.3) {
-                  health.zombieHit(Math.round(rand(8, 13)));
+                  health.zombieHit(Math.round(z.kind === 'hulk' ? rand(22, 30) : z.kind === 'brute' ? rand(11, 16) : rand(8, 13)));
+                  if (z.kind === 'hulk') this.game.cam.shake(0.5);
                   this.game.effects.blood(this.tmp2.set(player.pos.x, player.pos.y + 1.2, player.pos.z), this.tmp.set(player.pos.x - z.pos.x, 0, player.pos.z - z.pos.z).normalize(), 6);
                 }
                 z.windup = -1;
@@ -476,7 +489,7 @@ export class ZombieManager {
       if (z.windup >= 0.5) {
         z.windup = -1;
         z.attackCd = rand(1.1, 1.6);
-        build.damage(hit, rand(10, 16));
+        build.damage(hit, rand(10, 16) * (z.kind === 'hulk' ? 3.5 : z.kind === 'brute' ? 1.6 : 1));
         this.game.sound.hit(this.tmp.set(cx, 1, cz));
         this.game.noise(this.tmp.set(cx, 0, cz), 12, false); // the banging draws others
         if (hit.def.kind === 'barricade') this.damage(z, 6, this.tmp.set(-dx, 0, -dz), 0.2); // spikes

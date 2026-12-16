@@ -8,8 +8,9 @@ Last checked: 16 December 2026.
 | Asset | Source | License | Format | Used for | Attribution |
 |---|---|---|---|---|---|
 | Universal Base Characters (Superhero male and female bodies, hair, eyebrows) | Quaternius — https://quaternius.itch.io/universal-base-characters | CC0 1.0 | glTF + PNG/JPG textures | Player, zombies (re-dressed with the clothing shader) | Not required (credited anyway) |
-| Universal Animation Library 1 (walk, jog, sprint, crouch, jump, pistol, melee, hit, death clips) | Quaternius — https://opengameart.org/content/universal-animation-library | CC0 1.0 | FBX/GLB, packed to `anims.json` | Player and zombie animation | Not required |
-| Universal Animation Library 2 (zombie walk, idle, attack) | Quaternius — https://opengameart.org/content/universal-animation-library-2 | CC0 1.0 | GLB, packed to `anims.json` | Zombie animation | Not required |
+| Universal Animation Library 1 (walk, jog, sprint, crouch, jump, pistol, melee, hit, death, driving, sitting, talking clips) | Quaternius — https://opengameart.org/content/universal-animation-library | CC0 1.0 | FBX/GLB, packed to `anims.json` | Player and zombie animation | Not required |
+| Universal Animation Library 2 (zombie walk, idle, attack; folded arms, calling for help, throw) | Quaternius — https://opengameart.org/content/universal-animation-library-2 | CC0 1.0 | GLB, packed to `anims.json` | Zombie and survivor animation | Not required |
+| Animated animals: Deer, Stag, Wolf, Fox, Cow (with walk, gallop, eat, attack, death clips) | Quaternius, via Poly Pizza — https://poly.pizza/u/Quaternius | CC0 1.0 | GLB (`public/assets/animals/`) | Wildlife and farm animals | Not required (credited anyway) |
 | HDRI sky `kloofendal_48d_partly_cloudy_puresky` | Poly Haven — https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | CC0 1.0 | HDR 2k | Sky and image-based lighting | Not required |
 | Texture `worn_asphalt` | Poly Haven — https://polyhaven.com/a/worn_asphalt | CC0 1.0 | JPG 1k (diffuse, normal, roughness) | Ground, roads, walls, roofs, props | Not required |
 | Texture `sparse_grass` | Poly Haven — https://polyhaven.com/a/sparse_grass | CC0 1.0 | JPG 1k (diffuse, normal, roughness) | Ground, roads, walls, roofs, props | Not required |
@@ -70,19 +71,22 @@ Last checked: 16 December 2026.
 ## Made in code (not downloaded)
 
 Grass cards, bark and leaf canopies, cardboard, the clothing/rot/blood shader on characters,
-shopping carts, utility poles and wires, road signs, rubble piles, procedural cars, buildings,
+shopping carts, utility poles and wires, road signs, rubble piles, buildings, the airfield and farm,
+all vehicles (sedans, police cars, the pickup truck, the dirt bike and the rescue helicopter: shaped
+bodies with wheel arches, glass, lights and moving wheels/rotors),
 the bunker, build-mode structures, rain and lightning, and all sound effects (Web Audio synthesis).
 
 ## Known gaps
 
-- **Cars** are still built from code (boxes with rusty PBR textures). No free realistic car
-  models were found that can be downloaded without an account: the CC0 packs (Quaternius
-  Cars, Kenney Car Kit) are cartoon-style, and the realistic ones (Sketchfab, Fab) need a
-  sign-in. Proper car, bike and helicopter models are planned for the vehicle phase.
+- **Vehicles** are built in code. No free realistic car, bike or helicopter models could be
+  downloaded without an account: the CC0 packs (Quaternius Cars, Kenney Car Kit) are
+  cartoon-style, and the realistic ones (Sketchfab, Fab) need a sign-in. The code-built bodies
+  have proper silhouettes; swapping in licensed models later only needs new meshes.
+- **Animals** are low-poly (Quaternius style), a little simpler than the characters.
 
 ## Credits (shown in game)
 
-Characters and animations by Quaternius (CC0). Textures, models and sky by Poly Haven (CC0).
+Characters, animals and animations by Quaternius (CC0). Textures, models and sky by Poly Haven (CC0).
 Icons by delapouite, john-colburn, lorc, sbed, skoll from game-icons.net, licensed CC BY 3.0
 (https://creativecommons.org/licenses/by/3.0/).
 

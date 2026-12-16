@@ -193,7 +193,7 @@ export class UIManager {
     ch.style.opacity = g.uiOpen || health.dead ? '0' : combat.holdingGun ? '1' : '0.5';
 
     // prompts / progress
-    const prompt = g.build.active ? g.build.prompt() : g.vehicles.driving ? g.vehicles.prompt() : loot.prompt() ?? g.interact.prompt() ?? g.vehicles.prompt() ?? g.build.prompt();
+    const prompt = g.build.active ? g.build.prompt() : g.vehicles.driving ? g.vehicles.prompt() : loot.prompt() ?? g.survivors.prompt() ?? g.interact.prompt() ?? g.vehicles.prompt() ?? g.animals.prompt() ?? g.build.prompt();
     this.updateBuildBar();
     const pe = $('prompt');
     if (prompt !== pe.dataset.v) { pe.innerHTML = prompt ?? ''; pe.dataset.v = prompt ?? ''; }
@@ -303,6 +303,27 @@ export class UIManager {
       if (Math.hypot(x, y) > W / 2) continue;
       ctx.fillStyle = '#e0453a';
       ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.fill();
+    }
+    // survivors with you
+    for (const s of g.survivors.list) {
+      if (s.state === 'riding') continue;
+      const [x, y] = toMap(s.pos.x, s.pos.z);
+      if (Math.hypot(x, y) > W / 2) continue;
+      ctx.fillStyle = s.recruited ? '#7fd3ff' : '#ffffff';
+      ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fill();
+    }
+    // story objective: a gold diamond, pinned to the edge when it's off the map
+    const tgt = g.story.markerTarget;
+    if (tgt) {
+      let [x, y] = toMap(tgt.x, tgt.z);
+      const r = Math.hypot(x, y), lim = W / 2 - 9;
+      const edge = r > lim;
+      if (edge) { x *= lim / r; y *= lim / r; }
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#ffc35a'; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1.5;
+      const sz = edge ? 5 : 6.5;
+      ctx.fillRect(-sz / 2, -sz / 2, sz, sz); ctx.strokeRect(-sz / 2, -sz / 2, sz, sz);
+      ctx.restore();
     }
     // map edge
     const [ex, ez] = toMap(-MAP_SIZE / 2, -MAP_SIZE / 2);

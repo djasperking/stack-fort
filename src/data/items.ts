@@ -148,6 +148,8 @@ const defs: ItemDef[] = [
   { id: 'fuel_can', name: 'Fuel Can', category: 'material', rarity: 'uncommon', weight: 4.0, maxStack: 3, desc: 'Generator fuel. Heavy.' },
   { id: 'gunpowder', name: 'Gunpowder', category: 'material', rarity: 'rare', weight: 0.2, maxStack: 20, desc: 'For crafting ammo.' },
   { id: 'circuit_board', name: 'Circuit Board', category: 'material', rarity: 'rare', weight: 0.2, maxStack: 5, desc: 'Core of any automated defense.' },
+  { id: 'car_battery', name: 'Car Battery', category: 'material', rarity: 'epic', weight: 6.0, maxStack: 1, desc: 'Story item. A charged 12-volt battery: enough to start the pickup at your bunker.' },
+  { id: 'rotor_blades', name: 'Rotor Blades', category: 'material', rarity: 'legendary', weight: 9.0, maxStack: 1, desc: 'Story item. Replacement main-rotor blades for the rescue helicopter.' },
   { id: 'generator_parts', name: 'Generator Parts', category: 'material', rarity: 'epic', weight: 3.0, maxStack: 3, desc: 'Rare components for building a generator.' },
 
   // ---- Gear ----

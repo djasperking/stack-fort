@@ -101,6 +101,7 @@ export class LootSystem {
       c.items = rollLoot(c.kind, c.location);
       this.searchedCount++;
     }
+    if (c.extra?.length) { c.items.unshift(...c.extra); c.extra = undefined; }
     c.searched = true;
     this.game.openLoot(c);
   }

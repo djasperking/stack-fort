@@ -100,6 +100,8 @@ export class VehicleSystem {
     this.add('bike', buildBike(0xc8541e), w.bikeSpot, -Math.PI * 0.5);
     const heli = this.add('heli', buildHelicopter(), w.helipad, -Math.PI / 2);
     for (const b of heli.mesh.blades ?? []) b.visible = false;
+    heli.lock = 'The main rotor blades are missing.';
+    this.get('bike').fuel = 0.6;
   }
 
   private add(kind: VehicleKind, mesh: VehicleMesh, at: THREE.Vector3, yaw: number) {
@@ -133,7 +135,7 @@ export class VehicleSystem {
 
   enter(v: Vehicle) {
     const g = this.game;
-    if (v.lock) { g.ui.toast(v.lock, '#ffb36b'); return; }
+    if (v.lock && !g.story?.tryUnlock(v)) { if (v.kind !== 'pickup' || !g.story) g.ui.toast(v.lock, '#ffb36b'); return; }
     if (v.fuel <= 0.02) {
       if (g.inv.count('fuel_can') > 0) { g.inv.remove('fuel_can', 1); v.fuel = 1; g.ui.toast('Refuelled with a fuel can.', '#9be37a'); }
       else { g.ui.toast(`The ${v.spec.name.toLowerCase()} is out of fuel. Find a fuel can.`, '#ffb36b'); return; }
@@ -188,7 +190,7 @@ export class VehicleSystem {
         const d = Math.hypot(v.pos.x - g.player.pos.x, v.pos.z - g.player.pos.z) - (v.kind === 'heli' ? 1 : 0);
         if (d < best) { best = d; this.near = v; }
       }
-      if (this.near && input.pressed('KeyE') && !g.loot.target && !g.interact.target) this.enter(this.near);
+      if (this.near && input.pressed('KeyE') && !g.loot.target && !g.interact.target && !g.survivors?.near) this.enter(this.near);
       return;
     }
 
@@ -373,6 +375,7 @@ export class VehicleSystem {
     }
     const v = this.near;
     if (!v) return null;
+    if (v.lock && v.kind === 'pickup' && this.game.inv.has('car_battery') && this.game.inv.has('fuel_can')) return '[E] Fit the battery and fill the tank';
     if (v.lock) return `${v.spec.name} <span class="dim">— ${v.lock}</span>`;
     return `[E] ${v.kind === 'heli' ? 'Fly' : v.kind === 'bike' ? 'Ride' : 'Drive'} ${v.spec.name.toLowerCase()} <span class="dim">(fuel ${Math.round(v.fuel * 100)}%)</span>`;
   }

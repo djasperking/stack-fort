@@ -27,6 +27,11 @@
         <div class="stat water need" id="need-water"><i class="ic" style="--ic:url(/ui/icons/water.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div></div><span class="lbl">Thirst</span></div><span class="val"></span></div>
       </div>
 
+      <!-- story: current chapter and objectives -->
+      <div id="objective" class="hud-card hidden"><div class="o-head"><span class="o-ch"></span><span class="o-dist"></span></div><ul class="o-list"></ul></div>
+      <!-- radio / dialogue -->
+      <div id="radio"><div class="r-ava"></div><div class="r-body"><div class="r-head"><b class="r-who"></b><span class="r-role"></span><span class="r-wave"><i></i><i></i><i></i><i></i></span></div><p class="r-text"></p></div></div>
+
       <!-- bottom left: survival indicators, carrying capacity, status effects -->
       <div id="survival" class="hud-card">
         <div id="conditions"></div>
@@ -94,6 +99,7 @@
           <button id="start-btn" class="play"><span class="play-fill"></span><span class="play-label">Play</span></button>
           <button class="view-toggle ghost" data-view-toggle>Camera: third person</button>
         </div>
+        <button id="newgame-btn" class="newgame hidden">Start a new story instead</button>
 
         <div id="phone-hint" class="hidden">
           <span class="ph-ic" aria-hidden="true"></span>
@@ -103,7 +109,7 @@
 
       <footer class="home-foot">
         <ul class="pillars"><li><b>Scavenge</b>Houses, clinics and the police station</li><li><b>Fortify</b>Build defences around your bunker</li><li><b>Escape</b>Find the pilot and fly out</li></ul>
-        <p class="credits">Characters &amp; animations: Quaternius (CC0) · Textures, models &amp; sky: Poly Haven (CC0) · Icons: Lorc, Delapouite, Skoll, sbed &amp; John Colburn, <a href="https://game-icons.net" target="_blank" rel="noopener">game-icons.net</a> (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>)</p>
+        <p class="credits">Characters, animals &amp; animations: Quaternius (CC0) · Textures, models &amp; sky: Poly Haven (CC0) · Icons: Lorc, Delapouite, Skoll, sbed &amp; John Colburn, <a href="https://game-icons.net" target="_blank" rel="noopener">game-icons.net</a> (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>)</p>
       </footer>
     </div>
 
@@ -114,6 +120,16 @@
         <h1>PAUSED</h1>
         <button id="resume-btn">Click to resume</button>
         <button class="view-toggle" data-view-toggle>Camera: third person</button>
+      </div>
+    </div>
+
+    <div id="ending" class="overlay hidden">
+      <div class="end-card">
+        <p class="eyebrow">The end of the beginning</p>
+        <h1>You escaped<br />Hollow Creek</h1>
+        <p class="end-text">The town shrinks to a grey smudge beneath you. Reyes takes the controls and turns toward the coast, where the radio says there are lights.</p>
+        <p id="end-stats"></p>
+        <div class="end-btns"><button id="end-roam" class="play ready"><span class="play-label">Keep exploring</span></button><button id="end-menu" class="view-toggle ghost">Back to the title</button></div>
       </div>
     </div>
 

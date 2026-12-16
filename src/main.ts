@@ -2,6 +2,7 @@ import './style.css';
 import { Assets } from './core/Assets';
 import { Game } from './Game';
 import { CharLib } from './world/Characters';
+import { StorySystem } from './systems/StorySystem';
 
 const btn = document.getElementById('start-btn') as HTMLButtonElement;
 btn.disabled = true;
@@ -18,7 +19,14 @@ Promise.all([
   CharLib.load((p) => { pc = p; show(); }),
 ]).then(() => {
   btn.disabled = false;
-  label.textContent = 'Play';
+  const saved = StorySystem.saved();
+  label.textContent = saved ? 'Continue' : 'Play';
   btn.classList.add('ready');
+  if (saved) {
+    btn.title = saved.chapter;
+    const sub = document.createElement('small'); sub.className = 'play-sub'; sub.textContent = saved.chapter;
+    btn.appendChild(sub); btn.classList.add('has-sub');
+    document.getElementById('newgame-btn')!.classList.remove('hidden');
+  }
   new Game(document.getElementById('app')!);
 });

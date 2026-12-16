@@ -17,6 +17,10 @@ import { WeatherSystem } from './systems/WeatherSystem';
 import { PhoneLink } from './core/PhoneLink';
 import { VehicleSystem } from './systems/VehicleSystem';
 import { Events } from './core/Events';
+import { SurvivorSystem } from './systems/SurvivorSystem';
+import { WaveSystem } from './systems/WaveSystem';
+import { StorySystem } from './systems/StorySystem';
+import { AnimalSystem } from './systems/AnimalSystem';
 import { STRUCTURE } from './data/structures';
 import type { StationKind } from './world/World';
 import { UIManager } from './ui/UIManager';
@@ -53,6 +57,10 @@ export class Game {
   readonly phone: PhoneLink;
   readonly events = new Events();
   readonly vehicles: VehicleSystem;
+  readonly survivors: SurvivorSystem;
+  readonly waves: WaveSystem;
+  readonly story: StorySystem;
+  readonly animals: AnimalSystem;
   private autoT = 0;
   private clock = new THREE.Timer();
   state: 'menu' | 'playing' = 'menu';
@@ -114,6 +122,10 @@ export class Game {
     this.weather = new WeatherSystem(this);
     this.phone = new PhoneLink(this);
     this.vehicles = new VehicleSystem(this);
+    this.survivors = new SurvivorSystem(this);
+    this.waves = new WaveSystem(this);
+    this.animals = new AnimalSystem(this);
+    this.story = new StorySystem(this);
     this.inv.onChange = () => this.ui.renderInventory();
 
     this.player.spawn(this.world.playerSpawn, Math.PI / 2);
@@ -125,6 +137,9 @@ export class Game {
     document.getElementById('start-btn')!.addEventListener('click', () => this.start());
     document.getElementById('resume-btn')!.addEventListener('click', () => { this.sound.unlock(); this.manualPause = false; this.capture(); this.updatePause(); });
     document.getElementById('respawn-btn')!.addEventListener('click', () => this.respawn());
+    document.getElementById('end-roam')!.addEventListener('click', () => { document.getElementById('ending')!.classList.add('hidden'); this.manualPause = false; this.capture(); this.updatePause(); });
+    document.getElementById('end-menu')!.addEventListener('click', () => location.reload());
+    document.getElementById('newgame-btn')!.addEventListener('click', () => { StorySystem.clearSave(); location.reload(); });
     document.querySelectorAll<HTMLButtonElement>('[data-view-toggle]').forEach((b) => b.addEventListener('click', (e) => {
       e.stopPropagation();
       this.setView(this.cam.mode === 'top' ? 'third' : 'top', false);
@@ -155,8 +170,12 @@ export class Game {
     this.ui.showHud(true);
     this.manualPause = false;
     this.capture();
-    this.ui.location('Hollow Creek', 'Outskirts · scavenge, stay quiet, survive');
+    if (this.storyStarted) return;
+    this.storyStarted = true;
+    this.ui.location('Chapter 1', 'Wake Up');
+    this.story.begin();
   }
+  private storyStarted = false;
 
   /** Overhead view has no captured mouse, so Esc / leaving the window pauses instead. */
   private manualPause = false;
@@ -324,7 +343,9 @@ export class Game {
     this.sound.unlock();
     this.manualPause = false;
     this.capture();
-    this.ui.location('Hollow Creek', 'Another survivor tries their luck');
+    this.ui.location('Hollow Creek', 'Another try. Your friends are waiting.');
+    this.vehicles.driving = null;
+    this.story.onRespawn();
   }
 
   private giveStartingKit() {
@@ -389,6 +410,10 @@ export class Game {
     } else { this.loot.target = null; this.interact.target = null; }
     this.weather.update(dt);
     this.zombies.update(dt);
+    this.survivors.update(dt);
+    this.waves.update(dt);
+    this.animals.update(dt);
+    this.story.update(dt);
     this.effects.update(dt);
     this.world.update(dt, this.player.pos);
     if (!this.player.char) {
@@ -426,6 +451,7 @@ export class Game {
       },
       build(id: string, x: number, z: number, rot: 0 | 1 = 0) { return g.build.place(STRUCTURE[id], x, z, rot, true); },
       weather(w: 'clear' | 'cloudy' | 'rain' | 'storm') { g.weather.set(w); g.weather.dim = 0; g.weather.rain = 0; },
+      story(step: number) { (g.story as unknown as { step: number }).step = step; },
       setHour(h: number) { g.day.totalHours = Math.floor(g.day.totalHours / 24) * 24 + h; },
       state() {
         return {
