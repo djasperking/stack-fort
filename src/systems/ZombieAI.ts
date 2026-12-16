@@ -3,6 +3,7 @@ import type { Game } from '../Game';
 import { buildHumanoid, type Humanoid } from '../world/Models';
 import { clamp, damp, dampAngle, pick, rand } from '../core/math';
 import type { Structure } from './BuildSystem';
+import { Character, CharLib, STRIDE } from '../world/Characters';
 
 type ZState = 'idle' | 'wander' | 'investigate' | 'chase' | 'dead';
 
@@ -13,8 +14,19 @@ const PANTS = [0x2e3440, 0x4a3f33, 0x3b3b3b, 0x55503f, 0x2b3a4a];
 export interface ZombieHit { zombie: Zombie; dist: number; head: boolean; point: THREE.Vector3 }
 
 /** One walking corpse: senses, a small state machine, steering and pathfinding. */
+export type ZKind = 'walker' | 'runner' | 'brute';
+
+const HAIRS_M = ['simpleparted', 'buzzed', null, null];
+const HAIRS_F = ['long', 'buns', 'buzzedfemale', 'long'];
+const TINTS = [0xb8c4a8, 0xc8c0b0, 0xa8b4a0, 0xc0c8b8, 0xb0a898];
+
 export class Zombie {
-  model: Humanoid;
+  model: Humanoid | null = null;
+  char: Character | null = null;
+  kind: ZKind = 'walker';
+  gait = Math.random();
+  attackT = 1;
+  animSkip = 0;
   pos = new THREE.Vector3();
   castsShadow = true;
   vel = new THREE.Vector3();
@@ -52,20 +64,39 @@ export class Zombie {
   readonly radius = 0.33;
 
   constructor(at: THREE.Vector3) {
-    this.model = buildHumanoid({
-      skin: pick(SKINS), shirt: pick(SHIRTS), pants: pick(PANTS), shoes: 0x2a2420,
-      hair: Math.random() < 0.6 ? pick([0x2a2018, 0x4a3a2a, 0x6a6a6a, 0x1a1a1a]) : undefined,
-      zombie: true, torn: 0x4a1c16,
-    });
-    const s = rand(0.93, 1.07);
-    this.model.root.scale.setScalar(s);
-    this.maxHealth = this.health = Math.round(rand(70, 110));
+    const r = Math.random();
+    this.kind = r < 0.1 ? 'brute' : r < 0.25 ? 'runner' : 'walker';
+    this.maxHealth = this.health = Math.round(rand(70, 110) * (this.kind === 'brute' ? 2.4 : this.kind === 'runner' ? 0.8 : 1));
+    if (this.kind === 'brute') this.speedMul = rand(0.62, 0.75);
+    if (this.kind === 'runner') this.speedMul = rand(1.25, 1.4);
+    if (CharLib.ready) {
+      const sex = this.kind === 'brute' || Math.random() < 0.55 ? 'male' : 'female';
+      this.char = new Character({
+        sex, light: Math.random() < 0.55, skinTint: pick(TINTS),
+        hair: sex === 'male' ? pick(HAIRS_M) : pick(HAIRS_F), hairColor: pick([0x2a2018, 0x4a3a2a, 0x6a6a6a, 0x1a1a1a, 0x8a6a3a]),
+        beard: sex === 'male' && Math.random() < 0.3,
+        shirt: pick(SHIRTS), pants: pick(PANTS), boots: pick([0x2a2420, 0x3a3a3a, 0x4a3828]),
+        sleeves: pick([0, 1, 1, 2] as const), jacket: Math.random() < 0.3,
+        decay: rand(0.55, 1), blood: rand(0.35, 1), tear: rand(0.3, 0.9),
+        height: (sex === 'male' ? 1.78 : 1.68) * rand(0.95, 1.05) * (this.kind === 'brute' ? 1.12 : 1),
+        bulk: this.kind === 'brute' ? 1.3 : 1,
+      });
+    } else {
+      this.model = buildHumanoid({
+        skin: pick(SKINS), shirt: pick(SHIRTS), pants: pick(PANTS), shoes: 0x2a2420,
+        hair: Math.random() < 0.6 ? pick([0x2a2018, 0x4a3a2a, 0x6a6a6a, 0x1a1a1a]) : undefined,
+        zombie: true, torn: 0x4a1c16,
+      });
+      this.model.root.scale.setScalar(rand(0.93, 1.07));
+    }
     this.pos.copy(at);
     this.home.copy(at);
     this.target.copy(at);
   }
 
   get alive() { return this.state !== 'dead'; }
+  get root(): THREE.Object3D { return this.char ? this.char.root : this.model!.root; }
+  get scale() { return this.char ? (this.kind === 'brute' ? 1.12 : 1) : this.model!.root.scale.x; }
 }
 
 /** Spawns, updates and senses for every zombie; also answers "did this bullet hit a zombie?". */
@@ -81,9 +112,9 @@ export class ZombieManager {
 
   spawn(at: THREE.Vector3): Zombie {
     const z = new Zombie(at);
-    this.game.scene.add(z.model.root);
+    this.game.scene.add(z.root);
     this.zombies.push(z);
-    z.model.root.position.copy(z.pos);
+    z.root.position.copy(z.pos);
     return z;
   }
 
@@ -116,13 +147,14 @@ export class ZombieManager {
   /** Remove zombies near a point (used when the player respawns). */
   clearAround(p: THREE.Vector3, r: number) {
     for (const z of this.zombies) if (z.pos.distanceTo(p) < r) this.remove(z);
-    this.zombies = this.zombies.filter((z) => z.model.root.parent);
+    this.zombies = this.zombies.filter((z) => z.root.parent);
   }
 
   private remove(z: Zombie) {
-    this.game.scene.remove(z.model.root);
-    z.model.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose(); });
-    for (const m of z.model.allMats) m.dispose();
+    this.game.scene.remove(z.root);
+    z.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose(); });
+    if (z.model) for (const m of z.model.allMats) m.dispose();
+    z.char?.dispose();
   }
 
   get aliveCount() { return this.zombies.filter((z) => z.alive).length; }
@@ -233,15 +265,19 @@ export class ZombieManager {
     for (const z of this.zombies) {
       if (!z.alive) continue;
       if (z.pos.distanceToSquared(origin) > (maxDist + 2) ** 2) continue;
-      const s = z.model.root.scale.x;
-      z.model.head.localToWorld(c.set(0, 0.2, 0.01));
-      let t = test(c.x, c.y, c.z, 0.19 * s);
+      const s = z.scale;
+      if (z.char) { z.char.bones.head.getWorldPosition(c); c.y += 0.09 * s; }
+      else z.model!.head.localToWorld(c.set(0, 0.2, 0.01));
+      let t = test(c.x, c.y, c.z, (z.char ? 0.16 : 0.19) * s);
       let head = t >= 0;
       if (t < 0) {
         // body: chest and torso spheres follow the torso lean; legs are spheres at the hips/knees
-        for (const [ly, r] of [[0.45, 0.3], [0.15, 0.28]] as [number, number][]) {
-          z.model.torso.localToWorld(c.set(0, ly, 0));
-          const tt = test(c.x, c.y, c.z, r * s);
+        const parts: [THREE.Object3D, number, number][] = z.char
+          ? [[z.char.bones.chest, 0.05, 0.27], [z.char.bones.spine1, 0, 0.26]]
+          : [[z.model!.torso, 0.45, 0.3], [z.model!.torso, 0.15, 0.28]];
+        for (const [obj, ly, r] of parts) {
+          if (z.char) obj.getWorldPosition(c); else obj.localToWorld(c.set(0, ly, 0));
+          const tt = test(c.x, c.y, c.z, r * s * (z.kind === 'brute' ? 1.25 : 1));
           if (tt >= 0 && (t < 0 || tt < t)) t = tt;
         }
         for (const ly of [0.3, 0.65]) {
@@ -284,10 +320,10 @@ export class ZombieManager {
     const { player, health, world, sound } = this.game;
     for (const z of this.zombies) {
       const far = Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z);
-      z.model.root.visible = far < 85;
+      z.root.visible = far < 85;
       if (z.castsShadow !== far < 35) {
         z.castsShadow = far < 35;
-        z.model.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = z.castsShadow; });
+        z.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = z.castsShadow; });
       }
       if (!z.alive) { this.updateDead(z, dt); continue; }
 
@@ -503,7 +539,8 @@ export class ZombieManager {
   }
 
   private animate(z: Zombie, dt: number) {
-    const m = z.model;
+    if (z.char) { this.animateChar(z, dt); return; }
+    const m = z.model!;
     m.root.position.copy(z.pos);
     m.root.rotation.set(0, z.yaw, 0);
     const spd = Math.hypot(z.vel.x, z.vel.z);
@@ -534,12 +571,25 @@ export class ZombieManager {
 
   private updateDead(z: Zombie, dt: number) {
     z.deadT += dt;
-    const m = z.model;
-    const t = clamp(z.deadT / 0.55, 0, 1);
-    const e = t * t;
-    m.root.rotation.x = z.fallSign * e * (Math.PI / 2);
-    m.root.position.y = z.pos.y + 0.13 * e;
-    for (const mat of m.skinMats) mat.emissive.setRGB(0, 0, 0);
+    if (z.char) {
+      const a = z.char.anim;
+      z.char.flash(0);
+      if (z.deadT < 3) {
+        a.overlay = 0;
+        // a backward fall uses the death clip; a forward fall plays it turned around
+        z.char.root.rotation.y = z.yaw + (z.fallSign > 0 ? Math.PI : 0);
+        a.body('death', Math.min(z.deadT * 1.25, a.dur('death') - 0.01));
+        a.update(dt, 14);
+      }
+    } else {
+      const m = z.model!;
+      const t = clamp(z.deadT / 0.55, 0, 1);
+      const e = t * t;
+      m.root.rotation.x = z.fallSign * e * (Math.PI / 2);
+      m.root.position.y = z.pos.y + 0.13 * e;
+      for (const mat of m.skinMats) mat.emissive.setRGB(0, 0, 0);
+    }
+    const m = { root: z.root };
     if (!z.bloodDone && z.deadT > 0.6) {
       z.bloodDone = true;
       const fx = Math.sin(z.yaw) * z.fallSign * 0.8, fz = Math.cos(z.yaw) * z.fallSign * 0.8;
@@ -550,5 +600,40 @@ export class ZombieManager {
       this.remove(z);
       z.gone = true;
     }
+  }
+
+  // ---------- skinned zombies ----------
+  private animateChar(z: Zombie, dt: number) {
+    const c = z.char!;
+    const a = c.anim;
+    c.root.position.copy(z.pos);
+    c.root.rotation.set(0, z.yaw, 0);
+    c.flash(z.hitFlash);
+    // far away: animate less often
+    const far = Math.hypot(z.pos.x - this.game.player.pos.x, z.pos.z - this.game.player.pos.z);
+    z.animSkip += dt;
+    const every = far > 45 ? 0.2 : far > 25 ? 0.066 : 0;
+    const spd = Math.hypot(z.vel.x, z.vel.z);
+    const run = z.kind === 'runner' ? spd > 1.6 : spd > 2.3;
+    const clip = run ? (z.kind === 'runner' && spd > 3.8 ? 'sprint' : 'jog') : 'zWalk';
+    const scale = z.scale;
+    const stride = (STRIDE[clip] ?? 1.6) * scale * (clip === 'zWalk' ? 1 : 1.05);
+    z.gait = (z.gait + (spd * dt) / stride) % 1;
+    if (z.animSkip < every) return;
+    const adt = z.animSkip;
+    z.animSkip = 0;
+
+    // arms: reaching while chasing, the scratch attack when winding up / bashing
+    let over = 'zIdle', overT = (this.game.time + z.phase) % a.dur('zIdle'), overW = run ? 1 : 0;
+    if (z.windup >= 0) { over = 'zAttack'; overT = Math.min(1, z.windup / 0.5) * a.dur('zAttack') * 0.55; overW = 1; z.attackT = 0; }
+    else if (z.attackT < 0.5) { z.attackT += adt; over = 'zAttack'; overT = (0.55 + z.attackT * 0.9) * a.dur('zAttack') * 0.999; overW = 1; }
+    if (z.staggerT > 0) { over = 'hitChest'; overT = 0.1; overW = 1; }
+    a.overlay = damp(a.overlay, overW, 12, adt);
+    a.part(over, 'upper', overT, 1);
+
+    const moveW = clamp(spd / 0.5, 0, 1);
+    a.body('zIdle', (this.game.time + z.phase) % a.dur('zIdle'), 1 - moveW);
+    if (moveW > 0) a.body(clip, z.gait * a.dur(clip), moveW);
+    a.update(adt, 10);
   }
 }

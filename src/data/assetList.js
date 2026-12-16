@@ -1,7 +1,7 @@
 // Free CC0 assets from Poly Haven (https://polyhaven.com), fetched by `npm run assets`.
 // Plain JS so both the browser game and the Node download script can import it.
 export const ASSETS = {
-  sky: 'kloofendal_overcast_puresky',
+  sky: 'kloofendal_48d_partly_cloudy_puresky',
   textures: [
     'worn_asphalt', 'sparse_grass', 'cracked_concrete', 'worn_plaster_wall', 'weathered_planks',
     'concrete_block_wall', 'red_brick_03', 'roof_tiles', 'rusty_corrugated_iron', 'wood_planks_dirt',

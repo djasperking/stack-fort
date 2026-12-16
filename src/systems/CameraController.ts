@@ -12,13 +12,13 @@ export type ViewMode = 'third' | 'top';
  * looting and the minimap work the same in both.
  */
 export class CameraController {
-  mode: ViewMode = (localStorage.getItem('ls.view') as ViewMode) === 'top' ? 'top' : 'third';
+  mode: ViewMode = (localStorage.getItem('ls.view2') as ViewMode) === 'top' ? 'top' : 'third';
   yaw = -Math.PI / 2;
   pitch = -0.12;
   aim = 0; // 0..1 blend
   sensitivity = 0.0022;
   /** Actual distance from the pivot after wall avoidance. */
-  dist = 3.6;
+  dist = 8;
   private shakeAmt = 0;
   private fov = 70;
   readonly forward = new THREE.Vector3();
@@ -31,7 +31,8 @@ export class CameraController {
   shake(amount: number) { this.shakeAmt = Math.min(1, this.shakeAmt + amount); }
 
   kick(amount: number) {
-    this.pitch = clamp(this.pitch + amount, -1.25, 1.0);
+    this.aimPitch = clamp(this.aimPitch + amount, -1.25, 1.0);
+    this.orbitPitch = clamp(this.orbitPitch + amount * 0.4, -1.1, -0.15);
     this.yaw += (Math.random() - 0.5) * amount * 0.6;
   }
 
@@ -60,7 +61,7 @@ export class CameraController {
     cam.lookAt(player.pos.x, player.pos.y + 0.6, player.pos.z);
     if (Math.abs(cam.fov - 50) > 0.01) { cam.fov = 50; cam.updateProjectionMatrix(); }
     cam.updateMatrixWorld();
-    player.model.root.visible = true;
+    player.root.visible = true;
     // aim: where the cursor points on a level with the player's chest
     const rect = this.game.renderer.domElement.getBoundingClientRect();
     this.ndc.set(((input.mouseX - rect.left) / rect.width) * 2 - 1, -((input.mouseY - rect.top) / rect.height) * 2 + 1);
@@ -106,51 +107,94 @@ export class CameraController {
   /** Look-direction yaw a character should face (models face +Z). */
   get facingYaw() { return this.yaw + Math.PI; }
 
+  /** Downward angle of the follow camera (mouse up/down). */
+  orbitPitch = -0.7;
+  /** Look pitch while aiming over the shoulder. */
+  private aimPitch = -0.05;
+  /** 0 = close, 1 = far (mouse wheel). */
+  zoom = clamp(parseFloat(localStorage.getItem('ls.zoom') ?? '0.4') || 0.4, 0, 1);
+  private zoomS = this.zoom;
+  private follow = new THREE.Vector3();
+  private followInit = false;
+  private look = new THREE.Vector3();
+  private camWant = new THREE.Vector3();
+
   update(dt: number) {
     if (this.mode === 'top') { this.updateTop(dt); return; }
     const { input, player, world } = this.game;
-    this.yaw -= input.mouseDX * this.sensitivity * (1 - this.aim * 0.4);
-    this.pitch = clamp(this.pitch - input.mouseDY * this.sensitivity * (1 - this.aim * 0.4), -1.25, 1.0);
-    const aiming = this.game.combat.isAiming;
-    this.aim = damp(this.aim, aiming ? 1 : 0, 12, dt);
-
-    const cp = Math.cos(this.pitch);
-    this.forward.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
+    const wasAim = this.aim > 0.5;
+    this.aim = damp(this.aim, this.game.combat.isAiming ? 1 : 0, 10, dt);
+    const a = this.aim;
+    const sens = this.sensitivity * (1 - a * 0.45);
+    this.yaw -= input.mouseDX * sens;
+    if (a > 0.5) {
+      if (!wasAim) this.aimPitch = clamp(this.pitch * 0.4, -0.45, 0.3);
+      this.aimPitch = clamp(this.aimPitch - input.mouseDY * sens, -1.25, 1.0);
+    } else {
+      this.orbitPitch = clamp(this.orbitPitch - input.mouseDY * sens, -1.1, -0.15);
+    }
+    if (input.wheel && !this.game.uiOpen) {
+      this.zoom = clamp(this.zoom + input.wheel * 0.1, 0, 1);
+      localStorage.setItem('ls.zoom', this.zoom.toFixed(2));
+    }
+    this.zoomS = damp(this.zoomS, this.zoom, 8, dt);
     this.right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
 
-    this.pivot.set(player.pos.x, player.pos.y + THREE.MathUtils.lerp(1.55, 1.15, player.crouchBlend), player.pos.z);
-    const shoulder = THREE.MathUtils.lerp(0.55, 0.62, this.aim);
-    const wantDist = THREE.MathUtils.lerp(3.6, 1.55, this.aim);
-    // offset from the pivot: to the shoulder, then back along the view
-    const offset = this.tmp.copy(this.right).multiplyScalar(shoulder).addScaledVector(this.forward, -wantDist);
-    offset.y += 0.2;
-    const len = offset.length();
-    const dir = offset.clone().divideScalar(len);
-    const hit = world.col.raycast(this.pivot, dir, len + 0.25);
-    const allowed = hit ? Math.max(0.3, hit.dist - 0.25) : len;
-    // pull in instantly, ease back out
-    this.dist = allowed < this.dist ? allowed : damp(this.dist, allowed, 6, dt);
+    // smooth follow: the camera's anchor eases after the player (snaps after teleports)
+    if (!this.followInit || this.follow.distanceToSquared(player.pos) > 36) { this.follow.copy(player.pos); this.followInit = true; }
+    this.follow.x = damp(this.follow.x, player.pos.x, 12, dt);
+    this.follow.z = damp(this.follow.z, player.pos.z, 12, dt);
+    this.follow.y = damp(this.follow.y, player.pos.y, 8, dt);
+    const headY = THREE.MathUtils.lerp(1.5, 1.1, player.crouchBlend);
+    this.pivot.set(this.follow.x, this.follow.y + headY, this.follow.z);
+
+    // follow camera: orbits a point a little ahead of the player, ~40° down, so the
+    // player stands below the crosshair; aiming pulls it to the right shoulder.
+    const dist = THREE.MathUtils.lerp(4.5, 12, this.zoomS);
+    const op = this.orbitPitch, ap = this.aimPitch;
+    const orbitDir = this.tmp.set(fx * Math.cos(op), Math.sin(op), fz * Math.cos(op));
+    const aimDir = new THREE.Vector3(fx * Math.cos(ap), Math.sin(ap), fz * Math.cos(ap));
+    const viewDir = orbitDir.clone().lerp(aimDir, a).normalize();
+    const ahead = dist * 0.2 * (1 - a);
+    this.look.set(this.pivot.x + fx * ahead, this.pivot.y - 0.25 * (1 - a), this.pivot.z + fz * ahead);
+    const back = THREE.MathUtils.lerp(dist, 1.7, a);
+    this.camWant.copy(this.look).addScaledVector(viewDir, -back).addScaledVector(this.right, 0.6 * a);
+    this.camWant.y += 0.12 * a;
+
+    // keep the camera out of walls and roofs: test from the player's head toward it
+    const toCam = this.camWant.clone().sub(this.pivot);
+    const len = toCam.length();
+    toCam.divideScalar(len);
+    const hit = world.col.raycast(this.pivot, toCam, len + 0.3);
+    const allowed = hit ? Math.max(0.35, hit.dist - 0.3) : len;
+    // pull in fast, ease back out
+    this.dist = damp(this.dist, allowed, allowed < this.dist ? 30 : 4, dt);
     const cam = this.game.camera;
-    cam.position.copy(this.pivot).addScaledVector(dir, this.dist);
+    cam.position.copy(this.pivot).addScaledVector(toCam, Math.min(this.dist, len));
     // camera squeezed against a wall: hide the character instead of filling the screen with it
-    player.model.root.visible = this.dist > 0.95 || this.game.health.dead;
+    player.root.visible = this.dist > 0.9 || this.game.health.dead;
     if (this.shakeAmt > 0) {
-      const s = this.shakeAmt * this.shakeAmt * 0.15;
+      const s = this.shakeAmt * this.shakeAmt * 0.08;
       cam.position.x += (Math.random() - 0.5) * s;
       cam.position.y += (Math.random() - 0.5) * s;
       cam.position.z += (Math.random() - 0.5) * s;
       this.shakeAmt = Math.max(0, this.shakeAmt - dt * 2.5);
     }
-    cam.lookAt(this.tmp.copy(cam.position).add(this.forward));
-    const wantFov = THREE.MathUtils.lerp(70, 50, this.aim) + (player.sprinting ? 4 : 0);
+    cam.lookAt(this.look.clone().lerp(cam.position.clone().addScaledVector(aimDir, 12), a));
+    cam.getWorldDirection(this.forward);
+    this.pitch = Math.asin(clamp(this.forward.y, -1, 1));
+    const wantFov = THREE.MathUtils.lerp(58, 48, a) + (player.sprinting ? 3 : 0);
     this.fov = damp(this.fov, wantFov, 10, dt);
     if (Math.abs(cam.fov - this.fov) > 0.01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
   }
 
-  /** Origin for bullets: on the camera ray, roughly level with the player (so nothing behind you is hit). */
+  /** Origin for bullets: on the camera ray, level with the player (so nothing behind them is hit). */
   rayOrigin(out: THREE.Vector3): THREE.Vector3 {
     const p = this.game.player.pos;
     if (this.mode === 'top') return out.set(p.x, p.y + 1.3, p.z).addScaledVector(this.forward, 0.3);
-    return out.copy(this.game.camera.position).addScaledVector(this.forward, Math.max(0, this.dist - 0.2));
+    const cam = this.game.camera.position;
+    const along = this.tmp.copy(p).sub(cam).dot(this.forward);
+    return out.copy(cam).addScaledVector(this.forward, Math.max(0, along - 0.4));
   }
 }

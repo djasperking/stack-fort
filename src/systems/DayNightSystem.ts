@@ -17,11 +17,11 @@ export class DayNightSystem {
   /** 0 at night .. 1 in full daylight. */
   daylight = 1;
   private sunDir = new THREE.Vector3();
-  private fogDay = new THREE.Color(0x8d969b);
-  private fogDusk = new THREE.Color(0x8a6e5c);
-  private fogNight = new THREE.Color(0x0c1119);
-  private sunDay = new THREE.Color(0xffe2c0);
-  private sunLow = new THREE.Color(0xff9a52);
+  private fogDay = new THREE.Color(0xa9bcd0);
+  private fogDusk = new THREE.Color(0xc48a62);
+  private fogNight = new THREE.Color(0x0b1220);
+  private sunDay = new THREE.Color(0xfff0dc);
+  private sunLow = new THREE.Color(0xff9348);
   private moon = new THREE.Color(0x8fa6d8);
   private wasNight = false;
 
@@ -75,7 +75,7 @@ export class DayNightSystem {
     const p = this.game.player.pos;
     if (elev > -0.02) {
       this.sun.color.copy(this.sunDay).lerp(this.sunLow, low);
-      this.sun.intensity = 2.3 * smooth(-0.02, 0.2, elev);
+      this.sun.intensity = 3.1 * smooth(-0.02, 0.2, elev);
       this.sun.position.set(p.x + this.sunDir.x * 70, this.sunDir.y * 70, p.z + this.sunDir.z * 70);
     } else {
       // moonlight from high in the north-west
@@ -87,13 +87,13 @@ export class DayNightSystem {
 
     const d = this.daylight;
     this.hemi.intensity = this.base.hemi * (0.12 + 0.88 * d);
-    this.hemi.color.setHex(0xaab8c0).lerp(this.moon, 1 - d);
+    this.hemi.color.setHex(0xbcd3f0).lerp(this.moon, 1 - d);
     scene.environmentIntensity = this.base.env * (0.08 + 0.92 * d);
     scene.backgroundIntensity = this.base.bg * (0.03 + 0.97 * d);
     const fog = scene.fog as THREE.FogExp2;
     fog.color.copy(this.fogNight).lerp(this.fogDay, d).lerp(this.fogDusk, low * d * 0.6);
-    fog.density = 0.012 + (1 - d) * 0.01;
+    fog.density = 0.0055 + (1 - d) * 0.012 + low * d * 0.003;
     if (!(scene.background as THREE.Texture)?.isTexture && scene.background instanceof THREE.Color) scene.background.copy(fog.color);
-    this.game.renderer.toneMappingExposure = 1.05 + (1 - d) * 0.35;
+    this.game.renderer.toneMappingExposure = 1.0 + (1 - d) * 0.35;
   }
 }

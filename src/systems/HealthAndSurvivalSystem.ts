@@ -102,6 +102,7 @@ export class HealthAndSurvivalSystem {
   /** A zombie's hit: damage plus a chance of bleeding, a bite infection, or a sprain. */
   zombieHit(amount: number) {
     this.damage(amount);
+    this.game.player.hurt();
     if (this.dead) return;
     if (!this.bleeding && Math.random() < 0.3) {
       this.bleeding = true;

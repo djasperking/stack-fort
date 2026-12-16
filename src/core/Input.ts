@@ -9,6 +9,8 @@ export class Input {
   readonly virtualButtons = new Set<number>();
   mouseDX = 0;
   mouseDY = 0;
+  /** Mouse wheel notches this frame (+ = scroll down / zoom out). */
+  wheel = 0;
   locked = false;
   /** Overhead view: the mouse is a free cursor instead of being captured. */
   free = false;
@@ -37,6 +39,7 @@ export class Input {
     });
     window.addEventListener('mouseup', (e) => this.buttons.delete(e.button));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+    el.addEventListener('wheel', (e) => { e.preventDefault(); this.wheel += Math.sign(e.deltaY); }, { passive: false });
     window.addEventListener('mousemove', (e) => {
       this.mouseX = e.clientX;
       this.mouseY = e.clientY;
@@ -77,5 +80,6 @@ export class Input {
     this.pressedButtons.clear();
     this.mouseDX = 0;
     this.mouseDY = 0;
+    this.wheel = 0;
   }
 }

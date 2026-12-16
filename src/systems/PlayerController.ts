@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { Game } from '../Game';
 import { buildHumanoid, buildWeaponModel, MUZZLE, type Humanoid } from '../world/Models';
-import { damp, dampAngle } from '../core/math';
+import { clamp, damp, dampAngle } from '../core/math';
+import { buildBackpack, Character, CharLib, STRIDE } from '../world/Characters';
 
 const GRAVITY = 22;
 const STEP = 0.45;
@@ -18,7 +19,16 @@ export class PlayerController {
   sprinting = false;
   speed = 0;
   readonly radius = 0.35;
-  model: Humanoid;
+  model: Humanoid | null = null;
+  /** Skinned, animated body (null if the character files are missing). */
+  char: Character | null = null;
+  /** Gait cycle position (0..1), shared by every locomotion clip so they blend in step. */
+  private gait = 0;
+  private airT = 0;
+  private landT = 1;
+  private hurtT = 1;
+  private deadT = 0;
+  private shotT = 1;
   private weaponModel: THREE.Group | null = null;
   private weaponLook = '';
   private phase = 0;
@@ -34,13 +44,23 @@ export class PlayerController {
   flashlightOn = false;
 
   constructor(private game: Game) {
-    this.model = buildHumanoid({ skin: 0xc49a7a, shirt: 0x4b5a3a, pants: 0x3b4252, shoes: 0x3a2a1e, hair: 0x2a1d14, backpack: 0x6b5a3e });
-    game.scene.add(this.model.root);
+    if (CharLib.ready) {
+      this.char = new Character({ sex: 'male', hair: 'simpleparted', hairColor: 0x3b2a1d, beard: true, shirt: 0x5a6b44, pants: 0x34404f, boots: 0x3b2c20, sleeves: 2, jacket: true, height: 1.8 });
+      const pack = buildBackpack(0x55603f);
+      pack.scale.setScalar(0.82);
+      this.char.back.add(pack);
+    } else {
+      this.model = buildHumanoid({ skin: 0xc49a7a, shirt: 0x4b5a3a, pants: 0x3b4252, shoes: 0x3a2a1e, hair: 0x2a1d14, backpack: 0x6b5a3e });
+    }
+    game.scene.add(this.root);
     this.flashlight = new THREE.SpotLight(0xfff1d6, 0, 32, 0.45, 0.55, 1.2);
     game.scene.add(this.flashlight, this.flashlight.target);
   }
 
   get height() { return this.crouching ? 1.25 : 1.8; }
+  get root(): THREE.Object3D { return this.char ? this.char.root : this.model!.root; }
+  /** Flinch when hurt. */
+  hurt() { this.hurtT = 0; }
 
   spawn(at: THREE.Vector3, yaw: number) {
     this.pos.copy(at);
@@ -48,30 +68,34 @@ export class PlayerController {
     this.vy = 0;
     this.yaw = yaw;
     this.crouching = false;
-    this.model.root.visible = true;
-    this.model.root.rotation.set(0, yaw, 0);
+    this.root.visible = true;
+    this.root.rotation.set(0, yaw, 0);
+    this.deadT = 0;
   }
 
   setWeaponLook(look: string | null, isGun: boolean) {
     if ((look ?? '') === this.weaponLook) return;
     this.weaponLook = look ?? '';
-    if (this.weaponModel) this.model.hand.remove(this.weaponModel);
+    this.weaponModel?.removeFromParent();
     this.weaponModel = null;
     if (look && look !== 'fists') {
       this.weaponModel = buildWeaponModel(look);
-      this.weaponModel.rotation.x = isGun ? Math.PI / 2 : 1.05;
-      this.model.hand.add(this.weaponModel);
+      if (this.char) (isGun ? this.char.gunGrip : this.char.meleeGrip).add(this.weaponModel);
+      else {
+        this.weaponModel.rotation.x = isGun ? Math.PI / 2 : 1.05;
+        this.model!.hand.add(this.weaponModel);
+      }
     }
   }
 
   muzzleWorld(out: THREE.Vector3): THREE.Vector3 {
     if (!this.weaponModel) return out.copy(this.pos).setY(this.pos.y + 1.4);
-    this.model.root.updateMatrixWorld(true);
+    this.root.updateMatrixWorld(true);
     return this.weaponModel.localToWorld(out.set(0, 0.04, MUZZLE[this.weaponLook] ?? 0.3));
   }
 
   playSwing(dur: number) { this.swingT = 0; this.swingDur = dur; this.faceTimer = Math.max(this.faceTimer, dur + 0.2); }
-  playKick() { this.kickT = 1; this.faceTimer = 0.8; }
+  playKick() { this.kickT = 1; this.shotT = 0; this.faceTimer = 0.8; }
 
   update(dt: number) {
     const { input, cam, health, combat, world, inv } = this.game;
@@ -174,7 +198,8 @@ export class PlayerController {
   }
 
   private animate(dt: number) {
-    const m = this.model;
+    if (this.char) { this.animateChar(dt); return; }
+    const m = this.model!;
     const { combat, cam } = this.game;
     m.root.position.copy(this.pos);
     m.root.rotation.y = this.yaw;
@@ -221,4 +246,121 @@ export class PlayerController {
     m.armL.rotation.set(lX, 0, lZ);
     m.torso.rotation.y = twist;
   }
+
+  // ---------- skinned character ----------
+  private animateChar(dt: number) {
+    const c = this.char!;
+    const a = c.anim;
+    const { combat, cam, health } = this.game;
+    c.root.position.copy(this.pos);
+    c.root.rotation.y = this.yaw;
+    this.crouchBlend = damp(this.crouchBlend, this.crouching ? 1 : 0, 10, dt);
+    const cb = this.crouchBlend;
+    this.hurtT += dt; this.shotT += dt;
+
+    if (health.dead) {
+      this.deadT += dt;
+      a.overlay = 0;
+      a.body('death', Math.min(this.deadT, a.dur('death') - 0.01));
+      a.update(dt, 10);
+      return;
+    }
+
+    // --- upper-body overlay: weapon poses, attacks, reloads, flinches ---
+    let over: string | null = null, overT = 0, overW = 0;
+    const gun = combat.holdingGun;
+    if (this.swingT >= 0) {
+      const t = this.swingT / this.swingDur;
+      const fists = this.weaponLook === '' || this.weaponLook === 'fists';
+      const clip = fists ? 'punch' : 'swing';
+      // the strike of each clip happens around 35-45% in; map our swing timing onto it
+      over = clip; overT = Math.min(t, 0.999) * a.dur(clip) * (fists ? 0.9 : 0.75); overW = 1;
+      this.swingT += dt;
+      if (this.swingT > this.swingDur) this.swingT = -1;
+    } else if (combat.reloading > 0) {
+      over = 'pistolReload'; overT = combat.reloadProgress * a.dur('pistolReload'); overW = 1;
+    } else if (gun) {
+      const aiming = combat.isAiming || this.shotT < 0.35;
+      over = this.shotT < 0.3 ? 'pistolShoot' : aiming ? 'pistolAim' : 'pistolIdle';
+      overT = over === 'pistolShoot' ? this.shotT * 1.6 : (this.game.time % a.dur(over));
+      overW = 1;
+    }
+    else if (!gun && this.weaponLook && this.weaponLook !== 'fists' && !this.sprinting) {
+      // ready stance with a melee weapon; arms swing more freely when moving
+      over = 'meleeIdle'; overT = this.game.time % a.dur('meleeIdle'); overW = this.speed > 2.5 ? 0.35 : 0.75;
+    }
+    if (this.hurtT < 0.35) { over = 'hitChest'; overT = this.hurtT; overW = 1; }
+    a.overlay = damp(a.overlay, overW, 14, dt);
+    if (over) a.part(over, 'upper', overT, 1);
+
+    // --- locomotion: idle / walk / jog / sprint, crouch, jump ---
+    const s = this.speed;
+    if (!this.grounded) {
+      this.airT += dt;
+      this.landT = 0;
+      if (this.airT < 0.22) a.body('jumpStart', 0.35 + this.airT * 1.6);
+      else a.body('jumpLoop', (this.airT * 1.0) % a.dur('jumpLoop'));
+    } else {
+      this.airT = 0;
+      // gait speeds for each clip, blended by how fast we're going
+      const stand: [string, number][] = [['idle', 0], ['walk', 1.6], ['jog', 3.7], ['sprint', 6.4]];
+      const crouch: [string, number][] = [['crouchIdle', 0], ['crouchWalk', 1.9]];
+      const blend = (pts: [string, number][], weight: number) => {
+        let stride = 0;
+        if (weight <= 0) return 0;
+        for (let i = 0; i < pts.length; i++) {
+          const [name, v] = pts[i];
+          const prev = pts[i - 1]?.[1], next = pts[i + 1]?.[1];
+          let w = 0;
+          if (s <= v) w = prev === undefined ? 1 : clamp((s - prev) / (v - prev), 0, 1);
+          else w = next === undefined ? 1 : clamp((next - s) / (next - v), 0, 1);
+          if (w <= 0) continue;
+          const loop = name !== 'idle' && name !== 'crouchIdle';
+          const t = loop ? this.gait * a.dur(name) : (this.game.time % a.dur(name));
+          a.body(name, t, w * weight);
+          if (loop) stride += (STRIDE[name] ?? 2) * w;
+        }
+        return stride;
+      };
+      const strideStand = blend(stand, 1 - cb);
+      const strideCrouch = blend(crouch, cb);
+      const stride = strideStand * (1 - cb) + strideCrouch * cb;
+      if (stride > 0.1) this.gait = (this.gait + (s * dt) / stride) % 1;
+      // brief knee-bend when landing
+      this.landT += dt;
+      if (this.landT < 0.25) a.body('jumpLand', 0.05 + this.landT, 1.2 * (1 - this.landT / 0.25));
+    }
+    a.update(dt, 10);
+
+    // --- procedural touches on top of the clips ---
+    // lean the spine to aim up/down with guns; look where the camera looks otherwise
+    const pitch = cam.pitch;
+    if (gun && !combat.reloading) {
+      rotateBoneWorld(c.bones.spine, cam.right, -pitch * 0.35);
+      rotateBoneWorld(c.bones.chest, cam.right, -pitch * 0.4);
+      // turn the torso so the gun lines up with the crosshair
+      const twist = dampAngleDiff(cam.facingYaw, this.yaw);
+      rotateBoneWorld(c.bones.chest, UP, clamp(twist, -0.6, 0.6) * 0.5);
+    } else {
+      rotateBoneWorld(c.bones.neck, cam.right, -pitch * 0.3);
+    }
+    if (this.sprinting) rotateBoneWorld(c.bones.spine1, cam.right, 0.12);
+  }
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+const _q = new THREE.Quaternion(), _pq = new THREE.Quaternion();
+/** Rotate a bone around a world-space axis, after the animation pose. */
+function rotateBoneWorld(bone: THREE.Object3D, axis: THREE.Vector3, angle: number) {
+  if (!angle) return;
+  bone.parent!.getWorldQuaternion(_pq);
+  _q.setFromAxisAngle(axis, angle);
+  // local' = parent^-1 * q * parent * local
+  bone.quaternion.premultiply(_pq.clone().invert().multiply(_q).multiply(_pq));
+}
+function dampAngleDiff(a: number, b: number) {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
 }

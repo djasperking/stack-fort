@@ -9,7 +9,7 @@ import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 
 export type Quality = 'low' | 'medium' | 'high';
 
-/** Film-style grade: a little desaturation, contrast, cool shadows, vignette and grain. */
+/** Cinematic grade: richer colour, gentle S-curve contrast, teal shadows / warm highlights, soft vignette, fine grain. */
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
@@ -26,14 +26,14 @@ const GradeShader = {
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
       float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
-      c.rgb = mix(vec3(l), c.rgb, 0.78);                       // desaturate
-      c.rgb = (c.rgb - 0.5) * 1.08 + 0.5;                       // contrast
-      c.rgb += vec3(-0.012, 0.0, 0.018) * (1.0 - l);            // cool shadows
-      c.rgb *= vec3(1.03, 1.0, 0.96);                           // warm highlights
+      c.rgb = mix(vec3(l), c.rgb, 1.14);                       // a little more colour
+      c.rgb = mix(c.rgb, c.rgb * c.rgb * (3.0 - 2.0 * c.rgb), 0.35); // soft S-curve contrast
+      c.rgb += vec3(-0.01, 0.004, 0.016) * (1.0 - l) * (1.0 - l); // teal in the shadows
+      c.rgb *= mix(vec3(1.0), vec3(1.04, 1.01, 0.95), smoothstep(0.4, 0.9, l)); // warm highlights
       float d = distance(vUv, vec2(0.5));
-      c.rgb *= smoothstep(0.85, 0.35, d) * 0.35 + 0.65;          // vignette
+      c.rgb *= smoothstep(0.95, 0.4, d) * 0.22 + 0.78;          // vignette
       c.rgb = mix(c.rgb, c.rgb * vec3(1.0, 0.55, 0.5), hurt * smoothstep(0.25, 0.75, d));
-      c.rgb += (rand(vUv * 731.0 + time) - 0.5) * 0.035;        // grain
+      c.rgb += (rand(vUv * 731.0 + time) - 0.5) * 0.018;        // grain
       gl_FragColor = c;
     }`,
 };

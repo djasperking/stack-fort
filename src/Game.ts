@@ -64,21 +64,21 @@ export class Game {
     this.renderer.toneMappingExposure = 1.05;
     container.appendChild(this.renderer.domElement);
 
-    // overcast late-afternoon mood, lit by a real sky photo when available
-    const fogColor = 0x8d969b;
-    this.scene.fog = new THREE.FogExp2(fogColor, 0.012);
+    // sunny, hazy afternoon lit by a real sky photo when available
+    const fogColor = 0xa9bcd0;
+    this.scene.fog = new THREE.FogExp2(fogColor, 0.006);
     let hemi = 1.25;
     if (Assets.sky) {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = pmrem.fromEquirectangular(Assets.sky).texture;
-      this.scene.environmentIntensity = 0.75;
+      this.scene.environmentIntensity = 0.85;
       this.scene.background = Assets.sky;
-      this.scene.backgroundIntensity = 0.6;
-      this.scene.backgroundBlurriness = 0.05;
+      this.scene.backgroundIntensity = 1.0;
+      this.scene.backgroundBlurriness = 0.0;
       pmrem.dispose();
       hemi = 0.35;
     } else this.scene.background = new THREE.Color(fogColor);
-    const hemiLight = new THREE.HemisphereLight(0xaab8c0, 0x3a3226, hemi);
+    const hemiLight = new THREE.HemisphereLight(0xbcd3f0, 0x5a4c38, hemi);
     this.scene.add(hemiLight);
     this.sun = new THREE.DirectionalLight(0xffd6a8, 2.2);
     this.sun.castShadow = true;
@@ -100,7 +100,7 @@ export class Game {
     this.loot = new LootSystem(this);
     this.effects = new Effects(this.scene);
     this.ui = new UIManager(this);
-    this.day = new DayNightSystem(this, this.sun, hemiLight, { hemi, env: 0.75, bg: 0.6 });
+    this.day = new DayNightSystem(this, this.sun, hemiLight, { hemi, env: 0.85, bg: 1.0 });
     this.interact = new InteractSystem(this);
     this.build = new BuildSystem(this);
     this.inv.onChange = () => this.ui.renderInventory();
@@ -163,15 +163,15 @@ export class Game {
   /** Switch between behind-the-shoulder and overhead view (remembered for next time). */
   setView(mode: ViewMode, announce = true) {
     this.cam.mode = mode;
-    localStorage.setItem('ls.view', mode);
+    localStorage.setItem('ls.view2', mode);
     this.input.free = mode === 'top';
     document.body.classList.toggle('topdown', mode === 'top');
     document.querySelectorAll<HTMLButtonElement>('[data-view-toggle]').forEach((b) => {
-      b.textContent = mode === 'top' ? 'View: overhead' : 'View: behind the shoulder';
+      b.textContent = mode === 'top' ? 'Camera: tactical overhead' : 'Camera: third person';
     });
     if (mode === 'top') { this.input.exitLock(); this.manualPause = false; }
     if (mode === 'third') { this.cam.pitch = -0.12; }
-    if (announce) this.ui.toast(mode === 'top' ? 'Overhead view: aim with the mouse cursor (V to switch back)' : 'Behind-the-shoulder view (V to switch)');
+    if (announce) this.ui.toast(mode === 'top' ? 'Tactical camera: aim with the mouse cursor (V to switch back)' : 'Third-person camera · mouse wheel to zoom · V for tactical');
     this.updatePause();
   }
 
@@ -361,8 +361,10 @@ export class Game {
     this.zombies.update(dt);
     this.effects.update(dt);
     this.world.update(dt, this.player.pos);
-    if (this.health.dead) this.player.model.root.rotation.x = Math.min(Math.PI / 2, this.player.model.root.rotation.x + dt * 4);
-    else this.player.model.root.rotation.x = 0;
+    if (!this.player.char) {
+      if (this.health.dead) this.player.root.rotation.x = Math.min(Math.PI / 2, this.player.root.rotation.x + dt * 4);
+      else this.player.root.rotation.x = 0;
+    }
     this.sound.setListener(this.camera.position, this.cam.moveYaw);
     this.ui.update(dt);
   }
