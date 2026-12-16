@@ -6,7 +6,7 @@ export type ContainerKind =
   | 'locker' | 'gun_locker' | 'toolbox' | 'metal_shelf' | 'crate' | 'car_trunk' | 'counter' | 'dumpster';
 
 /** Kinds of places. Each shifts loot quality. */
-export type LocationKind = 'residential' | 'gas_station' | 'police' | 'medical' | 'hardware' | 'street' | 'bunker';
+export type LocationKind = 'residential' | 'gas_station' | 'police' | 'medical' | 'hardware' | 'street' | 'bunker' | 'airfield' | 'farm';
 
 export interface LootEntry { id: string; w: number; min?: number; max?: number }
 export interface ContainerSpec {
@@ -69,7 +69,7 @@ export const CONTAINERS: Record<ContainerKind, ContainerSpec> = {
 
 /** How much a location boosts rare-and-better items (and its display name). */
 export const LOCATION_TIER: Record<LocationKind, number> = {
-  street: 0, bunker: 0.3, residential: 0.15, gas_station: 0.25, medical: 0.6, hardware: 0.6, police: 0.9,
+  street: 0, bunker: 0.3, residential: 0.15, gas_station: 0.25, medical: 0.6, hardware: 0.6, police: 0.9, airfield: 0.8, farm: 0.2,
 };
 
 const RARITY_BOOST: Record<Rarity, number> = { common: 0, uncommon: 0.4, rare: 1, epic: 1.6, legendary: 2.2 };

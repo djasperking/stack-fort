@@ -15,6 +15,8 @@ import { InteractSystem } from './systems/InteractSystem';
 import { BuildSystem } from './systems/BuildSystem';
 import { WeatherSystem } from './systems/WeatherSystem';
 import { PhoneLink } from './core/PhoneLink';
+import { VehicleSystem } from './systems/VehicleSystem';
+import { Events } from './core/Events';
 import { STRUCTURE } from './data/structures';
 import type { StationKind } from './world/World';
 import { UIManager } from './ui/UIManager';
@@ -49,6 +51,8 @@ export class Game {
   readonly build: BuildSystem;
   readonly weather: WeatherSystem;
   readonly phone: PhoneLink;
+  readonly events = new Events();
+  readonly vehicles: VehicleSystem;
   private autoT = 0;
   private clock = new THREE.Timer();
   state: 'menu' | 'playing' = 'menu';
@@ -109,6 +113,7 @@ export class Game {
     this.build = new BuildSystem(this);
     this.weather = new WeatherSystem(this);
     this.phone = new PhoneLink(this);
+    this.vehicles = new VehicleSystem(this);
     this.inv.onChange = () => this.ui.renderInventory();
 
     this.player.spawn(this.world.playerSpawn, Math.PI / 2);
@@ -349,10 +354,22 @@ export class Game {
       }
     }
     this.phone.update(realDt);
+    if (this.state === 'menu') this.menuCamera(realDt);
     if (!this.paused) this.update(dt);
     this.updatePause();
     this.input.endFrame();
     this.post.render(this.time, this.health.hurtFlash);
+  }
+
+  private menuT = 0;
+  /** Home screen backdrop: a slow, high drift over the town in late-afternoon light. */
+  private menuCamera(dt: number) {
+    this.menuT += Math.min(dt, 0.1);
+    const a = -0.6 + this.menuT * 0.018;
+    const c = this.camera;
+    c.position.set(-40 + Math.cos(a) * 70, 24 + Math.sin(this.menuT * 0.05) * 2, -5 + Math.sin(a) * 70);
+    c.lookAt(-45 + Math.cos(a + 0.9) * 18, 2, -5 + Math.sin(a + 0.9) * 18);
+    this.sound.setListener(c.position, 0);
   }
 
   update(dt: number) {
@@ -360,12 +377,16 @@ export class Game {
     if (!this.health.dead) this.survived += dt;
     this.day.update(dt);
     this.health.update(dt);
+    this.vehicles.update(dt);
+    const driving = !!this.vehicles.driving;
     this.player.update(dt);
-    this.combat.update(dt);
+    if (!driving) this.combat.update(dt);
     this.cam.update(dt);
-    this.loot.update(dt);
-    this.interact.update(dt);
-    this.build.update(dt);
+    if (!driving) {
+      this.loot.update(dt);
+      this.interact.update(dt);
+      this.build.update(dt);
+    } else { this.loot.target = null; this.interact.target = null; }
     this.weather.update(dt);
     this.zombies.update(dt);
     this.effects.update(dt);
@@ -375,6 +396,7 @@ export class Game {
       else this.player.root.rotation.x = 0;
     }
     this.sound.setListener(this.camera.position, this.cam.moveYaw);
+    this.sound.tickEngine();
     this.ui.update(dt);
   }
 

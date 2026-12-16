@@ -345,6 +345,7 @@ export class ZombieManager {
         z.pos.addScaledVector(z.knock, dt);
         z.knock.multiplyScalar(Math.max(0, 1 - dt * 6));
         world.col.resolve(z.pos, z.radius, 1.8, 0.3);
+        this.game.vehicles?.pushOut(z.pos, z.radius);
         z.vel.set(0, 0, 0);
       } else if (this.bash(z, dt)) {
         z.vel.x = damp(z.vel.x, 0, 10, dt);
@@ -407,6 +408,7 @@ export class ZombieManager {
         }
         z.pos.addScaledVector(z.vel, dt);
         world.col.resolve(z.pos, z.radius, 1.8, 0.3);
+        this.game.vehicles?.pushOut(z.pos, z.radius);
       }
       z.pos.y = world.col.groundAt(z.pos.x, z.pos.z, 0.2, z.pos.y, 0.3);
       if (z.bashing) {

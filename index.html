@@ -79,26 +79,32 @@
       <div class="panel-foot"><span id="inv-desc" class="dim">Hover an item for details.</span><div class="btns"><button id="inv-close">Close <kbd>Tab</kbd></button></div></div>
     </div>
 
-    <div id="start-screen" class="overlay">
-      <div class="title-card">
-        <div class="kicker">HOLLOW CREEK · DAY 1</div>
-        <h1>LAST SHELTER</h1>
-        <p class="tag">The town fell three weeks ago. Scavenge what you can, stay quiet, and stay alive.</p>
-        <button id="start-btn">Click to start</button>
-        <button class="view-toggle" data-view-toggle>Camera: third person</button>
-        <div class="controls">
-          <div><kbd>W A S D</kbd> move</div><div><kbd>Shift</kbd> sprint</div>
-          <div><kbd>Ctrl / C</kbd> crouch (quiet)</div><div><kbd>Space</kbd> jump</div>
-          <div><kbd>Mouse</kbd> look</div><div><kbd>LMB</kbd> attack / fire</div>
-          <div><kbd>RMB</kbd> aim</div><div><kbd>R</kbd> reload</div>
-          <div><kbd>Hold E</kbd> search</div><div><kbd>1 2 3</kbd> weapons</div>
-          <div><kbd>Tab</kbd> backpack, crafting, status</div><div><kbd>F</kbd> flashlight</div>
-          <div><kbd>B</kbd> build (at your bunker)</div><div><kbd>P</kbd> graphics quality</div><div><kbd>V</kbd> tactical camera</div><div><kbd>Wheel</kbd> zoom</div>
+    <div id="start-screen" class="home">
+      <header class="home-top">
+        <div class="brand"><span class="mark">LS</span><span>Last Shelter</span></div>
+        <div class="home-meta"><span class="dot"></span>Hollow Creek · Day 1</div>
+      </header>
+
+      <main class="home-main">
+        <p class="eyebrow">A survival story</p>
+        <h1 class="home-title">Last<br />Shelter</h1>
+        <p class="home-tag">The town fell three weeks ago. A voice on the bunker radio says there is still a way out.</p>
+
+        <div class="home-actions">
+          <button id="start-btn" class="play"><span class="play-fill"></span><span class="play-label">Play</span></button>
+          <button class="view-toggle ghost" data-view-toggle>Camera: third person</button>
         </div>
-        <p class="hint">Gunshots are loud. Every zombie nearby will hear them. Eat, drink and sleep at your camp to stay alive.</p>
-        <div id="phone-hint" class="hidden"><b>Play with your phone</b><span>On the same Wi-Fi, open this in your phone's browser:</span><code id="phone-url"></code><small>Then press Start on the phone.</small></div>
+
+        <div id="phone-hint" class="hidden">
+          <span class="ph-ic" aria-hidden="true"></span>
+          <div><b>Use your phone as the controller</b><span>On the same Wi-Fi, open <code id="phone-url"></code></span></div>
+        </div>
+      </main>
+
+      <footer class="home-foot">
+        <ul class="pillars"><li><b>Scavenge</b>Houses, clinics and the police station</li><li><b>Fortify</b>Build defences around your bunker</li><li><b>Escape</b>Find the pilot and fly out</li></ul>
         <p class="credits">Characters &amp; animations: Quaternius (CC0) · Textures, models &amp; sky: Poly Haven (CC0) · Icons: Lorc, Delapouite, Skoll, sbed &amp; John Colburn, <a href="https://game-icons.net" target="_blank" rel="noopener">game-icons.net</a> (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>)</p>
-      </div>
+      </footer>
     </div>
 
     <div id="fade"></div>

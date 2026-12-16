@@ -101,6 +101,16 @@ export class PlayerController {
     const { input, cam, health, combat, world, inv } = this.game;
     const alive = !health.dead;
 
+    // riding in a vehicle: the vehicle system moves us; just sit and animate
+    const veh = this.game.vehicles?.driving;
+    if (veh && alive) {
+      this.vel.set(0, 0, 0); this.vy = 0; this.grounded = true; this.speed = 0;
+      this.sprinting = false; this.crouching = false; this.noise = 0;
+      this.flashlight.intensity = 0;
+      this.animate(dt);
+      return;
+    }
+
     // --- intent ---
     let fx = 0, fz = 0;
     if (alive && !this.game.uiOpen && !this.game.interact.sleeping) {
@@ -137,6 +147,7 @@ export class PlayerController {
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.z * dt;
     world.col.resolve(this.pos, this.radius, this.height, this.grounded ? STEP : 0.1);
+    this.game.vehicles?.pushOut(this.pos, this.radius);
     // keep only the movement that actually happened, so running into a wall stops the legs
     // (no moonwalking) and sliding along it plays a slower gait
     if (dt > 0) { this.vel.x = (this.pos.x - px) / dt; this.vel.z = (this.pos.z - pz) / dt; }
@@ -258,10 +269,21 @@ export class PlayerController {
     const a = c.anim;
     const { combat, cam, health } = this.game;
     c.root.position.copy(this.pos);
-    c.root.rotation.y = this.yaw;
+    c.root.rotation.set(0, this.yaw, 0);
     this.crouchBlend = damp(this.crouchBlend, this.crouching ? 1 : 0, 10, dt);
     const cb = this.crouchBlend;
     this.hurtT += dt; this.shotT += dt;
+
+    const veh = this.game.vehicles?.driving;
+    if (veh && !health.dead) {
+      // seated, hands on the wheel / bars / stick; lean with the bike
+      a.overlay = damp(a.overlay, 0, 14, dt);
+      a.body('drive', this.game.time % a.dur('drive'));
+      const b = veh.kind === 'bike' ? veh.mesh.root.rotation : veh.mesh.body.rotation;
+      c.root.rotation.set(b.x, this.yaw, b.z, 'YXZ');
+      a.update(dt, 10);
+      return;
+    }
 
     if (health.dead) {
       this.deadT += dt;

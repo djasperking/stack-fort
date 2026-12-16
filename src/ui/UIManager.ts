@@ -21,6 +21,8 @@ const PLACE_SUB: Record<string, string> = {
   medical: 'Clinic · medical supplies',
   hardware: 'Hardware store · building materials and tools',
   bunker: 'Your bunker · press B to build defenses around it',
+  airfield: 'Airfield · the way out, heavily infested',
+  farm: 'Farm · food, tools, animals nearby',
 };
 
 /** Everything on screen that isn't the 3D world: HUD, minimap, windows, menus. */
@@ -142,7 +144,7 @@ export class UIManager {
       const wIc = g.day.isNight && (w === 'clear' || w === 'cloudy') ? 'moon' : w === 'clear' ? 'sun' : w === 'cloudy' ? 'cloud' : w === 'rain' ? 'rain' : 'storm';
       $('weather-ic').style.setProperty('--ic', `url(${icon(wIc)})`);
       $('weather-txt').textContent = g.weather?.label ?? 'Clear';
-      const bp = g.world.insideBuilding(player.pos.x, player.pos.z);
+      const bp = player.pos.y > 3 ? null : g.world.insideBuilding(player.pos.x, player.pos.z);
       $('place-name').textContent = bp ? bp.name : g.world.inBuildZone(player.pos.x, player.pos.z, 0) ? 'Your bunker' : 'Hollow Creek';
     }
     $('stance').textContent = player.crouching ? 'Crouched' : player.sprinting ? 'Sprinting' : '';
@@ -191,7 +193,7 @@ export class UIManager {
     ch.style.opacity = g.uiOpen || health.dead ? '0' : combat.holdingGun ? '1' : '0.5';
 
     // prompts / progress
-    const prompt = g.build.active ? g.build.prompt() : loot.prompt() ?? g.interact.prompt() ?? g.build.prompt();
+    const prompt = g.build.active ? g.build.prompt() : g.vehicles.driving ? g.vehicles.prompt() : loot.prompt() ?? g.interact.prompt() ?? g.vehicles.prompt() ?? g.build.prompt();
     this.updateBuildBar();
     const pe = $('prompt');
     if (prompt !== pe.dataset.v) { pe.innerHTML = prompt ?? ''; pe.dataset.v = prompt ?? ''; }
@@ -209,7 +211,7 @@ export class UIManager {
     $('hitmarker').style.opacity = String(Math.min(1, this.hitT * 6));
 
     // entering a named place
-    const b = g.world.insideBuilding(player.pos.x, player.pos.z);
+    const b = player.pos.y > 3 ? null : g.world.insideBuilding(player.pos.x, player.pos.z);
     const place = b ? b.name : null;
     if (place !== this.lastPlace) {
       if (b) this.location(b.name, PLACE_SUB[b.kind] ?? '');

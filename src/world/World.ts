@@ -6,10 +6,11 @@ import { CONTAINERS, type ContainerKind, type ItemStack, type LocationKind } fro
 import { seeded } from '../core/math';
 import { Assets, worldUVBox, worldUVPlane } from '../core/Assets';
 import { foliageMaterial, grassMaterial } from './Foliage';
+import { buildCar } from './VehicleModels';
 import { flattenStatic } from '../core/mergeGroup';
 
-export const MAP_SIZE = 200;
-const HALF = MAP_SIZE / 2;
+export const MAP_SIZE = 320;
+export const HALF = MAP_SIZE / 2;
 const WALL_T = 0.3;
 const DOOR_H = 2.4;
 
@@ -84,6 +85,13 @@ export class World {
   readonly buildings: Building[] = [];
   readonly roads: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
   readonly playerSpawn = new THREE.Vector3(-82, 0, 2.5);
+  /** Story locations used by the quest, vehicle and survivor systems. */
+  readonly helipad = new THREE.Vector3(128, 0, 26);
+  readonly pickupSpot = new THREE.Vector3(-74, 0, -21);
+  readonly bikeSpot = new THREE.Vector3(-104, 0, 109.5);
+  readonly radioSpot = new THREE.Vector3(-86.6, 0, -28.6);
+  runway = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+  apron = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
   private rng = seeded(1337);
   private shared = {
     trunk: S('pine_bark', 0xb0a090, 0x4a3628),
@@ -177,7 +185,8 @@ export class World {
   }
 
   private nearRoad(x: number, z: number, margin: number) {
-    return this.roads.some((r) => x > r.minX - margin && x < r.maxX + margin && z > r.minZ - margin && z < r.maxZ + margin);
+    const inR = (r: { minX: number; maxX: number; minZ: number; maxZ: number }) => x > r.minX - margin && x < r.maxX + margin && z > r.minZ - margin && z < r.maxZ + margin;
+    return this.roads.some(inR) || inR(this.runway) || inR(this.apron);
   }
 
   /** Random walkable point (for zombie spawns / wandering). */
@@ -235,6 +244,8 @@ export class World {
     this.roads.push({ minX: -W, maxX: W, minZ: -HALF, maxZ: HALF });
     // side street to the clinic
     this.roads.push({ minX: -40, maxX: -W, minZ: -46, maxZ: -41 });
+    // lane out to Miller Farm
+    this.roads.push({ minX: -126, maxX: -W, minZ: 100, maxZ: 105 });
     for (const r of this.roads) {
       this.flat(r.minX - 1.6, r.maxX + 1.6, r.minZ - 1.6, r.maxZ + 1.6, this.shared.sidewalk, 0.012);
     }
@@ -246,6 +257,41 @@ export class World {
     this.flat(28, 50, -22, -6.6, this.shared.concrete, 0.016);
     this.flat(38, 64, 7, 36, this.shared.concrete, 0.016);
     this.flat(-34, -14, 6.6, 19, this.shared.concrete, 0.016);
+    this.buildAirfield();
+  }
+
+  /** Runway, apron and helipad east of town. */
+  private buildAirfield() {
+    const conc = this.shared.concrete;
+    // runway (kept clear of trees by registering it like a road, but drawn in concrete)
+    this.flat(140, 154, -130, 130, conc, 0.018);
+    this.runway = { minX: 140, maxX: 154, minZ: -130, maxZ: 130 };
+    const white = mat(0xe8e6df, { roughness: 0.7 });
+    for (let z = -120; z < 120; z += 12) this.flat(146.7, 147.3, z, z + 6, white, 0.024);
+    for (const zz of [-126, 122]) for (let i = 0; i < 6; i++) this.flat(141.5 + i * 2.1, 142.6 + i * 2.1, zz, zz + 4, white, 0.024); // threshold bars
+    // apron in front of the hangar, joined to the main road
+    this.flat(114, 140, -44, 40, conc, 0.017);
+    this.apron = { minX: 114, maxX: 140, minZ: -44, maxZ: 40 };
+    // helipad
+    const pad = new THREE.Mesh(new THREE.CircleGeometry(7, 40), S('concrete_floor_worn_001', 0xc8c8c4, 0x7a7a76));
+    pad.rotation.x = -Math.PI / 2; pad.position.set(this.helipad.x, 0.03, this.helipad.z); pad.receiveShadow = true;
+    this.group.add(pad);
+    const yellow = mat(0xe0b02a, { roughness: 0.6 });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(5.6, 6.1, 48), yellow);
+    ring.rotation.x = -Math.PI / 2; ring.position.set(this.helipad.x, 0.035, this.helipad.z);
+    this.group.add(ring);
+    const hx = this.helipad.x, hz = this.helipad.z;
+    this.flat(hx - 1.8, hx - 1.1, hz - 2.4, hz + 2.4, yellow, 0.036);
+    this.flat(hx + 1.1, hx + 1.8, hz - 2.4, hz + 2.4, yellow, 0.036);
+    this.flat(hx - 1.1, hx + 1.1, hz - 0.35, hz + 0.35, yellow, 0.036);
+    // windsock
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 5, 8), this.shared.metal);
+    pole.position.set(156, 2.5, 30); this.group.add(pole);
+    const sock = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.8, 12, 1, true), mat(0xe8662a, { side: THREE.DoubleSide, roughness: 0.8 }));
+    sock.rotation.z = Math.PI / 2 - 0.25; sock.position.set(156.9, 4.7, 30); this.group.add(sock);
+    this.col.addCentered(156, 0, 30, 0.2, 5, 0.2, false);
+    // fuel tanks behind the hangar
+    this.instances('propane_tank', { height: 0.55 }, [[116, -46.5, 0], [116.6, -46.6, 1], [117.2, -46.4, 2]], [0.35, 0.55, 0.35]);
   }
 
   // ---------- buildings ----------
@@ -305,7 +351,7 @@ export class World {
 
   private buildBuilding(def: BuildingDef) {
     const { x, z, w, d, h } = def;
-    const wallTex = def.kind === 'hardware' ? 'red_brick_03' : def.kind === 'police' || def.kind === 'medical' || def.kind === 'bunker' ? 'concrete_block_wall' : def.kind === 'residential' ? 'weathered_planks' : 'worn_plaster_wall';
+    const wallTex = def.kind === 'hardware' ? 'red_brick_03' : def.kind === 'airfield' && def.h > 5 ? 'rusty_corrugated_iron' : def.kind === 'police' || def.kind === 'medical' || def.kind === 'bunker' || def.kind === 'airfield' ? 'concrete_block_wall' : def.kind === 'residential' || def.kind === 'farm' ? 'weathered_planks' : 'worn_plaster_wall';
     const wallM = S(wallTex, def.kind === 'hardware' ? 0xd8c8c0 : lighten(def.wall, 0.55), def.wall);
     const minX = x - w / 2, maxX = x + w / 2, minZ = z - d / 2, maxZ = z + d / 2;
     const gapsFor = (side: Side) => def.doors.filter((dd) => dd.side === side)
@@ -501,68 +547,29 @@ export class World {
   }
 
   private makeCar(x: number, z: number, rot: number, color: number, police = false) {
-    const g = new THREE.Group();
-    const body = S('rusty_metal_02', lighten(color, 0.3), color).clone();
-    const roofM = police ? S('rusty_metal_02', 0xf0f0f0, 0xe8e8e8) : body;
-    const rust = S('rusty_metal_02', 0x8a5a3a, 0x6b4630);
-    const trim = mat(0x1a1a1a, { roughness: 0.6 });
-    const chrome = mat(0x9aa0a6, { metalness: 0.9, roughness: 0.3 });
-    const mats = [body];
-    const add = (geo: THREE.BufferGeometry, m: THREE.Material, px: number, py: number, pz: number) => {
-      const tile = (m as THREE.MeshStandardMaterial).userData?.tile;
-      if (tile && (geo as THREE.BoxGeometry).parameters?.width !== undefined) {
-        const p = (geo as THREE.BoxGeometry).parameters;
-        worldUVBox(geo as THREE.BoxGeometry, p.width, p.height, p.depth, tile);
-      }
-      const mesh = new THREE.Mesh(geo, m);
-      mesh.position.set(px, py, pz);
-      mesh.castShadow = true; mesh.receiveShadow = true;
-      g.add(mesh);
-      return mesh;
-    };
-    add(new THREE.BoxGeometry(4.2, 0.55, 1.8), body, 0, 0.68, 0);                 // lower body
-    add(new THREE.BoxGeometry(1.1, 0.14, 1.78), body, 1.45, 1.0, 0).rotation.z = -0.08; // hood
-    add(new THREE.BoxGeometry(0.8, 0.14, 1.78), body, -1.7, 1.0, 0);             // trunk lid
-    const cabin = add(new THREE.BoxGeometry(2.1, 0.62, 1.66), roofM, -0.25, 1.3, 0);
-    cabin.scale.set(1, 1, 1);
-    add(new THREE.BoxGeometry(1.9, 0.48, 1.69), this.shared.glass, -0.25, 1.28, 0); // windows
-    add(new THREE.BoxGeometry(0.06, 0.5, 1.5), this.shared.glass, 0.82, 1.27, 0).rotation.z = 0.5; // windscreen
-    add(new THREE.BoxGeometry(0.9, 0.28, 0.9), rust, 1.1, 0.98, 0.3);            // rust patch
-    add(new THREE.BoxGeometry(0.18, 0.22, 1.86), trim, 2.1, 0.55, 0);           // bumpers
-    add(new THREE.BoxGeometry(0.18, 0.22, 1.86), trim, -2.1, 0.55, 0);
-    add(new THREE.BoxGeometry(0.05, 0.12, 0.3), chrome, 2.12, 0.78, 0.6);         // headlights
-    add(new THREE.BoxGeometry(0.05, 0.12, 0.3), chrome, 2.12, 0.78, -0.6);
-    add(new THREE.BoxGeometry(0.05, 0.1, 0.3), mat(0x5a1010, { roughness: 0.4 }), -2.12, 0.8, 0.6);
-    add(new THREE.BoxGeometry(0.05, 0.1, 0.3), mat(0x5a1010, { roughness: 0.4 }), -2.12, 0.8, -0.6);
-    if (police) {
-      add(new THREE.BoxGeometry(0.3, 0.12, 1.1), mat(0x2244aa, { emissive: 0x112266 }), -0.25, 1.67, 0.3);
-      add(new THREE.BoxGeometry(0.3, 0.12, 1.1), mat(0xaa2222, { emissive: 0x661111 }), -0.25, 1.67, -0.3);
-      add(new THREE.BoxGeometry(4.22, 0.22, 1.82), mat(0x111111, { roughness: 0.5 }), 0, 0.75, 0);
-    }
-    const wheel = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 16);
-    wheel.rotateX(Math.PI / 2);
-    const hub = new THREE.CylinderGeometry(0.18, 0.18, 0.27, 10);
-    hub.rotateX(Math.PI / 2);
-    for (const [wx, wz, flat] of [[1.35, 0.85, 0], [-1.35, 0.85, 1], [1.35, -0.85, 0], [-1.35, -0.85, 0]]) {
-      const w = add(wheel, this.shared.tire, wx, flat ? 0.3 : 0.36, wz);
-      if (flat) w.scale.set(1, 0.8, 1);
-      add(hub, this.shared.darkMetal, wx, flat ? 0.3 : 0.36, wz);
-    }
+    // abandoned car: a proper body (see VehicleModels) with rust, broken glass and flat tyres
+    const type = !police && this.rng() < 0.3 ? 'pickup' : 'sedan';
+    const v = buildCar(type, { color, wreck: true, police, seed: x * 31 + z });
+    const g = v.root;
     g.position.set(x, 0, z);
-    g.rotation.y = rot;
-    g.rotation.z = (this.rng() - 0.5) * 0.03;
+    g.rotation.y = rot + Math.PI / 2; // models face +Z; these placements face +X
+    v.body.rotation.z = (this.rng() - 0.5) * 0.05;
+    v.steer[0].rotation.y = (this.rng() - 0.5) * 0.5;
+    v.steer[1].rotation.y = v.steer[0].rotation.y;
     this.group.add(g);
     // collision: approximate rotated car with boxes along its length
     const dirX = Math.cos(rot), dirZ = -Math.sin(rot);
-    for (const t of [-1.4, 0, 1.4]) {
+    const half = type === 'pickup' ? 1.7 : 1.4;
+    for (const t of [-half, 0, half]) {
       const cx = x + dirX * t, cz = z + dirZ * t;
-      this.col.add(cx - 0.9, 0, cz - 0.9, cx + 0.9, 1.05, cz + 0.9, false);
+      this.col.add(cx - 0.92, 0, cz - 0.92, cx + 0.92, 1.05, cz + 0.92, false);
     }
-    this.col.add(x + dirX * -0.25 - 0.8, 1.05, z + dirZ * -0.25 - 0.8, x + dirX * -0.25 + 0.8, 1.62, z + dirZ * -0.25 + 0.8, false);
-    // trunk at the back (-x local)
-    const tx = x - dirX * 2.6, tz = z - dirZ * 2.6;
-    this.addContainer('car_trunk', tx, tz, 0, 'street', 'Wrecked Car', g, mats);
+    this.col.add(x - 0.8, 1.05, z - 0.8, x + 0.8, type === 'pickup' ? 1.9 : 1.45, z + 0.8, false);
+    // trunk / bed at the back
+    const tx = x - dirX * (half + 1.2), tz = z - dirZ * (half + 1.2);
+    this.addContainer('car_trunk', tx, tz, 0, 'street', 'Wrecked Car', g, [v.paint]);
   }
+
 
   private buildCars() {
     const cars: [number, number, number, number, boolean?][] = [
@@ -763,7 +770,7 @@ export class World {
     const blocked = (x: number, z: number, m: number) =>
       this.nearRoad(x, z, m) || this.insideBuilding(x, z, m + 1.5) || Math.hypot(x - this.camp.x, z - this.camp.z) < 7 || this.inBuildZone(x, z, 2) ||
       this.col.boxes.some((b) => x > b.minX - m && x < b.maxX + m && z > b.minZ - m && z < b.maxZ + m);
-    for (let i = 0; i < 2000 && placed < 140; i++) {
+    for (let i = 0; i < 4000 && placed < 280; i++) {
       const x = (this.rng() * 2 - 1) * (HALF - 6);
       const z = (this.rng() * 2 - 1) * (HALF - 6);
       if (blocked(x, z, 2.5)) continue;
@@ -774,7 +781,7 @@ export class World {
     // shrubs and rocks
     const shrubs: [number, number, number, number][] = [];
     const rocks: [number, number, number, number][] = [];
-    for (let i = 0; i < 400 && shrubs.length < 60; i++) {
+    for (let i = 0; i < 800 && shrubs.length < 110; i++) {
       const x = (this.rng() * 2 - 1) * (HALF - 4), z = (this.rng() * 2 - 1) * (HALF - 4);
       if (blocked(x, z, 1.2)) continue;
       shrubs.push([x, z, this.rng() * 6, 0.7 + this.rng() * 0.7]);
@@ -820,7 +827,7 @@ export class World {
     const tuft = mergeGeometries([quad, q2])!;
     const tufts: THREE.Matrix4[] = [];
     const tmp = new THREE.Object3D();
-    for (let i = 0; i < 26000 && tufts.length < 11000; i++) {
+    for (let i = 0; i < 40000 && tufts.length < 15000; i++) {
       const x = (this.rng() * 2 - 1) * (HALF + 6), z = (this.rng() * 2 - 1) * (HALF + 6);
       if (this.nearRoad(x, z, 1.8) || this.insideBuilding(x, z, 0.8) || Math.hypot(x - this.camp.x, z - this.camp.z) < 5) continue;
       // clumped: skip some areas
@@ -1275,6 +1282,31 @@ function buildContainerMesh(kind: ContainerKind): { group: THREE.Group; mats: TH
 
 // ---------- town layout ----------
 const BUILDINGS: BuildingDef[] = [
+  {
+    name: 'Hollow Creek Airfield Hangar', kind: 'airfield', x: 126, z: -24, w: 22, d: 16, h: 7.5, sign: 'HOLLOW CREEK AIRFIELD', signColor: '#cfe3ff',
+    doors: [{ side: 'e', at: 0, width: 7 }, { side: 'w', at: -4, width: 1.8 }],
+    wall: 0x8a9096, roof: 0x5a6066, floor: 0x77716a,
+    containers: [['toolbox', -9, -6.4, 0], ['metal_shelf', -4, -6.6, 0], ['metal_shelf', 2, -6.6, 0], ['locker', -10.3, 3, Math.PI / 2],
+      ['crate', 6, 5.5, 0.2], ['crate', 7.6, 5.2, 0.1], ['toolbox', 0, 6.6, Math.PI], ['gun_locker', -10.3, 6, Math.PI / 2]],
+  },
+  {
+    name: 'Airfield Office', kind: 'airfield', x: 121, z: 8, w: 9, d: 7, h: 3.4,
+    doors: [{ side: 'e', at: 0, width: 1.6 }],
+    wall: 0xb0aaa0, roof: 0x4a4f52, floor: 0x6b6460,
+    containers: [['desk', -2.5, -2.4, 0], ['locker', 3.6, -2.3, 0], ['medicine_cabinet', -4.2, 1.5, Math.PI / 2], ['desk', 1, 2.4, Math.PI]],
+  },
+  {
+    name: 'Miller Farmhouse', kind: 'residential', x: -132, z: 90, w: 11, d: 9, h: 3.2, pitched: true,
+    doors: [{ side: 's', at: 2, width: 1.6 }],
+    wall: 0xb8a890, roof: 0x6a3a2a, floor: 0x6b5139,
+    containers: [['kitchen_cabinet', -3, -3.9, 0], ['fridge', -4.7, -3.9, 0], ['wardrobe', 4, 3.9, Math.PI], ['desk', 4.6, -1.5, -Math.PI / 2]],
+  },
+  {
+    name: 'Miller Barn', kind: 'farm', x: -108, z: 118, w: 16, d: 12, h: 6, pitched: true,
+    doors: [{ side: 'n', at: 0, width: 4 }],
+    wall: 0x8a3a2a, roof: 0x4a3a32, floor: 0x6a5a48,
+    containers: [['toolbox', -6.6, -4.9, 0], ['crate', 6, 4.5, 0.3], ['metal_shelf', -2, 5.3, Math.PI], ['crate', 4.6, 4.8, 0]],
+  },
   {
     name: 'The Bunker', kind: 'bunker', x: -84, z: -26, w: 10, d: 7, h: 2.9,
     doors: [{ side: 's', at: 0, width: 1.6 }],

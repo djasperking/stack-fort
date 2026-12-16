@@ -109,6 +109,8 @@ export class CameraController {
 
   /** Downward angle of the follow camera (mouse up/down). */
   orbitPitch = -0.7;
+  /** Downward angle of the chase camera while driving: lower, so you see the road ahead. */
+  drivePitch = -0.26;
   /** Look pitch while aiming over the shoulder. */
   private aimPitch = -0.05;
   /** 0 = close, 1 = far (mouse wheel). */
@@ -130,6 +132,8 @@ export class CameraController {
     if (a > 0.5) {
       if (!wasAim) this.aimPitch = clamp(this.pitch * 0.4, -0.45, 0.3);
       this.aimPitch = clamp(this.aimPitch - input.mouseDY * sens, -1.25, 1.0);
+    } else if (this.game.vehicles?.driving) {
+      this.drivePitch = clamp(this.drivePitch - input.mouseDY * sens, -1.1, -0.05);
     } else {
       this.orbitPitch = clamp(this.orbitPitch - input.mouseDY * sens, -1.1, -0.15);
     }
@@ -142,21 +146,24 @@ export class CameraController {
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
 
     // smooth follow: the camera's anchor eases after the player (snaps after teleports)
-    if (!this.followInit || this.follow.distanceToSquared(player.pos) > 36) { this.follow.copy(player.pos); this.followInit = true; }
-    this.follow.x = damp(this.follow.x, player.pos.x, 12, dt);
-    this.follow.z = damp(this.follow.z, player.pos.z, 12, dt);
-    this.follow.y = damp(this.follow.y, player.pos.y, 8, dt);
-    const headY = THREE.MathUtils.lerp(1.5, 1.1, player.crouchBlend);
+    // in a vehicle the camera chases the vehicle instead, further back and higher
+    const veh = this.game.vehicles?.driving ?? null;
+    const target = veh ? veh.pos : player.pos;
+    if (!this.followInit || this.follow.distanceToSquared(target) > 36) { this.follow.copy(target); this.followInit = true; }
+    this.follow.x = damp(this.follow.x, target.x, veh ? 9 : 12, dt);
+    this.follow.z = damp(this.follow.z, target.z, veh ? 9 : 12, dt);
+    this.follow.y = damp(this.follow.y, target.y, veh ? 5 : 8, dt);
+    const headY = veh ? veh.spec.camHeight : THREE.MathUtils.lerp(1.5, 1.1, player.crouchBlend);
     this.pivot.set(this.follow.x, this.follow.y + headY, this.follow.z);
 
     // follow camera: orbits a point a little ahead of the player, ~40° down, so the
     // player stands below the crosshair; aiming pulls it to the right shoulder.
-    const dist = THREE.MathUtils.lerp(4.2, 10, this.zoomS);
-    const op = this.orbitPitch, ap = this.aimPitch;
+    const dist = veh ? veh.spec.camDist * THREE.MathUtils.lerp(0.75, 1.5, this.zoomS) : THREE.MathUtils.lerp(4.2, 10, this.zoomS);
+    const op = veh ? this.drivePitch : this.orbitPitch, ap = this.aimPitch;
     const orbitDir = this.tmp.set(fx * Math.cos(op), Math.sin(op), fz * Math.cos(op));
     const aimDir = new THREE.Vector3(fx * Math.cos(ap), Math.sin(ap), fz * Math.cos(ap));
     const viewDir = orbitDir.clone().lerp(aimDir, a).normalize();
-    const ahead = dist * 0.2 * (1 - a);
+    const ahead = veh ? 0 : dist * 0.2 * (1 - a);
     this.look.set(this.pivot.x + fx * ahead, this.pivot.y - 0.25 * (1 - a), this.pivot.z + fz * ahead);
     const back = THREE.MathUtils.lerp(dist, 1.7, a);
     this.camWant.copy(this.look).addScaledVector(viewDir, -back).addScaledVector(this.right, 0.6 * a);
@@ -173,7 +180,7 @@ export class CameraController {
     const cam = this.game.camera;
     cam.position.copy(this.pivot).addScaledVector(toCam, Math.min(this.dist, len));
     // camera squeezed against a wall: hide the character instead of filling the screen with it
-    player.root.visible = this.dist > 0.9 || this.game.health.dead;
+    player.root.visible = this.dist > 0.9 || this.game.health.dead || !!veh;
     if (this.shakeAmt > 0) {
       const s = this.shakeAmt * this.shakeAmt * 0.08;
       cam.position.x += (Math.random() - 0.5) * s;
@@ -184,7 +191,7 @@ export class CameraController {
     cam.lookAt(this.look.clone().lerp(cam.position.clone().addScaledVector(aimDir, 12), a));
     cam.getWorldDirection(this.forward);
     this.pitch = Math.asin(clamp(this.forward.y, -1, 1));
-    const wantFov = THREE.MathUtils.lerp(58, 48, a) + (player.sprinting ? 3 : 0);
+    const wantFov = THREE.MathUtils.lerp(58, 48, a) + (player.sprinting ? 3 : 0) + (veh ? Math.min(10, Math.abs(veh.speed) * 0.4) : 0);
     this.fov = damp(this.fov, wantFov, 10, dt);
     if (Math.abs(cam.fov - this.fov) > 0.01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
   }

@@ -94,6 +94,61 @@ export class SoundSystem {
   }
 
   /** Distant rolling thunder. */
+  // ---------- vehicle engine: a continuous drone whose pitch follows speed ----------
+  private eng: { osc: OscillatorNode; osc2: OscillatorNode; chop: OscillatorNode; chopGain: GainNode; gain: GainNode; filt: BiquadFilterNode; kind: string } | null = null;
+  private engSeen = 0;
+
+  engineStart(kind: string) {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    this.noise(this.master, t, 0.5, 'lowpass', 300, 1, 0.01, 0.5); // starter crank
+    this.stopEngine();
+    const gain = ctx.createGain(); gain.gain.value = 0;
+    const filt = ctx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 600;
+    const osc = ctx.createOscillator(); osc.type = 'sawtooth';
+    const osc2 = ctx.createOscillator(); osc2.type = 'square';
+    // helicopter "thwop": amplitude-modulate with a low oscillator
+    const chop = ctx.createOscillator(); chop.type = 'sine'; chop.frequency.value = 0;
+    const chopGain = ctx.createGain(); chopGain.gain.value = 0;
+    chop.connect(chopGain).connect(gain.gain);
+    osc.connect(filt); osc2.connect(filt); filt.connect(gain).connect(this.master);
+    osc.start(); osc2.start(); chop.start();
+    this.eng = { osc, osc2, chop, chopGain, gain, filt, kind };
+  }
+
+  /** Call every frame while driving: load 0..1, rotor 0..1 (helicopter). */
+  engine(kind: string, load: number, rotor: number) {
+    if (!this.ctx) return;
+    if (!this.eng || this.eng.kind !== kind) this.engineStart(kind);
+    const e = this.eng; if (!e) return;
+    this.engSeen = this.ctx.currentTime;
+    const t = this.ctx.currentTime;
+    if (kind === 'heli') {
+      e.osc.frequency.setTargetAtTime(38 + rotor * 30, t, 0.2);
+      e.osc2.frequency.setTargetAtTime(110 + rotor * 90, t, 0.2);
+      e.chop.frequency.setTargetAtTime(2 + rotor * 13, t, 0.3);
+      e.chopGain.gain.setTargetAtTime(0.09 * rotor, t, 0.2);
+      e.filt.frequency.setTargetAtTime(400 + rotor * 500, t, 0.2);
+      e.gain.gain.setTargetAtTime(0.03 + rotor * 0.09, t, 0.2);
+    } else {
+      const base = kind === 'bike' ? 70 : 42;
+      e.osc.frequency.setTargetAtTime(base + load * base * 2.6, t, 0.08);
+      e.osc2.frequency.setTargetAtTime((base + load * base * 2.6) * 0.5, t, 0.08);
+      e.filt.frequency.setTargetAtTime(380 + load * 1400, t, 0.1);
+      e.gain.gain.setTargetAtTime(0.05 + load * 0.05, t, 0.1);
+    }
+  }
+
+  stopEngine() {
+    if (!this.eng || !this.ctx) return;
+    const e = this.eng; this.eng = null;
+    e.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15);
+    setTimeout(() => { e.osc.stop(); e.osc2.stop(); e.chop.stop(); }, 800);
+  }
+
+  /** Stops the engine drone if nobody has called engine() for a moment. */
+  tickEngine() { if (this.eng && this.ctx && this.ctx.currentTime - this.engSeen > 0.25) this.stopEngine(); }
+
   thunder() {
     const o = this.out(null, 0.9);
     if (!o) return;
