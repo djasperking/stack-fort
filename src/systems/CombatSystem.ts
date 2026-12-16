@@ -34,7 +34,7 @@ export class CombatSystem {
 
   get isAiming() {
     const g = this.game;
-    return this.holdingGun && !g.health.dead && !g.uiOpen && g.input.mouseDown(2) && this.reloading <= 0;
+    return this.holdingGun && !g.health.dead && !g.uiOpen && !g.build.active && g.input.mouseDown(2) && this.reloading <= 0;
   }
 
   get reloadProgress() { return this.reloading > 0 ? 1 - this.reloading / this.reloadTotal : 0; }
@@ -96,7 +96,7 @@ export class CombatSystem {
     // weapons that left the inventory (discarded / broke) leave their slot
     for (const s of [1, 2, 3] as Slot[]) if (this.slots[s] && !g.inv.entries.includes(this.slots[s]!)) this.slots[s] = null;
 
-    if (!g.health.dead && !g.uiOpen) {
+    if (!g.health.dead && !g.uiOpen && !g.build.active) {
       if (input.pressed('Digit1')) this.switchTo(1);
       if (input.pressed('Digit2')) { if (this.slots[2]) this.switchTo(2); else g.ui.toast('No sidearm. Police lockers and wardrobes may have one.'); }
       if (input.pressed('Digit3')) { if (this.slots[3]) this.switchTo(3); else g.ui.toast('No long gun. Try the police armory.'); }
@@ -120,7 +120,7 @@ export class CombatSystem {
       }
     }
 
-    if (g.health.dead || g.uiOpen) return;
+    if (g.health.dead || g.uiOpen || g.build.active) return;
 
     if (stats.kind === 'gun') {
       const trigger = stats.auto ? input.mouseDown(0) : input.mousePressed(0);

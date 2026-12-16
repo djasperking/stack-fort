@@ -6,6 +6,8 @@ export interface Box {
   maxX: number; maxY: number; maxZ: number;
   /** Blocks line of sight (walls do, low crates don't). */
   sight: boolean;
+  /** Set for player-built structures (so zombies know what they bumped into). */
+  owner?: unknown;
 }
 
 export interface RayHit { dist: number; point: THREE.Vector3; normal: THREE.Vector3 }
@@ -21,6 +23,11 @@ export class CollisionWorld {
     const b: Box = { minX, minY, minZ, maxX, maxY, maxZ, sight };
     this.boxes.push(b);
     return b;
+  }
+
+  remove(b: Box) {
+    const i = this.boxes.indexOf(b);
+    if (i >= 0) this.boxes.splice(i, 1);
   }
 
   /** Adds a box from a centre + size (optionally rotated by 90° multiples). */

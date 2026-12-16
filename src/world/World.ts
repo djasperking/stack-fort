@@ -74,6 +74,12 @@ export class World {
   readonly stations: Station[] = [];
   /** Centre of the survivor camp (home until the bunker arrives). */
   readonly camp = new THREE.Vector3(-84, 0, -14);
+  /** Where you can build: a plot around the bunker. It never moves, so what you build stays. */
+  readonly buildZone = { minX: -98, maxX: -66, minZ: -42, maxZ: -8 };
+  inBuildZone(x: number, z: number, margin = 0) {
+    const b = this.buildZone;
+    return x > b.minX - margin && x < b.maxX + margin && z > b.minZ - margin && z < b.maxZ + margin;
+  }
   private fire: { light: THREE.PointLight; flames: THREE.Mesh[] } | null = null;
   readonly buildings: Building[] = [];
   readonly roads: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
@@ -297,7 +303,7 @@ export class World {
 
   private buildBuilding(def: BuildingDef) {
     const { x, z, w, d, h } = def;
-    const wallTex = def.kind === 'hardware' ? 'red_brick_03' : def.kind === 'police' || def.kind === 'medical' ? 'concrete_block_wall' : def.kind === 'residential' ? 'weathered_planks' : 'worn_plaster_wall';
+    const wallTex = def.kind === 'hardware' ? 'red_brick_03' : def.kind === 'police' || def.kind === 'medical' || def.kind === 'bunker' ? 'concrete_block_wall' : def.kind === 'residential' ? 'weathered_planks' : 'worn_plaster_wall';
     const wallM = S(wallTex, def.kind === 'hardware' ? 0xd8c8c0 : lighten(def.wall, 0.55), def.wall);
     const minX = x - w / 2, maxX = x + w / 2, minZ = z - d / 2, maxZ = z + d / 2;
     const gapsFor = (side: Side) => def.doors.filter((dd) => dd.side === side)
@@ -755,19 +761,15 @@ export class World {
     this.fire = { light, flames };
     this.stations.push({ kind: 'campfire', pos: new THREE.Vector3(fx, 0, fz), label: 'Campfire' });
 
-    // bedroll under a lean-to tarp
-    const bx = cx - 3.2, bz = cz - 0.4;
-    const roll = mat(0x3d4a36, { roughness: 1 });
-    this.box(0.85, 0.1, 2.0, roll, bx, 0, bz, false);
-    this.box(0.6, 0.12, 0.35, mat(0x8a8270, { roughness: 1 }), bx, 0.1, bz - 0.75, false);
-    const tarp = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.6), mat(0x4a5a6a, { roughness: 0.8, side: THREE.DoubleSide }));
-    tarp.position.set(bx - 0.2, 0.85, bz);
-    tarp.rotation.set(0, Math.PI / 2, 0);
-    tarp.rotateX(-0.9);
-    tarp.castShadow = true;
-    this.group.add(tarp);
-    for (const pz of [-1.25, 1.25]) this.box(0.06, 1.6, 0.06, this.shared.trunk, bx + 0.55, 0, bz + pz);
-    this.stations.push({ kind: 'bed', pos: new THREE.Vector3(bx, 0, bz), label: 'Bedroll' });
+    // a cot inside the bunker
+    const bx = cx - 2.6, bz = -24.4;
+    const frameM = this.shared.darkMetal;
+    this.box(0.9, 0.08, 2.0, frameM, bx, 0.38, bz, false);
+    for (const [lx, lz] of [[-0.4, -0.95], [0.4, -0.95], [-0.4, 0.95], [0.4, 0.95]]) this.box(0.05, 0.38, 0.05, frameM, bx + lx, 0, bz + lz, false);
+    this.box(0.82, 0.12, 1.9, mat(0x3d4a36, { roughness: 1 }), bx, 0.46, bz, false);
+    this.box(0.6, 0.1, 0.32, mat(0x8a8270, { roughness: 1 }), bx, 0.58, bz - 0.72, false);
+    this.col.add(bx - 0.45, 0, bz - 1, bx + 0.45, 0.6, bz + 1, false);
+    this.stations.push({ kind: 'bed', pos: new THREE.Vector3(bx, 0, bz), label: 'Cot' });
 
     // a few supplies lying around
     this.addContainer('crate', cx + 1.2, cz - 2.6, 0.2, 'street', 'Camp Supplies');
@@ -777,13 +779,13 @@ export class World {
   private buildTrees() {
     let placed = 0;
     const blocked = (x: number, z: number, m: number) =>
-      this.nearRoad(x, z, m) || this.insideBuilding(x, z, m + 1.5) || Math.hypot(x - this.camp.x, z - this.camp.z) < 7 ||
+      this.nearRoad(x, z, m) || this.insideBuilding(x, z, m + 1.5) || Math.hypot(x - this.camp.x, z - this.camp.z) < 7 || this.inBuildZone(x, z, 2) ||
       this.col.boxes.some((b) => x > b.minX - m && x < b.maxX + m && z > b.minZ - m && z < b.maxZ + m);
     for (let i = 0; i < 2000 && placed < 140; i++) {
       const x = (this.rng() * 2 - 1) * (HALF - 6);
       const z = (this.rng() * 2 - 1) * (HALF - 6);
       if (blocked(x, z, 2.5)) continue;
-      if (Math.hypot(x - this.playerSpawn.x, z - this.playerSpawn.z) < 8 || Math.hypot(x - this.camp.x, z - this.camp.z) < 9) continue;
+      if (Math.hypot(x - this.playerSpawn.x, z - this.playerSpawn.z) < 8 || Math.hypot(x - this.camp.x, z - this.camp.z) < 9 || this.inBuildZone(x, z, 3)) continue;
       this.tree(x, z, 0.8 + this.rng() * 0.6);
       placed++;
     }
@@ -1092,6 +1094,12 @@ function buildContainerMesh(kind: ContainerKind): { group: THREE.Group; mats: TH
 
 // ---------- town layout ----------
 const BUILDINGS: BuildingDef[] = [
+  {
+    name: 'The Bunker', kind: 'bunker', x: -84, z: -26, w: 10, d: 7, h: 2.9,
+    doors: [{ side: 's', at: 0, width: 1.6 }],
+    wall: 0x9a9a94, roof: 0x55524c, floor: 0x6a6862,
+    containers: [['metal_shelf', -2.4, -2.95, 0], ['locker', 4.35, -2.2, -Math.PI / 2], ['crate', 3.9, 2.6, 0]],
+  },
   {
     name: 'Maple Street House', kind: 'residential', x: -30, z: -20, w: 12, d: 10, h: 3.2,
     doors: [{ side: 's', at: -2, width: 2 }, { side: 'n', at: 3, width: 1.8 }],

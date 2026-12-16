@@ -12,6 +12,8 @@ import { HealthAndSurvivalSystem } from './systems/HealthAndSurvivalSystem';
 import { Effects } from './systems/Effects';
 import { DayNightSystem } from './systems/DayNightSystem';
 import { InteractSystem } from './systems/InteractSystem';
+import { BuildSystem } from './systems/BuildSystem';
+import { STRUCTURE } from './data/structures';
 import type { StationKind } from './world/World';
 import { UIManager } from './ui/UIManager';
 import { item } from './data/items';
@@ -42,6 +44,7 @@ export class Game {
   readonly post: PostFX;
   readonly day: DayNightSystem;
   readonly interact: InteractSystem;
+  readonly build: BuildSystem;
   private autoT = 0;
   private clock = new THREE.Timer();
   state: 'menu' | 'playing' = 'menu';
@@ -99,6 +102,7 @@ export class Game {
     this.ui = new UIManager(this);
     this.day = new DayNightSystem(this, this.sun, hemiLight, { hemi, env: 0.75, bg: 0.6 });
     this.interact = new InteractSystem(this);
+    this.build = new BuildSystem(this);
     this.inv.onChange = () => this.ui.renderInventory();
 
     this.player.spawn(this.world.playerSpawn, Math.PI / 2);
@@ -185,6 +189,7 @@ export class Game {
       this.ui.toast(`Graphics quality: ${next}`);
       return;
     }
+    if (code === 'KeyB' && !this.uiOpen) { this.build.toggle(); return; }
     if (code === 'KeyV' && !this.uiOpen) {
       const wasPaused = this.paused;
       this.setView(this.cam.mode === 'top' ? 'third' : 'top');
@@ -352,6 +357,7 @@ export class Game {
     this.cam.update(dt);
     this.loot.update(dt);
     this.interact.update(dt);
+    this.build.update(dt);
     this.zombies.update(dt);
     this.effects.update(dt);
     this.world.update(dt, this.player.pos);
@@ -385,6 +391,7 @@ export class Game {
         const dx = x - g.player.pos.x, dz = z - g.player.pos.z;
         g.cam.yaw = Math.atan2(-dx, -dz);
       },
+      build(id: string, x: number, z: number, rot: 0 | 1 = 0) { return g.build.place(STRUCTURE[id], x, z, rot, true); },
       setHour(h: number) { g.day.totalHours = Math.floor(g.day.totalHours / 24) * 24 + h; },
       state() {
         return {

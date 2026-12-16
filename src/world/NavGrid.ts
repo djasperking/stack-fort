@@ -9,6 +9,8 @@ export class NavGrid {
   readonly n: number;
   readonly origin: number;
   blocked: Uint8Array;
+  /** Cells covered by player-built structures: walkable for planning, but costly (zombies would have to break through). */
+  soft: Uint8Array;
   private g: Float32Array;
   private came: Int32Array;
   private stamp: Uint32Array;
@@ -20,6 +22,7 @@ export class NavGrid {
     this.origin = -size / 2;
     const N = this.n * this.n;
     this.blocked = new Uint8Array(N);
+    this.soft = new Uint8Array(N);
     this.g = new Float32Array(N);
     this.came = new Int32Array(N);
     this.stamp = new Uint32Array(N);
@@ -43,6 +46,17 @@ export class NavGrid {
           this.blocked[z * n + x] = 1;
         }
       }
+    }
+  }
+
+  /** Mark the cells under structures (player walls, doors, barricades). */
+  setSoft(boxes: { minX: number; maxX: number; minZ: number; maxZ: number }[], inflate: number) {
+    this.soft.fill(0);
+    const { n, cell, origin } = this;
+    for (const b of boxes) {
+      const x0 = Math.max(0, Math.floor((b.minX - inflate - origin) / cell)), x1 = Math.min(n - 1, Math.floor((b.maxX + inflate - origin) / cell));
+      const z0 = Math.max(0, Math.floor((b.minZ - inflate - origin) / cell)), z1 = Math.min(n - 1, Math.floor((b.maxZ + inflate - origin) / cell));
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) this.soft[z * n + x] = 1;
     }
   }
 
@@ -73,7 +87,7 @@ export class NavGrid {
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
       const x = Math.round(ax + (bx - ax) * t), z = Math.round(az + (bz - az) * t);
-      if (this.blocked[z * n + x]) return false;
+      if (this.blocked[z * n + x] || this.soft[z * n + x]) return false;
     }
     return true;
   }
@@ -144,7 +158,8 @@ export class NavGrid {
         const ni = z * n + x;
         if (this.blocked[ni] || this.closed[ni] === gen) continue;
         if (dx && dz && (this.blocked[cz * n + x] || this.blocked[z * n + cx])) continue; // no corner cutting
-        const ng = this.g[cur] + cost;
+        // breaking through a structure is slow: go around unless the detour is long
+        const ng = this.g[cur] + cost + (this.soft[ni] ? 14 : 0);
         if (this.stamp[ni] !== gen || ng < this.g[ni]) {
           this.stamp[ni] = gen;
           this.g[ni] = ng;

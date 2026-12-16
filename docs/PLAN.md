@@ -71,7 +71,7 @@ Later, optional upgrades: hand-made low-poly models (Blender, exported as `.glb`
 |---|---|
 | **1. Core prototype** ✅ | Explorable town with searchable buildings. Third-person character (walk, sprint, crouch, jump, interact). Follow camera. Basic zombies that see, hear, chase and attack. Melee and gun combat. Location-based loot with rarity. Basic inventory with weight. HUD |
 | **2. Survival and crafting** ✅ | Hunger, thirst, fatigue, injuries. Full inventory screen. Crafting recipes and workbench. Day/night cycle |
-| **3. Bunker building** | Home bunker area. Place and remove structures. Material costs. Structure health and repair. Doors and barricades zombies have to break |
+| **3. Bunker building** ✅ | Home bunker area. Place and remove structures. Material costs. Structure health and repair. Doors and barricades zombies have to break |
 | **4. Defenses and power** | Generators and fuel. Power grid with load limits. Electric fences, lights, CCTV monitors, turrets with ammo and maintenance. Failures, blackouts |
 | **5. Waves and zombie types** | WaveDirector with warning signs. Runners, brutes, crawlers, screamers, armoured zombies. Zombies attack structures |
 | **6. Progression** | XP and levels. 5-branch skill tree. Unlockable recipes |
@@ -155,3 +155,14 @@ Rules from the reference spec:
 - **Backpack window (Tab)** now has three tabs: Backpack (with category filters), Crafting and Status (needs, infection and every condition with how to treat it).
 - **Day and night:** the sun crosses the sky, with warm dawn and dusk and dark moonlit nights. At night zombies see less of you, unless your flashlight is on (then they see you from 40 m). There are more of them, and they move 15% faster.
 - New items: chips, soda, coffee, raw and cooked meat, dirty water, rag bandage, splint, disinfectant, antibiotics, spiked bat, repair kit.
+
+---
+
+## 11. Phase 3: what was built
+
+- **The Bunker:** a concrete shelter just north of the camp, with a cot to sleep on, a storage shelf, a locker and a crate. It sits in a fixed **build zone** (dashed on the minimap) that never moves, so everything you build there stays.
+- **Build mode (B, inside the zone):** keys 1–7 choose a tool: wood wall, wood door, metal wall, metal door, spiked barricade, repair, dismantle. A green or red ghost shows where the piece goes. Pieces snap to a 2 m grid so walls join at corners, and R rotates. Each piece costs materials (planks, nails, scrap metal), and the bar shows what you can afford.
+- **Doors:** press E to open or close. You can't close one with someone standing in the doorway.
+- **Damage:** every piece has health and darkens and sags as it's damaged. Repair restores 35% for 1 plank or scrap. Dismantle refunds up to half the materials.
+- **Zombies and your walls:** they plan routes around your structures, but if the detour is long, or you're shut in, they bash through the nearest piece in their way. The banging draws other zombies, and barricade spikes hurt them. When a piece breaks they replan immediately, and you get a warning.
+- Not saved between sessions yet (save/load is Phase 7).

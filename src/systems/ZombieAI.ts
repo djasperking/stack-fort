@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../Game';
 import { buildHumanoid, type Humanoid } from '../world/Models';
 import { clamp, damp, dampAngle, pick, rand } from '../core/math';
+import type { Structure } from './BuildSystem';
 
 type ZState = 'idle' | 'wander' | 'investigate' | 'chase' | 'dead';
 
@@ -44,6 +45,8 @@ export class Zombie {
   groanT = rand(3, 14);
   hitFlash = 0;
   stuckT = 0;
+  /** Structure this zombie is beating on. */
+  bashing: Structure | null = null;
   bloodDone = false;
   gone = false;
   readonly radius = 0.33;
@@ -307,6 +310,9 @@ export class ZombieManager {
         z.knock.multiplyScalar(Math.max(0, 1 - dt * 6));
         world.col.resolve(z.pos, z.radius, 1.8, 0.3);
         z.vel.set(0, 0, 0);
+      } else if (this.bash(z, dt)) {
+        z.vel.x = damp(z.vel.x, 0, 10, dt);
+        z.vel.z = damp(z.vel.z, 0, 10, dt);
       } else {
         switch (z.state) {
           case 'idle':
@@ -367,7 +373,9 @@ export class ZombieManager {
         world.col.resolve(z.pos, z.radius, 1.8, 0.3);
       }
       z.pos.y = world.col.groundAt(z.pos.x, z.pos.z, 0.2, z.pos.y, 0.3);
-      if (z.state === 'chase' && (z.seesPlayer || z.windup >= 0)) {
+      if (z.bashing) {
+        // keep facing the thing being smashed
+      } else if (z.state === 'chase' && (z.seesPlayer || z.windup >= 0)) {
         z.yaw = dampAngle(z.yaw, Math.atan2(player.pos.x - z.pos.x, player.pos.z - z.pos.z), 8, dt);
       } else if (z.vel.lengthSq() > 0.05) {
         z.yaw = dampAngle(z.yaw, Math.atan2(z.vel.x, z.vel.z), 5, dt);
@@ -387,6 +395,56 @@ export class ZombieManager {
         if (p) this.spawn(p);
       }
     }
+  }
+
+  /**
+   * A zombie heading somewhere with one of your walls, doors or barricades in
+   * the way beats on it until it breaks. Returns true while bashing.
+   */
+  private bash(z: Zombie, dt: number): boolean {
+    const build = this.game.build;
+    if (!build.structures.length || (z.state !== 'chase' && z.state !== 'investigate') || (z.windup >= 0 && !z.bashing)) {
+      if (z.bashing) { z.bashing = null; z.windup = -1; }
+      return false;
+    }
+    const goal = z.state === 'chase' ? (z.seesPlayer ? this.game.player.pos : z.lastSeen) : z.target;
+    const wp = z.path && z.path.length ? z.path[Math.min(z.pathIdx, z.path.length - 1)] : goal;
+    let dx = wp.x - z.pos.x, dz = wp.z - z.pos.z;
+    const dl = Math.hypot(dx, dz);
+    if (dl < 0.3) { z.bashing = null; return false; }
+    dx /= dl; dz /= dl;
+    // the closest structure right in front, touching distance
+    let hit: Structure | null = null;
+    let cx = 0, cz = 0;
+    for (const s of build.structures) {
+      const b = s.box;
+      if (!b) continue;
+      const px = clamp(z.pos.x, b.minX, b.maxX), pz = clamp(z.pos.z, b.minZ, b.maxZ);
+      const ox = px - z.pos.x, oz = pz - z.pos.z;
+      const d = Math.hypot(ox, oz);
+      if (d > z.radius + 0.3) continue;
+      if (d > 0.01 && (ox * dx + oz * dz) / d < 0.35) continue;
+      hit = s; cx = px; cz = pz;
+      break;
+    }
+    if (!hit) {
+      if (z.bashing) { z.bashing = null; z.windup = -1; }
+      return false;
+    }
+    z.bashing = hit;
+    z.yaw = dampAngle(z.yaw, Math.atan2(cx - z.pos.x, cz - z.pos.z), 8, dt);
+    if (z.windup >= 0) {
+      z.windup += dt;
+      if (z.windup >= 0.5) {
+        z.windup = -1;
+        z.attackCd = rand(1.1, 1.6);
+        build.damage(hit, rand(10, 16));
+        this.game.sound.hit(this.tmp.set(cx, 1, cz));
+        this.game.noise(this.tmp.set(cx, 0, cz), 12, false); // the banging draws others
+        if (hit.def.kind === 'barricade') this.damage(z, 6, this.tmp.set(-dx, 0, -dz), 0.2); // spikes
+      }
+    } else if (z.attackCd <= 0) z.windup = 0;
+    return true;
   }
 
   private steer(z: Zombie, tx: number, tz: number, speed: number, dt: number) {

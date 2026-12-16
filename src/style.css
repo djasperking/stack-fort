@@ -161,3 +161,14 @@ body.topdown canvas { cursor: none; }
 .cond small { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
 
 .panel-head, .panel-foot, .weightbar, .filters { flex-shrink: 0; }
+
+/* ---------- Phase 3: build bar ---------- */
+#buildbar { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 6px; align-items: stretch; }
+#buildbar .tool { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; min-width: 92px; font-size: 12px; }
+#buildbar .tool b { display: block; font-weight: 600; margin-top: 2px; }
+#buildbar .tool small { display: block; color: #9be37a; font-size: 10px; margin-top: 2px; }
+#buildbar .tool.poor small { color: #ff8a65; }
+#buildbar .tool.on { border-color: var(--accent); background: rgba(217, 164, 65, 0.18); }
+#buildbar .hint { align-self: center; font-size: 11px; color: var(--dim); margin-left: 6px; }
+#prompt .bad { color: #ff8a65; font-size: 14px; }
+body.building #weapon { display: none; }

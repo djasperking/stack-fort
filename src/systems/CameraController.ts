@@ -76,6 +76,33 @@ export class CameraController {
     this.dist = 0;
   }
 
+  /**
+   * Point on the ground the player is pointing at, for placing structures:
+   * the mouse cursor overhead, or the centre of the screen behind the shoulder
+   * (kept between 1.5 and 7 m in front of the player).
+   */
+  groundAim(out: THREE.Vector3): THREE.Vector3 {
+    const { player, input, camera } = this.game;
+    const p = player.pos;
+    if (this.mode === 'top') {
+      const rect = this.game.renderer.domElement.getBoundingClientRect();
+      this.ndc.set(((input.mouseX - rect.left) / rect.width) * 2 - 1, -((input.mouseY - rect.top) / rect.height) * 2 + 1);
+      this.ray.setFromCamera(this.ndc, camera);
+      this.plane.constant = 0;
+      if (this.ray.ray.intersectPlane(this.plane, out)) return out;
+      return out.copy(p);
+    }
+    const dir = camera.getWorldDirection(this.tmp);
+    let dist = 4;
+    if (dir.y < -0.02) {
+      const t = -camera.position.y / dir.y;
+      const hx = camera.position.x + dir.x * t, hz = camera.position.z + dir.z * t;
+      dist = clamp(Math.hypot(hx - p.x, hz - p.z), 1.5, 7);
+    } else dist = 7;
+    const fl = Math.hypot(dir.x, dir.z) || 1;
+    return out.set(p.x + (dir.x / fl) * dist, 0, p.z + (dir.z / fl) * dist);
+  }
+
   /** Look-direction yaw a character should face (models face +Z). */
   get facingYaw() { return this.yaw + Math.PI; }
 

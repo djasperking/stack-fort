@@ -5,6 +5,7 @@ import type { Container } from '../world/World';
 import type { InvEntry } from '../systems/InventorySystem';
 import { MAP_SIZE } from '../world/World';
 import { STATION_NAME, type Recipe, type CraftStation } from '../data/recipes';
+import { TOOLS } from '../systems/BuildSystem';
 
 type InvTab = 'bag' | 'craft' | 'status';
 const FILTERS: [string, string][] = [['all', 'All'], ['weapons', 'Weapons'], ['ammo', 'Ammo'], ['medical', 'Medical'], ['food', 'Food & drink'], ['material', 'Materials'], ['gear', 'Gear']];
@@ -18,6 +19,7 @@ const PLACE_SUB: Record<string, string> = {
   police: 'Police station · weapons and ammo, heavy risk',
   medical: 'Clinic · medical supplies',
   hardware: 'Hardware store · building materials and tools',
+  bunker: 'Your bunker · press B to build defenses around it',
 };
 
 /** Everything on screen that isn't the 3D world: HUD, minimap, windows, menus. */
@@ -71,6 +73,25 @@ export class UIManager {
     feed.appendChild(el);
     while (feed.children.length > 6) feed.removeChild(feed.firstChild!);
     setTimeout(() => el.remove(), 4000);
+  }
+
+  private buildBarKey = '';
+  /** The row of build pieces shown in build mode, with costs (green if you can afford it). */
+  private updateBuildBar() {
+    const g = this.game;
+    const bar = $('buildbar');
+    if (!g.build.active) { if (!bar.classList.contains('hidden')) { bar.classList.add('hidden'); this.buildBarKey = ''; } return; }
+    const key = `${g.build.toolIdx}|${g.inv.entries.map((e) => e.id + e.qty).join(',')}`;
+    if (key === this.buildBarKey) return;
+    this.buildBarKey = key;
+    bar.classList.remove('hidden');
+    bar.innerHTML = TOOLS.map((t, i) => {
+      const on = i === g.build.toolIdx ? ' on' : '';
+      if (typeof t === 'string') return `<div class="tool${on}"><kbd>${i + 1}</kbd><b>${t === 'repair' ? 'Repair' : 'Dismantle'}</b><small>${t === 'repair' ? '1 material: +35%' : 'Refunds half'}</small></div>`;
+      const ok = t.cost.every((c) => g.inv.count(c.id) >= c.qty);
+      const cost = t.cost.map((c) => `${c.qty} ${item(c.id).name.replace('Box of ', '')}`).join(' · ');
+      return `<div class="tool${on}${ok ? '' : ' poor'}"><kbd>${i + 1}</kbd><b>${t.name}</b><small>${cost}</small></div>`;
+    }).join('') + '<div class="hint"><kbd>R</kbd> rotate · <kbd>B</kbd> exit</div>';
   }
 
   /** Black screen fade (0..1), used for sleeping. */
@@ -145,7 +166,8 @@ export class UIManager {
     ch.style.opacity = g.uiOpen || health.dead ? '0' : combat.holdingGun ? '1' : '0.5';
 
     // prompts / progress
-    const prompt = loot.prompt() ?? g.interact.prompt();
+    const prompt = g.build.active ? g.build.prompt() : loot.prompt() ?? g.interact.prompt() ?? g.build.prompt();
+    this.updateBuildBar();
     const pe = $('prompt');
     if (prompt !== pe.dataset.v) { pe.innerHTML = prompt ?? ''; pe.dataset.v = prompt ?? ''; }
     const se = $('search');
@@ -193,7 +215,7 @@ export class UIManager {
     }
     for (const b of g.world.buildings) {
       const [x0, z0] = toMap(b.minX, b.minZ);
-      ctx.fillStyle = b.kind === 'police' ? '#3d5a80' : b.kind === 'medical' ? '#8a4b4b' : b.kind === 'hardware' ? '#7a6340' : b.kind === 'gas_station' ? '#7a6a3a' : '#5a5a52';
+      ctx.fillStyle = b.kind === 'bunker' ? '#8a8a6a' : b.kind === 'police' ? '#3d5a80' : b.kind === 'medical' ? '#8a4b4b' : b.kind === 'hardware' ? '#7a6340' : b.kind === 'gas_station' ? '#7a6a3a' : '#5a5a52';
       ctx.fillRect(x0, z0, (b.maxX - b.minX) * scale, (b.maxZ - b.minZ) * scale);
     }
     // your camp
@@ -201,6 +223,21 @@ export class UIManager {
       const [x, z] = toMap(g.world.camp.x, g.world.camp.z);
       ctx.fillStyle = '#ff9a3a';
       ctx.beginPath(); ctx.moveTo(x, z - 6); ctx.lineTo(x + 5, z + 4); ctx.lineTo(x - 5, z + 4); ctx.closePath(); ctx.fill();
+    }
+    // build zone and what you've built
+    {
+      const bz = g.world.buildZone;
+      const [x0, z0] = toMap(bz.minX, bz.minZ);
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = 'rgba(217, 164, 65, 0.7)';
+      ctx.strokeRect(x0, z0, (bz.maxX - bz.minX) * scale, (bz.maxZ - bz.minZ) * scale);
+      ctx.setLineDash([]);
+      for (const s of g.build.structures) {
+        const b = s.box ?? { minX: s.x - 0.2, maxX: s.x + 0.2, minZ: s.z - 0.2, maxZ: s.z + 0.2 };
+        const [sx, sz] = toMap(b.minX, b.minZ);
+        ctx.fillStyle = s.def.kind === 'door' ? (s.open ? '#6a8f5a' : '#c9a227') : s.def.material === 'metal' ? '#9aa4ad' : '#a07c4e';
+        ctx.fillRect(sx, sz, Math.max(2, (b.maxX - b.minX) * scale), Math.max(2, (b.maxZ - b.minZ) * scale));
+      }
     }
     // nearby unsearched containers you've walked close to are hinted as dots
     for (const c of g.world.containers) {
