@@ -45,6 +45,19 @@
         <p class="tag">The dead are at the fence. Quarry stone, arm the walls and hold the line, wave after wave.</p>
         <button id="play"><span id="play-label">Play</span></button>
         <button id="restart" class="hidden">Start over</button>
+        <div id="account" class="hidden">
+          <button id="acct-open" class="link" type="button">Sign in to keep your fort on any device</button>
+          <form id="acct-form" class="hidden" novalidate>
+            <input id="acct-email" type="email" autocomplete="email" inputmode="email" placeholder="Email" aria-label="Email" />
+            <input id="acct-pass" type="password" autocomplete="current-password" placeholder="Password, 6 or more characters" aria-label="Password" />
+            <div class="acct-row">
+              <button id="acct-in" type="submit">Sign in</button>
+              <button id="acct-up" type="button">Create account</button>
+            </div>
+            <p id="acct-msg" role="status"></p>
+          </form>
+          <p id="acct-who" class="hidden">Saved online as <b></b><button id="acct-out" class="link" type="button">Sign out</button></p>
+        </div>
         <p id="phone" class="hidden">Play on your phone: open <b></b></p>
         <p class="how">Drag anywhere to move, or use W A S D.</p>
       </div>

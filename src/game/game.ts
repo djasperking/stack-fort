@@ -5,6 +5,7 @@ import { Horde, ZKind, type Zed } from './horde';
 import { Input } from './input';
 import { Sfx } from './audio';
 import { Hud } from './hud';
+import { Cloud } from './cloud';
 import { Stack, itemMesh, pileLayout, coinLayout, type Kind } from './items';
 import { buildPress, buildFurnace, buildPad, buildWarnSign, buildGoalArrow } from './models';
 import { buildWeapon, boltMesh, cannonBall, arrowMesh, type WType, type WeaponModel } from './weapons';
@@ -541,6 +542,8 @@ export class Game {
   input: Input;
   sfx = new Sfx();
   hud = new Hud();
+  /** player account and cloud saves (does nothing when no project is configured or nobody is signed in) */
+  cloud = new Cloud();
   fx: Fx;
   time = 0;
   running = false;
@@ -2252,15 +2255,27 @@ export class Game {
   /* ---------------------------------------------------------------- save */
 
   save() {
+    const data = {
+      v: 2, t: Date.now(), done: [...this.doneIds], wallet: Math.floor(this.wallet), kills: this.stats.kills,
+      stone: this.stone, reserve: this.reserve, dig: this.digTier, wave: this.wave,
+      iron: this.iron, wood: this.wood, spears: this.spears, lv: this.throwers.map((t) => t.lvl),
+    };
+    Game.writeLocal(data);
+    this.cloud.queue(data);
+  }
+
+  /** The save kept in this browser, or null. */
+  static readLocal(): Record<string, unknown> | null {
     try {
-    localStorage.setItem(
-      SAVE,
-      JSON.stringify({
-        v: 2, done: [...this.doneIds], wallet: Math.floor(this.wallet), kills: this.stats.kills,
-        stone: this.stone, reserve: this.reserve, dig: this.digTier, wave: this.wave,
-        iron: this.iron, wood: this.wood, spears: this.spears, lv: this.throwers.map((t) => t.lvl),
-      }),
-    );
+      return JSON.parse(localStorage.getItem(SAVE) ?? 'null');
+    } catch {
+      return null;
+    }
+  }
+
+  static writeLocal(data: Record<string, unknown>) {
+    try {
+      localStorage.setItem(SAVE, JSON.stringify(data));
     } catch {
       /* no storage here: progress lasts this visit */
     }
