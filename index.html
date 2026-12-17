@@ -3,7 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#8fd0f2" />
+    <meta name="theme-color" content="#0f1216" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700;800&display=swap" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Stack Fort</title>
     <meta name="claude:search" content="A 3D zombie defence game played in the browser on phone or computer. You walk a builder around a fort, carry bricks from a press to catapults, archers, ballistas and cannons, buy a quarry and a lumber camp, hire workers and upgrade weapons while waves of zombies, dogs, wolves, bears and bosses attack the fence. A tower defence and base building game with bright low-poly graphics." />
@@ -26,6 +29,7 @@
       <div id="boss" class="hidden"><span>BOSS</span><div><i id="boss-fill"></i></div></div>
       <div id="stone"><i class="stone-ic"></i><b id="stone-n">0</b><small id="reserve-n"></small></div>
       <div id="stock"><small id="stock-n"></small></div>
+      <button id="upgrade" class="hidden"><span>Upgrade</span><b id="up-t"></b><small id="up-c"></small></button>
       <div id="fence" class="hidden"><span>WOOD</span><div><i id="fence-fill"></i></div></div>
     </div>
 
@@ -36,13 +40,13 @@
 
     <section id="home">
       <div class="home-card">
-        <p class="kicker">Build · Stack · Survive</p>
+        <p class="kicker">Survival defence</p>
         <h1><span>STACK</span><span>FORT</span></h1>
-        <p class="tag">The horde is at the fence. Stack bricks, feed the catapults, grow your fort.</p>
+        <p class="tag">The dead are at the fence. Quarry stone, arm the walls and hold the line, wave after wave.</p>
         <button id="play"><span id="play-label">Play</span></button>
         <button id="restart" class="hidden">Start over</button>
         <p id="phone" class="hidden">Play on your phone: open <b></b></p>
-        <p class="how">Drag anywhere to move · or use WASD</p>
+        <p class="how">Drag anywhere to move, or use W A S D.</p>
       </div>
     </section>
 

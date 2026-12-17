@@ -10,6 +10,8 @@ for (const ev of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu']) {
 }
 document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 
+void document.fonts?.ready.then(() => game.redrawPads());
+
 const home = document.getElementById('home')!;
 const play = document.getElementById('play')!;
 const playLabel = document.getElementById('play-label')!;

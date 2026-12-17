@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { rbox, mat, part, canvasTex, roundRect, decal } from './util';
+import { rbox, mat, part, canvasTex, decal } from './util';
 
 /* ------------------------------------------------------------------ machines */
 
@@ -76,42 +76,38 @@ function padIcon(kind: 'in' | 'out' | 'coin' | 'fire') {
   let t = iconCache.get(kind);
   if (t) return t;
   t = canvasTex(256, 256, (c) => {
-    c.strokeStyle = 'rgba(255,255,255,0.85)';
-    c.lineWidth = 14;
-    c.lineCap = 'round';
-    // corner brackets
-    for (const [x, y, dx, dy] of [[24, 24, 1, 1], [232, 24, -1, 1], [24, 232, 1, -1], [232, 232, -1, -1]]) {
+    // thin corner marks in the pad's accent, and a simple line icon in the middle
+    const accent = kind === 'coin' ? '#d9a441' : kind === 'fire' ? '#e8803d' : '#c9ced4';
+    c.strokeStyle = accent;
+    c.lineWidth = 6;
+    c.lineCap = 'square';
+    for (const [x, y, dx, dy] of [[22, 22, 1, 1], [234, 22, -1, 1], [22, 234, 1, -1], [234, 234, -1, -1]]) {
       c.beginPath();
-      c.moveTo(x, y + dy * 44);
+      c.moveTo(x, y + dy * 36);
       c.lineTo(x, y);
-      c.lineTo(x + dx * 44, y);
+      c.lineTo(x + dx * 36, y);
       c.stroke();
     }
-    c.fillStyle = 'rgba(255,255,255,0.9)';
+    c.lineWidth = 8;
+    c.lineJoin = 'round';
+    c.lineCap = 'round';
     if (kind === 'coin') {
-      c.fillStyle = '#ffd34a';
-      c.beginPath();
-      c.arc(128, 128, 46, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = '#c98a12';
-      c.font = 'bold 60px system-ui, sans-serif';
-      c.textAlign = 'center';
-      c.textBaseline = 'middle';
-      c.fillText('$', 128, 132);
+      // a short stack of coins seen from the side
+      for (let i = 0; i < 3; i++) {
+        c.beginPath();
+        c.ellipse(128, 150 - i * 22, 40, 13, 0, 0, Math.PI * 2);
+        c.stroke();
+      }
     } else {
-      // brick + arrow
-      c.fillStyle = kind === 'fire' ? '#ff9a2a' : '#e2553e';
-      roundRect(c, 78, 104, 100, 50, 10);
-      c.fill();
-      c.strokeStyle = 'rgba(255,255,255,0.9)';
-      c.lineWidth = 12;
+      // a brick outline with an arrow: in (down onto the pad) or out (up off it)
+      c.strokeRect(84, 120, 88, 44);
       c.beginPath();
       const up = kind === 'out';
-      c.moveTo(128, up ? 92 : 60);
-      c.lineTo(128, up ? 60 : 92);
-      c.moveTo(108, up ? 76 : 76);
-      c.lineTo(128, up ? 56 : 96);
-      c.lineTo(148, 76);
+      c.moveTo(128, up ? 104 : 62);
+      c.lineTo(128, up ? 62 : 104);
+      c.moveTo(110, up ? 80 : 86);
+      c.lineTo(128, up ? 62 : 104);
+      c.lineTo(146, up ? 80 : 86);
       c.stroke();
     }
   });
@@ -122,7 +118,7 @@ function padIcon(kind: 'in' | 'out' | 'coin' | 'fire') {
 /** Square pad on the ground where items are picked up or dropped off. */
 export function buildPad(kind: 'in' | 'out' | 'coin' | 'fire') {
   const g = new THREE.Group();
-  const col = kind === 'coin' ? 0x3c8f5a : kind === 'in' ? 0x3f7fb3 : 0x56606e;
+  const col = kind === 'coin' ? 0x2b2a26 : 0x24272c;
   const base = part(rbox(1.8, 0.06, 1.8, 0.025), mat(col, 0.7), 0, 0.03, 0, g);
   base.castShadow = false;
   g.add(decal(padIcon(kind), 1.75, 0.065));

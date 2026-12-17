@@ -15,6 +15,11 @@ export class Hud {
   private qFill = $('q-fill');
   private quest = $('quest');
   private fence = $('fence');
+  private upBtn = $('upgrade');
+  private upT = $('up-t');
+  private upC = $('up-c');
+  private upKey = '';
+  onUpgrade: () => void = () => undefined;
   private stockN = $('stock-n');
   private stockKey = '';
   private waveBox = $('wave');
@@ -65,6 +70,24 @@ export class Hud {
     this.stoneKey = key;
     this.stoneN.textContent = String(stock);
     this.reserveN.textContent = r;
+  }
+
+  /** The Upgrade button: what it upgrades and the price, or hidden. */
+  setUpgrade(label: string | null, coins: number, iron: number, ok: boolean) {
+    const key = label === null ? '' : `${label}|${coins}|${iron}|${ok}`;
+    if (key === this.upKey) return;
+    if (!this.upKey && key) {
+      this.upBtn.onclick = (e) => {
+        e.stopPropagation();
+        this.onUpgrade();
+      };
+    }
+    this.upKey = key;
+    this.upBtn.classList.toggle('hidden', label === null);
+    if (label === null) return;
+    this.upT.textContent = label;
+    this.upC.textContent = `${coins} coins` + (iron ? ` \u00b7 ${iron} iron` : '');
+    this.upBtn.classList.toggle('short', !ok);
   }
 
   setStock(iron: number, spears: number) {

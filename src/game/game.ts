@@ -192,6 +192,8 @@ const WSPEC: Record<WType, { rate: number; range: number }> = {
   flamer: { rate: 0, range: 8.5 },
 };
 
+const WNAME: Record<WType, string> = { catapult: 'Catapult', ballista: 'Ballista', cannon: 'Cannon', flamer: 'Flamethrower', archer: 'Archer tower' };
+
 /** Coins for the next upgrade level, times the current level. */
 const UP_BASE: Record<WType, number> = { catapult: 60, archer: 50, ballista: 110, cannon: 150, flamer: 150 };
 
@@ -426,7 +428,7 @@ class BuyPad {
     plane.renderOrder = 3;
     this.fill = new THREE.Mesh(
       new THREE.PlaneGeometry(1.62, 1.62),
-      new THREE.MeshBasicMaterial({ color: 0x59d36b, transparent: true, opacity: 0.55, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0xe8a33d, transparent: true, opacity: 0.4, depthWrite: false }),
     );
     this.fill.rotation.x = -Math.PI / 2;
     this.fill.position.y = 0.03;
@@ -448,42 +450,46 @@ class BuyPad {
     this.shownLeft = left;
     const c = this.canvas.getContext('2d')!;
     c.clearRect(0, 0, 256, 256);
-    c.fillStyle = 'rgba(52, 38, 22, 0.55)';
-    roundRect(c, 14, 14, 228, 228, 26);
+    // dark plate with thin amber corner marks; title above, price below
+    c.fillStyle = 'rgba(14, 16, 20, 0.72)';
+    roundRect(c, 10, 10, 236, 236, 18);
     c.fill();
-    c.strokeStyle = '#fff';
-    c.lineWidth = 12;
-    c.lineCap = 'round';
-    for (const [x, y, dx, dy] of [[22, 22, 1, 1], [234, 22, -1, 1], [22, 234, 1, -1], [234, 234, -1, -1]]) {
+    c.strokeStyle = '#e8a33d';
+    c.lineWidth = 5;
+    c.lineCap = 'square';
+    for (const [x, y, dx, dy] of [[18, 18, 1, 1], [238, 18, -1, 1], [18, 238, 1, -1], [238, 238, -1, -1]]) {
       c.beginPath();
-      c.moveTo(x, y + dy * 46);
+      c.moveTo(x, y + dy * 34);
       c.lineTo(x, y);
-      c.lineTo(x + dx * 46, y);
+      c.lineTo(x + dx * 34, y);
       c.stroke();
     }
+    const F = "'Barlow Condensed', 'Arial Narrow', sans-serif";
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillStyle = '#fff';
+    c.fillStyle = '#c9ced4';
     let fs = 30;
-    c.font = `800 ${fs}px system-ui, sans-serif`;
-    while (c.measureText(this.title).width > 214 && fs > 16) c.font = `800 ${--fs}px system-ui, sans-serif`;
-    c.fillText(this.title, 128, 72);
-    // coin + price
-    c.font = '900 64px system-ui, sans-serif';
+    c.font = `700 ${fs}px ${F}`;
+    const title = this.title.toUpperCase();
+    while (c.measureText(title).width > 200 && fs > 16) c.font = `700 ${--fs}px ${F}`;
+    c.fillText(title, 128, 76);
+    c.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    c.fillRect(48, 104, 160, 2);
+    // price with a flat coin
+    c.font = `800 72px ${F}`;
     const txt = String(left);
     const w = c.measureText(txt).width;
-    const cx = 128 - (w + 48) / 2 + 20;
-    c.fillStyle = '#ffd34a';
+    const cx = 128 - (w + 40) / 2 + 13;
+    c.fillStyle = '#d9a441';
     c.beginPath();
-    c.arc(cx, 150, 21, 0, Math.PI * 2);
+    c.arc(cx, 166, 13, 0, Math.PI * 2);
     c.fill();
-    c.fillStyle = '#c98a12';
-    c.font = '900 26px system-ui, sans-serif';
-    c.fillText('$', cx, 152);
-    c.fillStyle = '#fff';
-    c.font = '900 64px system-ui, sans-serif';
+    c.strokeStyle = '#b58224';
+    c.lineWidth = 4;
+    c.stroke();
+    c.fillStyle = '#ffffff';
     c.textAlign = 'left';
-    c.fillText(txt, cx + 30, 154);
+    c.fillText(txt, cx + 24, 170);
     this.tex.needsUpdate = true;
     const p = this.paid / this.cost;
     this.fill.scale.set(1, Math.max(0.001, p), 1);
@@ -581,6 +587,7 @@ export class Game {
   private waveSize = 1;
   private waveT = 0;
   private bossZ: Zed | null = null;
+  private upT: Thrower | null = null;
   private lastTick = 0;
   private bossCleared = false;
   private emptyWarned = false;
@@ -645,6 +652,7 @@ export class Game {
     this.world = new World(s);
     this.horde = new Horde(s);
     this.fx = new Fx(s);
+    this.hud.onUpgrade = () => this.tryUpgrade();
     this.input = new Input(canvas, document.getElementById('joy')!, document.getElementById('knob')!);
 
     s.add(this.rig.root);
@@ -767,7 +775,6 @@ export class Game {
     this.quests = this.makeQuests();
     this.reveal(t1, true);
     this.coinPads[0].active = true;
-    this.coinPads[0].pad.visible = true;
     // a starter pile so there is something to carry straight away
     for (let i = 0; i < 8; i++) this.press.pile.addNow('brick');
     // the first wave is already at the fence when you arrive
@@ -803,7 +810,7 @@ export class Game {
     const L1: Quest[] = [
       { id: 'pick', text: 'Pick up bricks from the press', target: () => this.press.padPos, done: () => this.carry.count > 0 || this.stats.delivered > 0 },
       { id: 'load', text: 'Load the catapult with bricks', target: () => t1.padPos, done: () => this.stats.delivered > 0 },
-      { id: 'cash', text: 'Collect the coins from the horde', target: () => this.coinPads[0].pos, done: () => this.stats.collected > 0 },
+      { id: 'cash', text: 'Kill zombies: their coins fly to you', target: () => t1.pos, done: () => this.stats.collected > 0 },
       {
         id: 'quarry', title: 'QUARRY', cost: 15, at: V(0, 10.2), text: 'Go out the south gate and buy the quarry',
         unlock: (i) => this.openQuarry(i),
@@ -975,7 +982,6 @@ export class Game {
     this.world.openYard(k);
     this.horde.maxX = YARDS[k][1] - 0.4;
     this.coinPads[k].active = true;
-    this.coinPads[k].pad.visible = true;
     if (!instant) {
       this.hud.showBanner(`LEVEL ${k + 1}: ${YARD_NAMES[k]}`, 'A new area joins the fort', 3);
       const [a, b] = YARDS[k];
@@ -1399,20 +1405,28 @@ export class Game {
   private dropCoins(z: Zed) {
     this.stats.kills++;
     const value = z.boss || z.kind === ZKind.Giant ? 60 : z.kind === ZKind.Bear ? 15 : z.kind === ZKind.Brute ? 8 : z.kind === ZKind.Wolf ? 5 : z.kind === ZKind.Dog ? 3 : 2;
-    const pads = this.coinPads.filter((p) => p.active);
-    const pad = pads.reduce((a, b) => (Math.abs(b.pos.x - z.x) < Math.abs(a.pos.x - z.x) ? b : a));
+    // the coins fly straight to you
     const n = Math.min(value, z.kind === ZKind.Walker || z.kind === ZKind.Dog ? 2 : 5);
     const busy = this.flyers.length > 220;
+    const get = (v: number) => {
+      this.wallet += v;
+      this.stats.collected += v;
+      this.sfx.coin();
+    };
     for (let i = 0; i < n; i++) {
       const v = Math.floor(value / n) + (i < value % n ? 1 : 0);
       if (busy) {
-        pad.value += v;
+        get(v);
         continue;
       }
       const m = itemMesh('coin');
       m.position.set(z.x + rand(-0.3, 0.3), 0.4, z.z + rand(-0.3, 0.3));
       this.scene.add(m);
-      this.fly(m, () => pad.pos.clone().setY(0.6), 0.75 + rand(0, 0.25), 4.2, () => pad.add(v, m), 0.25 + i * 0.06);
+      const d = Math.hypot(this.pos.x - z.x, this.pos.z - z.z);
+      this.fly(m, () => this.pos.clone().setY(1.3), 0.6 + Math.min(1, d / 30) + rand(0, 0.2), 4.2, () => {
+        m.removeFromParent();
+        get(v);
+      }, 0.25 + i * 0.06);
     }
     if (Math.random() < 0.3) this.sfx.groan();
   }
@@ -1432,6 +1446,11 @@ export class Game {
     this.vel.z = damp(this.vel.z, wz, 16, dt);
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.z * dt;
+    // the south gate pulls you through when you walk at it, from either side
+    const ax = Math.abs(this.pos.x);
+    const goingOut = this.pos.z > 2.8 && this.pos.z < 6.2 && this.vel.z > 0.4;
+    const comingIn = this.pos.z > 5.8 && this.pos.z < 8.2 && this.vel.z < -0.4;
+    if (ax < 7 && ax > 0.4 && (goingOut || comingIn)) this.pos.x = damp(this.pos.x, 0, 7, dt);
     this.collide();
     const sp = Math.hypot(this.vel.x, this.vel.z);
     if (sp > 0.3) this.yaw = dampAngle(this.yaw, Math.atan2(this.vel.x, this.vel.z), 14, dt);
@@ -1688,6 +1707,14 @@ export class Game {
 
   /* ---------------------------------------------------------------- weapon upgrades */
 
+  /** Price tiles are drawn on canvases: redraw them once the web font has arrived. */
+  redrawPads() {
+    for (const q of this.quests) q.pad?.draw(true);
+    for (const t of this.throwers) t.up.draw(true);
+    this.repair.draw(true);
+    this.dig.draw(true);
+  }
+
   private priceUp(t: Thrower) {
     const next = t.lvl + 1;
     t.up.cost = UP_BASE[t.type] * t.lvl;
@@ -1707,17 +1734,38 @@ export class Game {
     }
   }
 
-  /** The upgrade tile of a built weapon shows when you walk up to it. */
+  /** Stand next to a built weapon and an Upgrade button shows its price; nothing is spent until you tap it. */
   private updateUpPads() {
+    let best: Thrower | null = null, bd = 3.6;
     for (const t of this.throwers) {
-      const bp = t.up;
-      const close = this.running && t.active && t.lvl < 5 && this.qi >= 3 && Math.hypot(this.pos.x - t.pos.x, this.pos.z - t.pos.z) < 7;
-      const clash = this.quests.some((q) => q.pad?.group.visible && q.pad.pos.distanceTo(bp.pos) < 2.1) || (this.repair.group.visible && this.repair.pos.distanceTo(bp.pos) < 2.1);
-      const vis = close && !clash && !bp.done;
-      if (vis && !bp.group.visible) this.popIn(bp.group);
-      bp.group.visible = vis;
-      if (vis) this.titleUp(t);
+      t.up.group.visible = false;
+      if (!t.active || t.lvl >= 5) continue;
+      const d = Math.min(Math.hypot(this.pos.x - t.pos.x, this.pos.z - t.pos.z), t.type === 'archer' ? 99 : Math.hypot(this.pos.x - t.padPos.x, this.pos.z - t.padPos.z));
+      if (d < bd) {
+        bd = d;
+        best = t;
+      }
     }
+    this.upT = this.running ? best : null;
+    const t = this.upT;
+    if (!t) {
+      this.hud.setUpgrade(null, 0, 0, false);
+      return;
+    }
+    const cost = t.up.cost, iron = t.up.needIron;
+    this.hud.setUpgrade(`${WNAME[t.type]} \u00b7 Lv ${t.lvl + 1}`, cost, iron, this.wallet >= cost && this.iron >= iron);
+  }
+
+  private tryUpgrade() {
+    const t = this.upT;
+    if (!t) return;
+    const cost = t.up.cost, iron = t.up.needIron;
+    if (this.wallet < cost || this.iron < iron) {
+      this.hud.showBanner(this.iron < iron ? 'NEED MORE IRON' : 'NOT ENOUGH COINS', this.iron < iron ? `${iron} iron from the quarry` : `${cost} coins`, 1.6);
+      return;
+    }
+    this.wallet -= cost;
+    this.upgradeWeapon(t, false);
   }
 
   private upgradeWeapon(t: Thrower, instant: boolean) {
@@ -1735,20 +1783,19 @@ export class Game {
     const tex = t.badge.material.map as THREE.CanvasTexture;
     const c = (tex.image as HTMLCanvasElement).getContext('2d')!;
     c.clearRect(0, 0, 128, 48);
-    c.fillStyle = 'rgba(30, 24, 16, 0.8)';
-    roundRect(c, 4, 4, 120, 40, 18);
+    c.fillStyle = 'rgba(14, 16, 20, 0.8)';
+    roundRect(c, 4, 4, 120, 40, 10);
     c.fill();
-    c.fillStyle = '#ffd34a';
-    c.font = '900 26px system-ui, sans-serif';
+    c.fillStyle = '#e8a33d';
+    c.font = "700 26px 'Barlow Condensed', 'Arial Narrow', sans-serif";
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillText('\u2605'.repeat(t.lvl - 1) + ' ' + t.lvl, 64, 26);
+    c.fillText('LV ' + t.lvl, 64, 26);
     tex.needsUpdate = true;
     if (t.lvl < 5) this.priceUp(t);
     else t.up.group.visible = false;
     if (!instant) {
-      const name = { catapult: 'CATAPULT', ballista: 'BALLISTA', cannon: 'CANNON', flamer: 'FLAMETHROWER', archer: 'ARCHERS' }[t.type];
-      this.hud.showBanner(`${name} LEVEL ${t.lvl}`, 'Hits harder, fires faster, reaches further', 2.2);
+      this.hud.showBanner(`${WNAME[t.type].toUpperCase()} LEVEL ${t.lvl}`, 'Hits harder, fires faster, reaches further', 2.2);
       this.fx.emit(t.pos.clone().setY(1.5), 0xffd34a, 30, 5, 0.9, 1.2, -10, 6);
       this.sfx.build();
       this.save();
@@ -1786,7 +1833,7 @@ export class Game {
     for (const z of h.list) {
       if (z.dying || z.inside || z.z < h.fenceZ - 1.2) continue;
       const sec = secs.find((q) => z.x >= q.x0 && z.x < q.x1);
-      if (sec) press.set(sec, (press.get(sec) ?? 0) + (z.kind === ZKind.Giant ? 16 : z.kind === ZKind.Brute ? 3.5 : z.kind === ZKind.Bear ? 6 : z.kind === ZKind.Wolf ? 1.2 : z.kind === ZKind.Dog ? 0.8 : 1.3 * z.scale));
+      if (sec) press.set(sec, (press.get(sec) ?? 0) + (z.kind === ZKind.Giant ? 12 : z.kind === ZKind.Brute ? 3 : z.kind === ZKind.Bear ? 4 : z.kind === ZKind.Wolf ? 1.2 : z.kind === ZKind.Dog ? 0.8 : 1.3 * z.scale));
     }
     const armor = [1, 0.7, 0.45, 0.3][f.level];
     let changed = false;
@@ -1794,16 +1841,16 @@ export class Game {
       if (sec === f.broken) continue;
       const p = press.get(sec) ?? 0;
       const before = sec.hp;
-      if (p > 12) {
-        sec.hp -= (p - 12) * 1.6 * armor * dt;
-        if (Math.random() < dt * (p - 12) * 0.25) {
+      if (p > 16) {
+        sec.hp -= (p - 16) * 0.9 * armor * dt;
+        if (Math.random() < dt * (p - 16) * 0.25) {
           this.fx.emit(V(rand(sec.x0, sec.x1), h.fenceZ + 0.2, 0.8), 0xb8723d, 2, 2.5, 0.6, 0.9, -12, 3);
           this.sfx.creak();
         }
-      } else if (p < 10 && sec.hp < sec.max) {
+      } else if (p < 14 && sec.hp < sec.max) {
         // stone from the quarry patches the logs; without it they barely recover
         const fast = this.stone >= 1;
-        const add = (fast ? 6 : 0.8) * dt;
+        const add = (fast ? 7 : 2.5) * dt;
         sec.hp += add;
         if (fast) {
           this.stoneUse += add / 12;
@@ -1933,8 +1980,8 @@ export class Game {
     if (lvl) {
       this.bossLive = true;
       const [n, brutes, big] = [[60, 5, 0], [120, 16, 1], [170, 24, 2], [230, 34, 4]][lvl - 1];
-      // no boss before wave 5: an early level horde brings extra brutes instead
-      const giants = this.wave >= 5 ? big : 0;
+      // no boss before wave 10: an early level horde brings extra brutes instead
+      const giants = this.wave >= 10 ? big : 0;
       for (let i = 0; i < brutes + (big - giants) * 4; i++) this.spawnFoe(ZKind.Brute);
       for (let i = 0; i < lvl * 3; i++) this.spawnFoe(ZKind.Bear);
       for (let i = 0; i < giants; i++) this.spawnBoss(250 + lvl * 300, i === 0);
@@ -1945,8 +1992,8 @@ export class Game {
       const open = this.world.open;
       this.waveLeft = Math.min(220, 18 + this.wave * 7 + (open - 1) * 22);
       this.waveSize = this.waveLeft;
-      // from wave 5 every wave has its boss, and from wave 4 bears come too
-      const boss = this.wave >= 5 ? 1 : 0;
+      // from wave 10 every wave has its boss, and from wave 4 bears come too
+      const boss = this.wave >= 10 ? 1 : 0;
       if (boss) this.spawnBoss(40 + this.wave * 40 + (open - 1) * 60, true);
       const bears = this.wave >= 4 ? Math.min(10, Math.floor((this.wave - 2) / 2)) : 0;
       for (let i = 0; i < bears; i++) this.spawnFoe(ZKind.Bear);
