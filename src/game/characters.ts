@@ -16,6 +16,7 @@ export interface Look {
 export const PLAYER: Look = { vest: 0xff7417, hat: 0xffcb2e, shirt: 0x4d6a8a, pants: 0x2f4472, skin: 0xe6b089, hair: 0x3b2a1e, glove: 0x8a6a3a };
 export const MINER: Look = { vest: 0x2f6fd6, hat: 0xf2c230, shirt: 0x5c5f66, pants: 0x34302b, skin: 0xc98d62, hair: 0x2a1e16, glove: 0x6b5a44 };
 export const ARCHER: Look = { vest: 0x3f6b2e, hat: 0x6b4a2a, shirt: 0x7a5a36, pants: 0x4a3a2a, skin: 0xe0a982, hair: 0x5a3a1e, glove: 0x5a3e24 };
+export const WOODCUTTER: Look = { vest: 0xb8322a, hat: 0x3a5a2a, shirt: 0x8a2a22, pants: 0x3a3a46, skin: 0xd9a27a, hair: 0x6a3a1e, glove: 0x5a3e24 };
 export const HELPER: Look = { vest: 0x2fb35a, hat: 0xf3f3f3, shirt: 0x6b4f3a, pants: 0x3a3f4a, skin: 0x9a6a48, hair: 0x1d1612, glove: 0x5a4a3a };
 
 export interface Rig {
@@ -55,15 +56,15 @@ export function buildWorker(look: Look = PLAYER): Rig {
 
   const leg = (x: number) => {
     const hip = new THREE.Group();
-    hip.position.set(x, 0.93, 0);
+    hip.position.set(x, 0.83, 0);
     body.add(hip);
-    part(cap(0.085, 0.3), pants, 0, -0.2, 0, hip);
+    part(cap(0.094, 0.24), pants, 0, -0.17, 0, hip);
     const knee = new THREE.Group();
-    knee.position.y = -0.42;
+    knee.position.y = -0.37;
     hip.add(knee);
-    part(cap(0.074, 0.28), pants, 0, -0.18, 0, knee);
-    part(rbox(0.15, 0.13, 0.28, 0.05), boot, 0, -0.42, 0.05, knee);
-    part(rbox(0.16, 0.04, 0.3, 0.015), sole, 0, -0.49, 0.05, knee);
+    part(cap(0.078, 0.22), pants, 0, -0.15, 0, knee);
+    part(rbox(0.15, 0.13, 0.28, 0.05), boot, 0, -0.37, 0.05, knee);
+    part(rbox(0.16, 0.04, 0.3, 0.015), sole, 0, -0.435, 0.05, knee);
     return { hip, knee };
   };
   const L = leg(0.11), R = leg(-0.11);
@@ -114,6 +115,8 @@ export function buildWorker(look: Look = PLAYER): Rig {
   const carry = new THREE.Group();
   carry.position.set(0, 1.02, 0.42);
   body.add(carry);
+  // everything above the hips sits a little lower: shorter, human-length legs
+  for (const o of body.children) if (o !== L.hip && o !== R.hip) o.position.y -= 0.1;
   root.traverse((o) => ((o as THREE.Mesh).castShadow = true));
   return {
     root, body, head, carry,
@@ -122,26 +125,35 @@ export function buildWorker(look: Look = PLAYER): Rig {
   };
 }
 
-/** Walk / run / carry animation for a builder. */
-export function animateRig(rig: Rig, st: { walk: number }, speed: number, maxSpeed: number, holding: boolean, dt: number) {
-  const amt = Math.min(1, speed / maxSpeed);
-  st.walk += dt * (4 + speed * 1.8);
-  const sw = Math.sin(st.walk);
-  rig.legL.rotation.x = sw * 0.75 * amt;
-  rig.legR.rotation.x = -sw * 0.75 * amt;
-  rig.kneeL.rotation.x = (Math.max(0, sw) * 1.1 + 0.08) * amt;
-  rig.kneeR.rotation.x = (Math.max(0, -sw) * 1.1 + 0.08) * amt;
+/**
+ * Walk / run / carry animation for a builder. The stride eases in and out instead of snapping,
+ * knees bend as each leg swings through, the hips bob twice a stride and the shoulders twist
+ * against the legs.
+ */
+export function animateRig(rig: Rig, st: { walk: number; amt?: number }, speed: number, maxSpeed: number, holding: boolean, dt: number) {
+  st.amt = damp(st.amt ?? 0, Math.min(1, speed / maxSpeed), 6, dt);
+  const amt = st.amt;
+  st.walk += dt * (3.4 + speed * 1.45) * (0.35 + 0.65 * amt);
+  const sw = Math.sin(st.walk), cw = Math.cos(st.walk);
+  const ease = (v: number, to: number) => damp(v, to, 18, dt);
+  rig.legL.rotation.x = ease(rig.legL.rotation.x, sw * 0.58 * amt);
+  rig.legR.rotation.x = ease(rig.legR.rotation.x, -sw * 0.58 * amt);
+  // a knee folds while its leg swings forward, and straightens to take the weight
+  rig.kneeL.rotation.x = ease(rig.kneeL.rotation.x, (Math.max(0, cw) * 1.0 + 0.06) * amt);
+  rig.kneeR.rotation.x = ease(rig.kneeR.rotation.x, (Math.max(0, -cw) * 1.0 + 0.06) * amt);
   const hold = -1.2;
-  rig.armL.rotation.x = damp(rig.armL.rotation.x, holding ? hold : -sw * 0.6 * amt, 14, dt);
-  rig.armR.rotation.x = damp(rig.armR.rotation.x, holding ? hold : sw * 0.6 * amt, 14, dt);
-  rig.elbowL.rotation.x = damp(rig.elbowL.rotation.x, holding ? -0.55 : -0.25 - Math.max(0, -sw) * 0.4 * amt, 14, dt);
-  rig.elbowR.rotation.x = damp(rig.elbowR.rotation.x, holding ? -0.55 : -0.25 - Math.max(0, sw) * 0.4 * amt, 14, dt);
-  rig.armL.rotation.z = holding ? -0.1 : 0.06;
-  rig.armR.rotation.z = holding ? 0.1 : -0.06;
-  rig.body.position.y = -Math.abs(Math.sin(st.walk)) * 0.05 * amt + 0.03 * amt;
-  rig.body.rotation.x = damp(rig.body.rotation.x, amt * 0.1 - (holding ? 0.04 : 0), 8, dt);
-  rig.body.rotation.z = Math.sin(st.walk) * 0.03 * amt;
-  rig.head.rotation.x = -amt * 0.06;
+  rig.armL.rotation.x = damp(rig.armL.rotation.x, holding ? hold : -sw * 0.48 * amt, 12, dt);
+  rig.armR.rotation.x = damp(rig.armR.rotation.x, holding ? hold : sw * 0.48 * amt, 12, dt);
+  rig.elbowL.rotation.x = damp(rig.elbowL.rotation.x, holding ? -0.55 : -0.2 - Math.max(0, -sw) * 0.35 * amt, 12, dt);
+  rig.elbowR.rotation.x = damp(rig.elbowR.rotation.x, holding ? -0.55 : -0.2 - Math.max(0, sw) * 0.35 * amt, 12, dt);
+  rig.armL.rotation.z = damp(rig.armL.rotation.z, holding ? -0.1 : 0.07, 10, dt);
+  rig.armR.rotation.z = damp(rig.armR.rotation.z, holding ? 0.1 : -0.07, 10, dt);
+  rig.body.position.y = (Math.cos(st.walk * 2) * 0.022 - 0.012) * amt;
+  rig.body.rotation.x = damp(rig.body.rotation.x, amt * 0.08 - (holding ? 0.04 : 0), 8, dt);
+  rig.body.rotation.y = damp(rig.body.rotation.y, sw * 0.07 * amt, 12, dt);
+  rig.body.rotation.z = sw * 0.025 * amt;
+  rig.head.rotation.x = -amt * 0.05;
+  rig.head.rotation.y = -sw * 0.06 * amt;
 }
 
 /* ================================================================== zombies */

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rbox, mat } from './util';
 
-export type Kind = 'brick' | 'fire' | 'coin' | 'stone';
+export type Kind = 'brick' | 'fire' | 'coin' | 'stone' | 'iron';
 
 const coinGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.07, 18);
 const MATS: Record<Kind, THREE.Material> = {
@@ -9,10 +9,11 @@ const MATS: Record<Kind, THREE.Material> = {
   fire: mat(0xff8c1f, 0.4, 0, 0xff4a00, 0.9),
   coin: mat(0xffc83a, 0.28, 0.65, 0x6a4200, 0.35),
   stone: mat(0x9d9a92, 0.95),
+  iron: mat(0x6a4a3e, 0.45, 0.7),
 };
 
 export function itemMesh(k: Kind) {
-  const m = new THREE.Mesh(k === 'coin' ? coinGeo : k === 'stone' ? rbox(0.42, 0.32, 0.38, 0.09) : rbox(0.5, 0.24, 0.32, 0.05), MATS[k]);
+  const m = new THREE.Mesh(k === 'coin' ? coinGeo : k === 'stone' ? rbox(0.42, 0.32, 0.38, 0.09) : k === 'iron' ? rbox(0.3, 0.24, 0.28, 0.08) : rbox(0.5, 0.24, 0.32, 0.05), MATS[k]);
   m.castShadow = true;
   m.receiveShadow = true;
   return m;

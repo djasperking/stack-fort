@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { World, YARDS, YARD_NAMES, MINER_X, minerZ, type Section } from './world';
 import { Horde, ZKind, type Zed } from './horde';
 import { Input } from './input';
@@ -7,7 +8,7 @@ import { Hud } from './hud';
 import { Stack, itemMesh, pileLayout, coinLayout, type Kind } from './items';
 import { buildPress, buildFurnace, buildPad, buildWarnSign, buildGoalArrow } from './models';
 import { buildWeapon, boltMesh, cannonBall, arrowMesh, type WType, type WeaponModel } from './weapons';
-import { buildWorker, animateRig, HELPER, MINER, type Rig } from './characters';
+import { buildWorker, animateRig, HELPER, MINER, WOODCUTTER, type Rig } from './characters';
 import { canvasTex, roundRect, clamp, damp, dampAngle, easeOutBack, rand, mat, rbox } from './util';
 
 const V = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
@@ -30,6 +31,7 @@ interface Flyer {
 
 interface Shot {
   m: THREE.Object3D;
+  spear?: boolean;
   w: WType;
   th: Thrower;
   dmg: number;
@@ -70,9 +72,8 @@ class Belt {
     tex: THREE.Texture,
     public sink?: (k: Kind, m: THREE.Mesh) => boolean,
   ) {
-    const belt = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
-    const rail = mat(0x5bbcf0, 0.4);
-    const frame = mat(0x3a414c, 0.7);
+    const belt = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75 });
+    const steel = mat(0x5d636b, 0.45, 0.7), guard = mat(0xe0a21c, 0.5, 0.3), roller = mat(0xa9b0b8, 0.3, 0.85), foot = mat(0x33373d, 0.7, 0.5);
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       const len = a.distanceTo(b);
@@ -84,11 +85,13 @@ class Belt {
       seg.position.set(mid.x, 0, mid.z);
       seg.rotation.y = yaw;
       this.group.add(seg);
-      const base = new THREE.Mesh(rbox(0.74, 0.16, len + 0.74, 0.05), frame);
-      base.position.y = 0.08;
+      // steel bed
+      const base = new THREE.Mesh(rbox(0.66, 0.1, len + 0.66, 0.02), steel);
+      base.position.y = 0.09;
       base.receiveShadow = true;
       seg.add(base);
-      const g = new THREE.PlaneGeometry(0.58, len + 0.6);
+      // rubber belt
+      const g = new THREE.PlaneGeometry(0.56, len + 0.6);
       const uv = g.getAttribute('uv');
       for (let j = 0; j < uv.count; j++) uv.setY(j, uv.getY(j) * (len + 0.6) * 1.4);
       const top = new THREE.Mesh(g, belt);
@@ -97,12 +100,40 @@ class Belt {
       top.position.y = 0.165;
       top.receiveShadow = true;
       seg.add(top);
-      for (const s of [-1, 1]) {
-        const r = new THREE.Mesh(rbox(0.08, 0.1, len + 0.7, 0.03), rail);
-        r.position.set(s * 0.34, 0.21, 0);
-        seg.add(r);
+      // C-channel side frames with yellow guard lips
+      for (const sd of [-1, 1]) {
+        const ch = new THREE.Mesh(rbox(0.05, 0.2, len + 0.7, 0.01), steel);
+        ch.position.set(sd * 0.33, 0.12, 0);
+        ch.castShadow = true;
+        seg.add(ch);
+        const lip = new THREE.Mesh(rbox(0.09, 0.04, len + 0.7, 0.01), guard);
+        lip.position.set(sd * 0.33, 0.235, 0);
+        seg.add(lip);
       }
+      // roller axle ends along both frames, and feet under the frame
+      const ends: THREE.BufferGeometry[] = [], feet: THREE.BufferGeometry[] = [];
+      for (let d = -len / 2; d <= len / 2 + 1e-3; d += 0.5) {
+        for (const sd of [-1, 1]) ends.push(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 8).rotateZ(Math.PI / 2).translate(sd * 0.37, 0.14, d));
+      }
+      for (let d = -len / 2; d <= len / 2 + 1e-3; d += 1.5) {
+        for (const sd of [-1, 1]) feet.push(rbox(0.14, 0.05, 0.18, 0.01).translate(sd * 0.36, 0.025, d));
+      }
+      seg.add(new THREE.Mesh(mergeGeometries(ends)!, roller), new THREE.Mesh(mergeGeometries(feet)!, foot));
     }
+    // a drum at each end of the run, and a motor box at the start
+    for (const [p, q] of [[pts[0], pts[1]], [pts[pts.length - 1], pts[pts.length - 2]]] as const) {
+      const yaw = Math.atan2(p.x - q.x, p.z - q.z);
+      const dr = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.6, 14), roller);
+      dr.rotation.set(0, yaw, Math.PI / 2, 'YXZ');
+      dr.position.set(p.x + Math.sin(yaw) * 0.3, 0.12, p.z + Math.cos(yaw) * 0.3);
+      this.group.add(dr);
+    }
+    const yaw0 = Math.atan2(pts[1].x - pts[0].x, pts[1].z - pts[0].z);
+    const motor = new THREE.Mesh(rbox(0.26, 0.26, 0.34, 0.04), mat(0x2f6fd6, 0.5, 0.3));
+    motor.position.set(pts[0].x + Math.cos(yaw0) * 0.5, 0.15, pts[0].z - Math.sin(yaw0) * 0.5);
+    motor.rotation.y = yaw0;
+    motor.castShadow = true;
+    this.group.add(motor);
     this.group.visible = false;
   }
 
@@ -161,6 +192,9 @@ const WSPEC: Record<WType, { rate: number; range: number }> = {
   flamer: { rate: 0, range: 8.5 },
 };
 
+/** Coins for the next upgrade level, times the current level. */
+const UP_BASE: Record<WType, number> = { catapult: 60, archer: 50, ballista: 110, cannon: 150, flamer: 150 };
+
 /** A weapon on the fence line: takes bricks from its pad as ammo and fires into the horde. */
 class Thrower {
   model: WeaponModel;
@@ -174,6 +208,16 @@ class Thrower {
   fuel = 0;
   hot = false;
   firing = false;
+  /** upgrade level 1-5: harder hits, faster reload, longer reach */
+  lvl = 1;
+  up!: BuyPad;
+  badge: THREE.Sprite | null = null;
+  get range() {
+    return WSPEC[this.type].range + (this.lvl - 1) * (this.type === 'flamer' ? 0.8 : 2);
+  }
+  get power() {
+    return 1 + (this.lvl - 1) * 0.4;
+  }
   constructor(public id: string, public type: WType, public pos: THREE.Vector3, public padPos: THREE.Vector3, scene: THREE.Scene) {
     this.model = buildWeapon(type);
     this.model.group.position.copy(pos);
@@ -192,13 +236,15 @@ class Thrower {
     if (this.type === 'flamer') return this.flame(dt, game);
     const free = this.type === 'archer';
     if (this.cool > 0 || (!free && this.pile.count === 0)) return;
-    const t = game.horde.pickTarget(this.pos.x, this.pos.z, WSPEC[this.type].range);
+    const t = game.horde.pickTarget(this.pos.x, this.pos.z, this.range);
     if (!t) return;
     const e = free ? { k: 'brick' as Kind, m: null } : this.pile.pop();
     if (!e) return;
     this.aim = Math.atan2(-(t.x - this.pos.x), -(t.z - this.pos.z));
     this.swing = 1;
-    this.cool = WSPEC[this.type].rate * game.reloadK;
+    this.cool = WSPEC[this.type].rate * game.reloadK * (1 - (this.lvl - 1) * 0.1);
+    // archers shoot slowly with plain arrows when the spears run out
+    if (free && game.spears <= 0) this.cool *= 1.7;
     game.launch(e.k, e.m, this, t);
   }
 
@@ -211,7 +257,7 @@ class Thrower {
         this.hot = e.k === 'fire';
       }
     }
-    const t = this.fuel > 0 ? game.horde.pickTarget(this.pos.x, this.pos.z, WSPEC.flamer.range) : null;
+    const t = this.fuel > 0 ? game.horde.pickTarget(this.pos.x, this.pos.z, this.range) : null;
     this.firing = !!t;
     if (!t) return;
     this.aim = Math.atan2(-(t.x - this.pos.x), -(t.z - this.pos.z));
@@ -369,6 +415,8 @@ class BuyPad {
   private shownLeft = -1;
   private fill: THREE.Mesh;
   done = false;
+  /** iron that must be in stock before coins are accepted */
+  needIron = 0;
   constructor(public id: string, public title: string, public cost: number, public pos: THREE.Vector3, scene: THREE.Scene) {
     this.tex = canvasTex(256, 256, () => undefined);
     this.canvas = this.tex.image as HTMLCanvasElement;
@@ -500,13 +548,22 @@ export class Game {
   walk = 0;
   invuln = 0;
 
-  wallet = 0;
+  wallet = 25;
   stats = { delivered: 0, collected: 0, baked: 0, kills: 0 };
   private fenceRefreshT = 0;
   helpers: Helper[];
   helperSpeed = 3.4;
   /** stone in the fort's store, waiting for the presses */
   stone = 40;
+  /** iron ore from the quarry: needed for the higher weapon upgrades */
+  iron = 0;
+  /** logs from the lumber camp, and spears made from them for the archers */
+  wood = 0;
+  spears = 0;
+  private stoneUse = 0;
+  lumberOn = false;
+  private sawT = 0;
+  cutters: { rig: Rig; x: number; z: number; tree: number; t: number; hits: number; active: boolean; st: { walk: number; amt?: number } }[] = [];
   /** stone still in the ground at the quarry */
   reserve = 10000;
   quarryOn = false;
@@ -595,12 +652,19 @@ export class Game {
     this.carry = new Stack(this.rig.carry, 12, (i, out) => out.set(this.sway * i * i * 0.0035, i * 0.25 + 0.12, -Math.abs(this.sway) * i * i * 0.002));
 
     this.beltTex = canvasTex(64, 64, (c) => {
-      c.fillStyle = '#2b3038';
+      // worn black rubber with a raised cleat across it
+      c.fillStyle = '#26282c';
       c.fillRect(0, 0, 64, 64);
-      c.fillStyle = '#3f4652';
-      c.fillRect(0, 0, 64, 20);
-      c.fillStyle = '#5bbcf0';
-      c.fillRect(28, 26, 8, 8);
+      for (let i = 0; i < 160; i++) {
+        c.fillStyle = Math.random() < 0.5 ? '#2e3136' : '#1f2124';
+        c.fillRect(Math.random() * 64, Math.random() * 64, 2, 1);
+      }
+      c.fillStyle = '#3a3d43';
+      c.fillRect(0, 26, 64, 9);
+      c.fillStyle = '#4a4e55';
+      c.fillRect(0, 26, 64, 2);
+      c.fillStyle = '#17181a';
+      c.fillRect(0, 35, 64, 2);
     });
     this.beltTex.wrapS = this.beltTex.wrapT = THREE.RepeatWrapping;
 
@@ -615,6 +679,11 @@ export class Game {
     const t5 = W('t5', 'cannon', 29.5), t6 = W('t6', 'ballista', 36.5), t7 = W('t7', 'flamer', 45.5), t8 = W('t8', 'cannon', 52.5);
     const A = (id: string, x: number) => new Thrower(id, 'archer', V(x, -11.0), V(x, -9), s);
     this.throwers = [t1, t2, t3, t4, t5, t6, t7, t8, A('a1', -7.6), A('a2', 0), A('a3', 11), A('a4', 23.6), A('a5', 33), A('a6', 49)];
+    for (const t of this.throwers) {
+      const at = t.type === 'archer' ? V(t.pos.x, -6.9) : V(t.pos.x + 2, -8.3);
+      t.up = new BuyPad('up-' + t.id, 'UPGRADE', 1, at, s);
+      this.priceUp(t);
+    }
     this.furnace = new Furnace(V(19.4, 2.6), V(16.75, 2.6), V(22.2, 2.6), s);
     const p1 = this.press, f = this.furnace, tx = this.beltTex;
     this.belts = [
@@ -662,6 +731,24 @@ export class Game {
       s.add(rig.root);
       return { rig, x, z, active: false, t: Math.random(), hits: 0 };
     });
+    this.cutters = [V(16.6, 8), V(16.6, 9.8), V(16.6, 11.6)].map((p) => {
+      const rig = buildWorker(WOODCUTTER);
+      // axe in the right hand
+      const axe = new THREE.Group();
+      axe.position.set(0, -0.29, 0);
+      rig.elbowR.add(axe);
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.8, 8), mat(0x8a5a32, 0.8));
+      handle.rotation.x = Math.PI / 2;
+      handle.position.z = 0.3;
+      const blade = new THREE.Mesh(rbox(0.04, 0.24, 0.2, 0.015), mat(0x8e959e, 0.3, 0.8));
+      blade.position.set(0, -0.08, 0.64);
+      axe.add(handle, blade);
+      rig.root.traverse((o) => ((o as THREE.Mesh).castShadow = true));
+      rig.root.visible = false;
+      rig.root.position.copy(p);
+      s.add(rig.root);
+      return { rig, x: p.x, z: p.z, tree: -1, t: 0, hits: 0, active: false, st: { walk: 0 } };
+    });
     this.dig = new BuyPad('dig', 'DIG DEEPER', 200, V(6.6, 7.9), s);
     this.coinPads = [0, 17, 33, 49].map((x) => new CoinPad(V(x, -9.4), s));
     this.repair = new BuyPad('repair', 'REPAIR', 15, V(0, -5.6), s);
@@ -687,9 +774,8 @@ export class Game {
     for (let i = 0; i < 26; i++) this.horde.spawn(ZKind.Walker, true, true);
     this.wave = 1;
     this.inWave = true;
-    this.waveSize = 31;
+    this.waveSize = 30;
     this.waveLeft = 4;
-    this.spawnBoss(60, true);
 
     this.load();
     this.resize();
@@ -719,13 +805,17 @@ export class Game {
       { id: 'load', text: 'Load the catapult with bricks', target: () => t1.padPos, done: () => this.stats.delivered > 0 },
       { id: 'cash', text: 'Collect the coins from the horde', target: () => this.coinPads[0].pos, done: () => this.stats.collected > 0 },
       {
-        id: 'quarry', title: 'QUARRY', cost: 30, at: V(0, 10.2), text: 'Go out the south gate and buy the quarry',
+        id: 'quarry', title: 'QUARRY', cost: 15, at: V(0, 10.2), text: 'Go out the south gate and buy the quarry',
         unlock: (i) => this.openQuarry(i),
       },
       { id: 'b1', title: 'CONVEYOR', cost: 20, at: V(-3.4, -4.2), text: 'Buy a conveyor to feed the catapult', unlock: reveal(b1) },
       miner('miner2', 1, 40, -3.3, 10.2),
       { id: 't2', title: 'CATAPULT', cost: 40, at: t2.padPos, text: 'Build a second catapult', unlock: reveal(t2) },
       archer('archer1', a1, 50, 'Build an archer tower: arrows, no bricks needed'),
+      {
+        id: 'lumber', title: 'LUMBER CAMP', cost: 60, at: V(7.9, 8.6), text: 'Buy the lumber camp: spears for the archers',
+        unlock: (i) => this.openLumber(i),
+      },
       { id: 'b2', title: 'CONVEYOR', cost: 60, at: V(1.5, 0.4), text: 'Conveyor to the new catapult', unlock: reveal(b2) },
       { id: 'helper', title: 'HIRE HELPER', cost: 70, at: V(-1.5, 4.0), text: 'Hire a helper to carry bricks', unlock: (i) => this.hire(0, i) },
       { id: 'arms', title: 'STRONG ARMS', cost: 60, at: V(4.5, 3.4), text: 'Carry twice as many bricks', unlock: () => (this.carry.cap = 24) },
@@ -742,6 +832,7 @@ export class Game {
       { id: 'bake', text: 'Carry bricks into the furnace', target: () => this.furnace.inPos, done: () => this.stats.baked > 0 },
       { id: 't3', title: 'CATAPULT', cost: 100, at: t3.padPos, text: 'Build a catapult in the new yard', unlock: reveal(t3) },
       miner('miner4', 3, 120, -6.6, 10.2),
+      { id: 'cutter2', title: 'WOODCUTTER', cost: 110, at: V(14, 10.6), text: 'Hire a second woodcutter', unlock: (i) => this.hireCutter(1, i) },
       archer('archer3', a3, 120),
       { id: 'helper2', title: 'HIRE HELPER', cost: 140, at: V(12.2, 3.8), text: 'Hire a second helper', unlock: (i) => this.hire(1, i) },
       { id: 'b3', title: 'FIRE BELT', cost: 90, at: V(16.3, -4.6), text: 'Conveyor from the furnace', unlock: reveal(b3) },
@@ -774,6 +865,7 @@ export class Game {
       { id: 't5', title: 'CANNON', cost: 240, at: t5.padPos, text: 'Build a cannon: huge blasts', unlock: reveal(t5) },
       { id: 'b5', title: 'CONVEYOR', cost: 150, at: V(30.2, -4.5), text: 'Conveyor to the cannon', unlock: reveal(b5) },
       miner('miner5', 4, 200, -3.3, 7.9),
+      { id: 'cutter3', title: 'WOODCUTTER', cost: 190, at: V(14, 8.2), text: 'Hire a third woodcutter', unlock: (i) => this.hireCutter(2, i) },
       { id: 't6', title: 'BALLISTA', cost: 220, at: t6.padPos, text: 'Build a second ballista', unlock: reveal(t6) },
       { id: 'b6', title: 'CONVEYOR', cost: 180, at: V(33, -4.2), text: 'Conveyor to the ballista', unlock: reveal(b6) },
       { id: 'helper3', title: 'HIRE HELPER', cost: 200, at: V(32.2, 3.8), text: 'Hire a helper for the Stone Yard', unlock: (i) => this.hire(2, i) },
@@ -940,6 +1032,144 @@ export class Game {
     }
   }
 
+  private openLumber(instant: boolean) {
+    this.lumberOn = true;
+    this.world.lumber.visible = true;
+    this.hireCutter(0, instant);
+    if (!instant) {
+      this.popIn(this.world.lumber);
+      this.hud.showBanner('LUMBER CAMP!', 'Logs become spears: archers hit animals three times harder', 3.2);
+    }
+  }
+
+  private hireCutter(i: number, instant: boolean) {
+    const c = this.cutters[i];
+    c.active = true;
+    c.rig.root.visible = true;
+    if (!instant) {
+      this.popIn(c.rig.root);
+      this.hud.showBanner('WOODCUTTER HIRED!', 'More logs for spears');
+      this.fx.emit(V(c.x, c.z, 1), 0xb8322a, 20, 4, 0.8, 1.2, -10, 5);
+    }
+  }
+
+  /** Woodcutters walk to a standing tree, chop it down, and the log goes to the sawmill. */
+  private updateLumber(dt: number) {
+    const W = this.world;
+    // trees: shake when hit, topple when felled, grow back later
+    for (const tr of W.grove) {
+      if (tr.shake > 0) {
+        tr.shake = Math.max(0, tr.shake - dt);
+        tr.g.rotation.x = Math.sin(tr.shake * 60) * tr.shake * 0.15;
+      }
+      if (tr.fall > 0) {
+        tr.fall += dt;
+        const k = Math.min(1, tr.fall / 1.3);
+        tr.g.rotation.z = k * k * 1.5;
+        if (tr.fall > 2.6) {
+          tr.fall = 0;
+          tr.g.visible = false;
+          tr.regrow = 50;
+        }
+      } else if (tr.regrow > 0) {
+        tr.regrow -= dt;
+        if (tr.regrow <= 0) {
+          tr.g.visible = true;
+          tr.g.rotation.set(0, 0, 0);
+          tr.g.scale.setScalar(0.2);
+        }
+      } else if (!tr.up && tr.g.visible) {
+        const s = Math.min(1, tr.g.scale.x + dt * 0.12);
+        tr.g.scale.setScalar(s);
+        if (s >= 1) {
+          tr.up = true;
+          tr.hp = 5;
+        }
+      }
+    }
+    if (!this.lumberOn) return;
+    for (const c of this.cutters) {
+      if (!c.active) continue;
+      const r = c.rig;
+      let tr = W.grove[c.tree];
+      if (!tr || !tr.up) {
+        if (tr) tr.claimed = false;
+        let best = -1, bd = 1e9;
+        W.grove.forEach((q, i) => {
+          if (!q.up || q.claimed) return;
+          const d = Math.hypot(q.x - c.x, q.z - c.z);
+          if (d < bd) {
+            bd = d;
+            best = i;
+          }
+        });
+        c.tree = best;
+        tr = W.grove[best];
+        if (tr) tr.claimed = true;
+      }
+      if (!tr) {
+        animateRig(r, c.st, 0, 2, false, dt);
+        continue;
+      }
+      const sx = tr.x - 1.05, sz = tr.z + 0.45;
+      const dx = sx - c.x, dz = sz - c.z, d = Math.hypot(dx, dz);
+      if (d > 0.08) {
+        const step = Math.min(d, 1.7 * dt);
+        c.x += (dx / d) * step;
+        c.z += (dz / d) * step;
+        r.root.position.set(c.x, 0, c.z);
+        r.root.rotation.y = dampAngle(r.root.rotation.y, Math.atan2(dx, dz), 8, dt);
+        animateRig(r, c.st, 1.7, 2, false, dt);
+        r.armR.rotation.x = -0.4;
+        continue;
+      }
+      animateRig(r, c.st, 0, 2, false, dt);
+      r.root.rotation.y = dampAngle(r.root.rotation.y, Math.atan2(tr.x - c.x, tr.z - c.z), 8, dt);
+      c.t += dt * 0.6;
+      const ph = c.t % 1;
+      // wind up over the shoulder, swing hard into the trunk
+      r.armR.rotation.x = ph < 0.55 ? -0.4 - (ph / 0.55) * 2.3 : ph < 0.68 ? -2.7 + ((ph - 0.55) / 0.13) * 2.4 : -0.3 - (1 - ph) * 0.3;
+      r.armR.rotation.z = -0.5;
+      r.armL.rotation.x = r.armR.rotation.x * 0.8;
+      r.body.rotation.y = ph > 0.55 && ph < 0.8 ? -0.35 : 0.2;
+      const hits = Math.floor(c.t - 0.68);
+      if (hits > c.hits) {
+        c.hits = hits;
+        tr.hp--;
+        tr.shake = 0.3;
+        this.fx.emit(V(tr.x, tr.z - 0.25, 0.6), 0xd8b07a, 5, 2.5, 0.5, 0.9, -14, 3);
+        if (this.running && Math.hypot(this.pos.x - c.x, this.pos.z - c.z) < 10) this.sfx.chip();
+        if (tr.hp <= 0) {
+          tr.up = false;
+          tr.claimed = false;
+          tr.fall = 0.001;
+          // the log rolls off to the sawmill
+          const log = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.2, 10), mat(0x7b5232, 0.9));
+          log.rotation.x = Math.PI / 2;
+          log.position.set(tr.x, 0.4, tr.z);
+          this.scene.add(log);
+          this.fly(log, () => V(W.lumber.position.x - 2.1, W.lumber.position.z, 0.4), 1.1, 1.8, () => {
+            log.removeFromParent();
+            this.wood++;
+          }, 1.2);
+        }
+      }
+    }
+    // the sawmill turns each log into four spears
+    W.setLogs(this.wood);
+    const working = this.wood > 0 && this.spears < 400;
+    if (working) {
+      this.sawT += dt;
+      W.saw.rotation.x += dt * 30;
+      if (this.sawT > 2.4) {
+        this.sawT = 0;
+        this.wood--;
+        this.spears += 4;
+        this.fx.emit(V(W.lumber.position.x, W.lumber.position.z, 0.9), 0xe8c890, 8, 3, 0.5, 0.8, -12, 3);
+      }
+    }
+  }
+
   private hireMiner(i: number, instant: boolean) {
     const m = this.miners[i];
     m.active = true;
@@ -974,6 +1204,18 @@ export class Game {
         this.reserve--;
         this.fx.emit(V(m.x, m.z + 1.1, 0.5), 0xb9b0a1, 4, 2.5, 0.5, 1, -14, 3);
         if (this.running && Math.hypot(this.pos.x - m.x, this.pos.z - m.z) < 9) this.sfx.chip();
+        if (Math.random() < 0.08) {
+          // a lump of iron ore: goes to the ore pile by the board
+          const ore = itemMesh('iron');
+          ore.position.set(m.x, 0.9, m.z + 0.5);
+          this.scene.add(ore);
+          this.fly(ore, () => V(-8.4, 8.6, 0.3), 0.6, 1.6, () => {
+            ore.removeFromParent();
+            this.iron++;
+            this.fx.emit(V(-8.4, 8.6, 0.4), 0xd9773a, 4, 2, 0.4, 0.8, -10, 2);
+          });
+          continue;
+        }
         const st = itemMesh('stone');
         st.position.set(m.x, 0.9, m.z + 0.5);
         this.scene.add(st);
@@ -1040,17 +1282,21 @@ export class Game {
   }
 
   launch(k: Kind, m: THREE.Mesh | null, th: Thrower, t: Zed) {
-    const fire = k === 'fire', P = this.powerK;
+    const fire = k === 'fire', P = this.powerK * th.power;
+    let spear = false;
     const aimer = th.model.turret ?? th.model.group;
     aimer.updateWorldMatrix(true, true);
     const from = aimer.localToWorld(th.model.muzzle.clone());
     const dist = Math.hypot(t.x - th.pos.x, t.z - th.pos.z);
     let proj: THREE.Object3D = m!, dur: number, h: number, dmg: number, r: number;
     if (th.type === 'archer') {
+      spear = this.spears > 0;
+      if (spear) this.spears--;
       proj = arrowMesh();
+      if (spear) proj.scale.set(1.5, 1.5, 1.7);
       dur = 0.22 + dist * 0.016;
       h = 0.8 + dist * 0.05;
-      dmg = P;
+      dmg = (spear ? 2.5 : 1) * P;
       r = 0.4;
       this.scene.add(proj);
       this.sfx.twang();
@@ -1090,7 +1336,7 @@ export class Game {
     to.z = Math.min(to.z, t.inside ? 9 : this.horde.fenceZ - 0.3);
     proj.position.copy(from);
     t.incoming += dmg;
-    this.shots.push({ m: proj, from, to, t: 0, dur, h, k, target: t, w: th.type, th, dmg, r });
+    this.shots.push({ m: proj, from, to, t: 0, dur, h, k, target: t, w: th.type, th, dmg, r, spear });
   }
 
   private impact(s: Shot) {
@@ -1100,10 +1346,10 @@ export class Game {
     if (s.w === 'ballista') {
       // the bolt carries on through everything in its path
       const dx = s.to.x - s.th.pos.x, dz = s.to.z - s.th.pos.z, d = Math.hypot(dx, dz) || 1;
-      dead = this.horde.hitLine(s.th.pos.x, s.th.pos.z, s.to.x + (dx / d) * 3.5, s.to.z + (dz / d) * 3.5, 0.4, s.dmg);
+      dead = this.horde.hitLine(s.th.pos.x, s.th.pos.z, s.to.x + (dx / d) * 3.5, s.to.z + (dz / d) * 3.5, 0.4, s.dmg, this.vs(s.w, s.k, false));
       this.fx.emit(s.to, 0x9b6b3d, 5, 2.5, 0.5, 0.8, -14, 3);
     } else {
-      dead = this.horde.hitAt(s.to.x, s.to.z, s.r, s.dmg);
+      dead = this.horde.hitAt(s.to.x, s.to.z, s.r, s.dmg, this.vs(s.w, s.k, !!s.spear));
       if (s.w === 'cannon') {
         this.fx.emit(s.to, 0xffa21a, 16, 6, 0.35, 1.8, -4, 4);
         this.fx.emit(s.to, 0x8a6b4a, 22, 5, 0.9, 1.4, -14, 7);
@@ -1121,10 +1367,28 @@ export class Game {
     for (const z of dead) this.dropCoins(z);
   }
 
+  /**
+   * What works on what: spears tear into animals, fire burns the walking dead, and bosses and
+   * bears shrug off light weapons (only cannons and ballistas hit them at full strength).
+   */
+  private vs(w: WType, k: Kind, spear: boolean) {
+    return (q: Zed) => {
+      const beast = q.kind >= ZKind.Dog;
+      let m = 1;
+      if (spear && beast) m *= 3;
+      if (k === 'fire' && !beast) m *= 1.4;
+      if (q.boss || q.kind === ZKind.Bear) {
+        const heavy = w === 'cannon' || w === 'ballista' || (spear && q.kind === ZKind.Bear);
+        if (!heavy) m *= Math.max(0.35, 1 - this.wave * 0.07);
+      }
+      return m;
+    };
+  }
+
   /** Flamethrower: burns everything in a cone in front of it. */
   spray(th: Thrower, dt: number) {
     const fx = -Math.sin(th.aim), fz = -Math.cos(th.aim);
-    const dead = this.horde.hitCone(th.pos.x, th.pos.z, fx, fz, WSPEC.flamer.range, 0.93, (th.hot ? 5 : 3.2) * this.powerK * dt);
+    const dead = this.horde.hitCone(th.pos.x, th.pos.z, fx, fz, th.range, 0.93, (th.hot ? 5 : 3.2) * this.powerK * th.power * dt, this.vs('flamer', th.hot ? 'fire' : 'brick', false));
     for (const z of dead) this.dropCoins(z);
     th.model.group.updateWorldMatrix(true, true);
     const from = th.model.group.localToWorld(th.model.muzzle.clone());
@@ -1194,8 +1458,8 @@ export class Game {
   private collide(p = this.pos) {
     if (p.z > 6.05) {
       // out in the quarry
-      p.x = clamp(p.x, -9.4, 9.4);
-      p.z = clamp(p.z, 6.05, 12.3);
+      p.x = clamp(p.x, -9.4, this.lumberOn ? 16.6 : 9.4);
+      p.z = clamp(p.z, 6.05, p.x > 10 ? 12.2 : 12.3);
       if (p.z < 6.7 && Math.abs(p.x) > 1.5) p.z = 6.7;
     } else {
       p.x = clamp(p.x, -8.55, this.yardMaxX());
@@ -1205,6 +1469,7 @@ export class Game {
     const solids: [THREE.Vector3, number][] = [];
     for (const pr of this.presses) if (pr.active) solids.push([pr.pos, 1.45]);
     if (this.furnace.active) solids.push([this.furnace.pos, 1.5]);
+    if (this.lumberOn) solids.push([this.world.lumber.position, 1.5]);
     for (const t of this.throwers) if (t.active) solids.push([t.pos, t.type === 'archer' ? 0.85 : 1.1]);
     for (const [c, r] of solids) {
       const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz);
@@ -1402,8 +1667,9 @@ export class Game {
     const pads: BuyPad[] = this.quests.filter((q) => q.pad?.group.visible).map((q) => q.pad!);
     if (this.repair.group.visible) pads.push(this.repair);
     if (this.dig.group.visible) pads.push(this.dig);
+    for (const t of this.throwers) if (t.up.group.visible) pads.push(t.up);
     for (const bp of pads) {
-      if (bp.done || !near(p, bp.pos, 1.0) || this.wallet < 1) continue;
+      if (bp.done || !near(p, bp.pos, 1.0) || this.wallet < 1 || bp.needIron > this.iron) continue;
       const chunk = Math.min(Math.floor(this.wallet), bp.left, Math.max(1, Math.ceil(bp.cost / 25)));
       this.wallet -= chunk;
       bp.paid += chunk;
@@ -1420,9 +1686,83 @@ export class Game {
     }
   }
 
+  /* ---------------------------------------------------------------- weapon upgrades */
+
+  private priceUp(t: Thrower) {
+    const next = t.lvl + 1;
+    t.up.cost = UP_BASE[t.type] * t.lvl;
+    t.up.needIron = [0, 0, 0, 8, 20, 40][next] ?? 0;
+    t.up.paid = 0;
+    t.up.done = false;
+    this.titleUp(t);
+    t.up.draw(true);
+  }
+
+  private titleUp(t: Thrower) {
+    const bp = t.up, next = t.lvl + 1;
+    const title = bp.needIron > this.iron ? `LV${next}: NEED ${bp.needIron} IRON` : bp.needIron ? `LV${next} +${bp.needIron} IRON` : `UPGRADE LV${next}`;
+    if (title !== bp.title) {
+      bp.title = title;
+      bp.draw(true);
+    }
+  }
+
+  /** The upgrade tile of a built weapon shows when you walk up to it. */
+  private updateUpPads() {
+    for (const t of this.throwers) {
+      const bp = t.up;
+      const close = this.running && t.active && t.lvl < 5 && this.qi >= 3 && Math.hypot(this.pos.x - t.pos.x, this.pos.z - t.pos.z) < 7;
+      const clash = this.quests.some((q) => q.pad?.group.visible && q.pad.pos.distanceTo(bp.pos) < 2.1) || (this.repair.group.visible && this.repair.pos.distanceTo(bp.pos) < 2.1);
+      const vis = close && !clash && !bp.done;
+      if (vis && !bp.group.visible) this.popIn(bp.group);
+      bp.group.visible = vis;
+      if (vis) this.titleUp(t);
+    }
+  }
+
+  private upgradeWeapon(t: Thrower, instant: boolean) {
+    if (!instant) this.iron = Math.max(0, this.iron - t.up.needIron);
+    t.lvl++;
+    t.model.group.scale.setScalar(1 + (t.lvl - 1) * 0.05);
+    // a level badge above the weapon
+    if (!t.badge) {
+      t.badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTex(128, 48, () => undefined), depthTest: false }));
+      t.badge.scale.set(1.5, 0.56, 1);
+      t.badge.renderOrder = 12;
+      t.badge.position.set(t.pos.x, t.type === 'archer' ? 5.2 : 3.4, t.pos.z);
+      this.scene.add(t.badge);
+    }
+    const tex = t.badge.material.map as THREE.CanvasTexture;
+    const c = (tex.image as HTMLCanvasElement).getContext('2d')!;
+    c.clearRect(0, 0, 128, 48);
+    c.fillStyle = 'rgba(30, 24, 16, 0.8)';
+    roundRect(c, 4, 4, 120, 40, 18);
+    c.fill();
+    c.fillStyle = '#ffd34a';
+    c.font = '900 26px system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('\u2605'.repeat(t.lvl - 1) + ' ' + t.lvl, 64, 26);
+    tex.needsUpdate = true;
+    if (t.lvl < 5) this.priceUp(t);
+    else t.up.group.visible = false;
+    if (!instant) {
+      const name = { catapult: 'CATAPULT', ballista: 'BALLISTA', cannon: 'CANNON', flamer: 'FLAMETHROWER', archer: 'ARCHERS' }[t.type];
+      this.hud.showBanner(`${name} LEVEL ${t.lvl}`, 'Hits harder, fires faster, reaches further', 2.2);
+      this.fx.emit(t.pos.clone().setY(1.5), 0xffd34a, 30, 5, 0.9, 1.2, -10, 6);
+      this.sfx.build();
+      this.save();
+    }
+  }
+
   private buy(bp: BuyPad) {
     this.fx.emit(bp.pos.clone().setY(0.3), 0xffd34a, 30, 5, 0.9, 1.2, -12, 6);
     bp.group.visible = false;
+    const up = this.throwers.find((t) => t.up === bp);
+    if (up) {
+      this.upgradeWeapon(up, false);
+      return;
+    }
     if (bp === this.repair) {
       this.fixFence();
       return;
@@ -1460,7 +1800,19 @@ export class Game {
           this.fx.emit(V(rand(sec.x0, sec.x1), h.fenceZ + 0.2, 0.8), 0xb8723d, 2, 2.5, 0.6, 0.9, -12, 3);
           this.sfx.creak();
         }
-      } else if (p < 10) sec.hp += 3 * dt;
+      } else if (p < 10 && sec.hp < sec.max) {
+        // stone from the quarry patches the logs; without it they barely recover
+        const fast = this.stone >= 1;
+        const add = (fast ? 6 : 0.8) * dt;
+        sec.hp += add;
+        if (fast) {
+          this.stoneUse += add / 12;
+          if (this.stoneUse >= 1) {
+            this.stoneUse -= 1;
+            this.stone--;
+          }
+        }
+      }
       sec.hp = clamp(sec.hp, 0, sec.max);
       if (Math.abs(sec.hp - before) > 1e-4) changed = true;
       if (sec.hp <= 0 && !f.broken) this.breakSection(sec);
@@ -1498,7 +1850,9 @@ export class Game {
     this.horde.breach = null;
     this.repair.group.visible = false;
     f.refresh();
-    this.hud.showBanner('FENCE REPAIRED', '', 1.8);
+    const used = Math.min(25, Math.floor(this.stone));
+    this.stone -= used;
+    this.hud.showBanner('FENCE REPAIRED', used ? `${used} stone used` : '', 1.8);
   }
 
   /** Weakest section, as a percentage. */
@@ -1581,7 +1935,7 @@ export class Game {
       const [n, brutes, giants] = [[60, 5, 0], [120, 16, 1], [170, 24, 2], [230, 34, 4]][lvl - 1];
       for (let i = 0; i < brutes; i++) this.spawnFoe(ZKind.Brute);
       for (let i = 0; i < lvl * 3; i++) this.spawnFoe(ZKind.Bear);
-      for (let i = 0; i < giants; i++) this.spawnBoss(260 + lvl * 140, i === 0);
+      for (let i = 0; i < giants; i++) this.spawnBoss(250 + lvl * 300, i === 0);
       this.waveLeft = n;
       this.waveSize = n + brutes + giants + lvl * 3;
       this.hud.showBanner(lvl === 4 ? 'THE GIANT HORDE!' : `LEVEL ${lvl} HORDE!`, 'Hold the fence', 3);
@@ -1589,11 +1943,12 @@ export class Game {
       const open = this.world.open;
       this.waveLeft = Math.min(220, 18 + this.wave * 7 + (open - 1) * 22);
       this.waveSize = this.waveLeft;
-      // every wave has its boss, and from wave 4 bears come too
-      this.spawnBoss(60 + this.wave * 30 + (open - 1) * 40, true);
+      // from wave 2 every wave has its boss, and from wave 4 bears come too
+      const boss = this.wave >= 2 ? 1 : 0;
+      if (boss) this.spawnBoss(40 + this.wave * 40 + (open - 1) * 60, true);
       const bears = this.wave >= 4 ? Math.min(10, Math.floor((this.wave - 2) / 2)) : 0;
       for (let i = 0; i < bears; i++) this.spawnFoe(ZKind.Bear);
-      this.waveSize += 1 + bears;
+      this.waveSize += boss + bears;
       this.hud.showBanner(`WAVE ${this.wave}`, 'Here they come!', 2);
     }
     this.sfx.alarm();
@@ -1640,10 +1995,12 @@ export class Game {
     this.world.update(dt);
     if (this.furnace.active) this.furnace.update(dt, this);
     for (const b of this.belts) if (b.active) b.update(dt, this);
-    this.beltTex.offset.y -= dt * 1.9;
+    this.beltTex.offset.y -= dt * 5.2 * 1.4;
     for (const t of this.throwers) if (t.active) t.update(dt, this);
     this.updateHelpers(dt);
     this.updateMiners(dt);
+    this.updateLumber(dt);
+    this.updateUpPads();
     if (this.qbelt.active) this.qbelt.update(dt, this);
     this.updateShots(dt);
     this.updateFlyers(dt);
@@ -1785,6 +2142,7 @@ export class Game {
       }
     }
     h.setStone(this.stone, this.quarryOn ? this.reserve : null);
+    h.setStock(this.iron, this.spears);
     const b = this.bossZ;
     if (b && (b.dying || !this.horde.list.includes(b))) this.bossZ = null;
     h.setBoss(this.bossZ ? this.bossZ.hp / this.bossZ.maxHp : null);
@@ -1850,12 +2208,13 @@ export class Game {
       JSON.stringify({
         v: 2, done: [...this.doneIds], wallet: Math.floor(this.wallet), kills: this.stats.kills,
         stone: this.stone, reserve: this.reserve, dig: this.digTier, wave: this.wave,
+        iron: this.iron, wood: this.wood, spears: this.spears, lv: this.throwers.map((t) => t.lvl),
       }),
     );
   }
 
   private load() {
-    let s: { v: number; qi?: number; done?: string[]; wallet: number; kills: number; stone?: number; reserve?: number; dig?: number; wave?: number } | null = null;
+    let s: { v: number; qi?: number; done?: string[]; wallet: number; kills: number; stone?: number; reserve?: number; dig?: number; wave?: number; iron?: number; wood?: number; spears?: number; lv?: number[] } | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
     } catch {
@@ -1871,11 +2230,20 @@ export class Game {
     if (done.has('load')) this.stats.delivered = 1;
     if (done.has('cash')) this.stats.collected = 1;
     this.wallet = s.wallet ?? 0;
+    // nobody gets stuck short of the quarry
+    if (!done.has('quarry')) this.wallet = Math.max(this.wallet, 15);
     this.stats.kills = s.kills ?? 0;
     this.stone = s.stone ?? 80;
     this.reserve = s.reserve ?? 10000;
     this.digTier = s.dig ?? 0;
     this.wave = s.wave ?? this.wave;
+    this.iron = s.iron ?? 0;
+    this.wood = s.wood ?? 0;
+    this.spears = s.spears ?? 0;
+    (s.lv ?? []).forEach((n, i) => {
+      const t = this.throwers[i];
+      while (t && t.lvl < Math.min(5, n)) this.upgradeWeapon(t, true);
+    });
     if (this.quest.id === 'end') {
       // the game was won: no more waves
       this.inWave = false;

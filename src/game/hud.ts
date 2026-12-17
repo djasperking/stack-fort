@@ -15,6 +15,8 @@ export class Hud {
   private qFill = $('q-fill');
   private quest = $('quest');
   private fence = $('fence');
+  private stockN = $('stock-n');
+  private stockKey = '';
   private waveBox = $('wave');
   private waveT = $('wave-t');
   private waveS = $('wave-s');
@@ -63,6 +65,13 @@ export class Hud {
     this.stoneKey = key;
     this.stoneN.textContent = String(stock);
     this.reserveN.textContent = r;
+  }
+
+  setStock(iron: number, spears: number) {
+    const key = `${iron}|${spears}`;
+    if (key === this.stockKey) return;
+    this.stockKey = key;
+    this.stockN.textContent = `iron ${iron} \u00b7 spears ${spears}`;
   }
 
   setLevel(text: string) {

@@ -432,7 +432,7 @@ body.playing #hud {
 
 #boss {
   position: absolute;
-  top: calc(max(12px, env(safe-area-inset-top)) + 94px);
+  top: calc(max(12px, env(safe-area-inset-top)) + 118px);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -501,4 +501,16 @@ body.playing #hud {
 #wave.urgent b {
   color: #ff5a4a;
   animation: throb 0.5s infinite alternate;
+}
+
+#stock {
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 88px);
+  right: max(12px, env(safe-area-inset-right));
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(24, 28, 36, 0.62);
+  color: #f3d9b8;
+  font: 700 11px/1 system-ui, sans-serif;
+  pointer-events: none;
 }

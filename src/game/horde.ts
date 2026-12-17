@@ -42,7 +42,7 @@ const MAXB = 40;
 const BEAST: Record<number, [() => number, number, () => number, number]> = {
   3: [() => rand(1.0, 1.2), 2, () => rand(2.3, 2.9), 0xffffff],
   4: [() => rand(1.3, 1.45), 6, () => rand(2.7, 3.2), 0xc4ccd6],
-  5: [() => rand(1.9, 2.15), 32, () => rand(1.3, 1.6), 0xffffff],
+  5: [() => rand(1.9, 2.15), 75, () => rand(1.3, 1.6), 0xffffff],
 };
 
 /** The horde outside the fence: hundreds of zombies, drawn as two instanced meshes. */
@@ -167,14 +167,14 @@ export class Horde {
   }
 
   /** Damage everything within r of (x, z). Returns the ones that died. */
-  hitAt(x: number, z: number, r: number, dmg: number) {
+  hitAt(x: number, z: number, r: number, dmg: number, mult?: (q: Zed) => number) {
     const dead: Zed[] = [];
     for (const q of this.list) {
       if (q.dying) continue;
       const rr = r + q.scale * 0.25;
       const dx = q.x - x, dz = q.z - z;
       if (dx * dx + dz * dz > rr * rr) continue;
-      q.hp -= dmg;
+      q.hp -= dmg * (mult ? mult(q) : 1);
       q.hitFlash = 0.15;
       if (q.hp <= 0) {
         q.dying = 0.001;
@@ -189,7 +189,7 @@ export class Horde {
   }
 
   /** Damage everything along a line (a ballista bolt goes straight through). */
-  hitLine(x0: number, z0: number, x1: number, z1: number, w: number, dmg: number) {
+  hitLine(x0: number, z0: number, x1: number, z1: number, w: number, dmg: number, mult?: (q: Zed) => number) {
     const dead: Zed[] = [];
     const lx = x1 - x0, lz = z1 - z0, l2 = lx * lx + lz * lz || 1;
     for (const q of this.list) {
@@ -197,7 +197,7 @@ export class Horde {
       const t = Math.max(0, Math.min(1, ((q.x - x0) * lx + (q.z - z0) * lz) / l2));
       const dx = q.x - (x0 + lx * t), dz = q.z - (z0 + lz * t), rr = w + q.scale * 0.22;
       if (dx * dx + dz * dz > rr * rr) continue;
-      q.hp -= dmg;
+      q.hp -= dmg * (mult ? mult(q) : 1);
       q.hitFlash = 0.15;
       if (q.hp <= 0) {
         q.dying = 0.001;
@@ -208,13 +208,13 @@ export class Horde {
   }
 
   /** Damage everything inside a cone (flamethrower). */
-  hitCone(x: number, z: number, fx: number, fz: number, range: number, cosHalf: number, dmg: number) {
+  hitCone(x: number, z: number, fx: number, fz: number, range: number, cosHalf: number, dmg: number, mult?: (q: Zed) => number) {
     const dead: Zed[] = [];
     for (const q of this.list) {
       if (q.dying) continue;
       const dx = q.x - x, dz = q.z - z, d = Math.hypot(dx, dz);
       if (d > range || d < 0.01 || (dx * fx + dz * fz) / d < cosHalf) continue;
-      q.hp -= dmg;
+      q.hp -= dmg * (mult ? mult(q) : 1);
       q.hitFlash = 0.1;
       if (q.hp <= 0) {
         q.dying = 0.001;

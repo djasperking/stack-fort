@@ -351,6 +351,7 @@ export class World {
     for (let i = 0; i < 2200 && free.length < 330; i++) {
       const x = -48 + r() * 135, z = -30 + r() * 62;
       if (x > -13.5 && x < 13.5 && z > 5.5 && z < 26) continue;
+      if (x > 9 && x < 24.5 && z > 5.5 && z < 15) continue;
       const inFort = x > -10.5 && x < 58.5 && z > -36 && z < 7.5;
       const inPond = ((x + 19.5) / 9.5) ** 2 + ((z + 3) / 12.5) ** 2 < 1;
       if (inPond) continue;
@@ -459,7 +460,7 @@ export class World {
     for (let x = -11; x <= 11; x += 1.6) put(x + r() * 0.5, 22.8 + r(), 1.6 + r() * 1.2);
     for (let z = 7.5; z <= 22; z += 1.5) {
       put(-11 - r() * 0.6, z, 1.1 + r() * 0.8);
-      put(11 + r() * 0.6, z, 1.1 + r() * 0.8);
+      if (z > 16.5) put(11 + r() * 0.6, z, 1.1 + r() * 0.8);
     }
     const im = new THREE.InstancedMesh(geo, rockMat, cliff.length);
     cliff.forEach((mm, i) => im.setMatrixAt(i, mm));
@@ -474,6 +475,94 @@ export class World {
     board.rotation.x = -0.3;
     scene.add(board);
     this.setReserve(10000, false);
+    this.buildLumber(scene);
+  }
+
+  /** trees of the lumber camp: felled by the woodcutters, then they grow back */
+  grove: { g: THREE.Group; x: number; z: number; hp: number; up: boolean; fall: number; regrow: number; shake: number; claimed: boolean }[] = [];
+  lumber = new THREE.Group();
+  saw!: THREE.Mesh;
+  logPile!: THREE.Group;
+
+  private buildLumber(scene: THREE.Scene) {
+    const r = seeded(31);
+    groundPlane(scene, 'dirt', 15, 7.6, 16.8, 9.6, 0.012, 0xb59a7a);
+    const g = pineGeometries();
+    const trunkM = mat(0x7b5232, 0.9);
+    const leafM = new THREE.MeshStandardMaterial({ color: 0x3f7a36, roughness: 0.75, flatShading: true });
+    const stumpGeo = new THREE.CylinderGeometry(0.24, 0.3, 0.32, 10);
+    const stumpM = mat(0xc89a62, 0.8);
+    for (const x0 of [18.4, 20.2, 22]) {
+      for (let i = 0; i < 4; i++) {
+        const x = x0 + (r() - 0.5) * 0.4;
+        const zz = 7.4 + i * 1.65 + (x0 === 20.2 ? 0.8 : 0) + (r() - 0.5) * 0.3;
+        const stump = new THREE.Mesh(stumpGeo, stumpM);
+        stump.position.set(x, 0.16, zz);
+        stump.castShadow = stump.receiveShadow = true;
+        scene.add(stump);
+        const tree = new THREE.Group();
+        const s = 0.85 + r() * 0.3;
+        tree.scale.setScalar(s);
+        tree.position.set(x, 0, zz);
+        const tr = new THREE.Mesh(g.trunk, trunkM), lv = new THREE.Mesh(g.leaves, leafM);
+        tr.castShadow = lv.castShadow = true;
+        tree.add(tr, lv);
+        scene.add(tree);
+        this.grove.push({ g: tree, x, z: zz, hp: 5, up: true, fall: 0, regrow: 0, shake: 0, claimed: false });
+      }
+    }
+    // sawmill: a roofed bench with a big circular saw, and a pile of logs beside it
+    const L = this.lumber;
+    L.position.set(11.6, 0, 7.6);
+    const wood = mat(0x7a4f2c, 0.85), dark = mat(0x4a3220, 0.9), steel = mat(0xc9ced4, 0.25, 0.9);
+    part(rbox(2.6, 0.7, 1.1, 0.06), wood, 0, 0.35, 0, L);
+    for (const [x, z] of [[-1.2, -0.5], [1.2, -0.5], [-1.2, 0.5], [1.2, 0.5]]) part(rbox(0.14, 2.3, 0.14, 0.03), dark, x, 1.15, z, L);
+    const roof = part(rbox(3.1, 0.12, 1.7, 0.03), mat(0x8a3a2a, 0.7), 0, 2.35, 0, L);
+    roof.rotation.x = 0.12;
+    this.saw = part(new THREE.CylinderGeometry(0.42, 0.42, 0.03, 24), steel, 0, 0.82, 0, L);
+    this.saw.rotation.z = Math.PI / 2;
+    const log = part(new THREE.CylinderGeometry(0.17, 0.17, 1.6, 10), trunkM, 0.55, 0.88, 0, L);
+    log.rotation.z = Math.PI / 2;
+    this.logPile = new THREE.Group();
+    this.logPile.position.set(-2.1, 0, 0.1);
+    L.add(this.logPile);
+    // finished spears leaning on a rack
+    for (let i = 0; i < 6; i++) {
+      const sp = part(new THREE.CylinderGeometry(0.025, 0.025, 1.7, 6), mat(0xa77a4a, 0.8), 1.55 + i * 0.12, 0.85, -0.45, L);
+      sp.rotation.z = -0.25;
+      const tip = part(new THREE.ConeGeometry(0.05, 0.18, 6), steel, 1.55 + i * 0.12 - 0.21, 1.72, -0.45, L);
+      tip.rotation.z = -0.25;
+    }
+    const signTex = canvasTex(256, 64, (c) => {
+      c.fillStyle = '#5a3a1e';
+      c.fillRect(0, 0, 256, 64);
+      c.fillStyle = '#ffd34a';
+      c.font = '900 32px system-ui, sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('SAWMILL', 128, 34);
+    });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.45), new THREE.MeshBasicMaterial({ map: signTex }));
+    sign.position.set(0, 2.05, 0.87);
+    L.add(sign);
+    L.traverse((o) => ((o as THREE.Mesh).castShadow = true));
+    L.visible = false;
+    scene.add(L);
+  }
+
+  /** Logs waiting at the sawmill, drawn as a small stack. */
+  setLogs(n: number) {
+    const want = Math.min(9, n);
+    while (this.logPile.children.length > want) this.logPile.children.pop();
+    while (this.logPile.children.length < want) {
+      const i = this.logPile.children.length;
+      const row = i < 4 ? 0 : i < 7 ? 1 : 2, k = i < 4 ? i : i < 7 ? i - 4 : i - 7;
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.2, 10), mat(0x7b5232, 0.9));
+      m.rotation.x = Math.PI / 2;
+      m.position.set((k - (row === 0 ? 1.5 : row === 1 ? 1 : 0.5)) * 0.33, 0.16 + row * 0.28, 0);
+      m.castShadow = true;
+      this.logPile.add(m);
+    }
   }
 
   /** k: 1 full, 0 dug out. */
@@ -519,6 +608,7 @@ export class World {
       const x = -45 + r() * 130, z = -46 + r() * 90;
       if (x > -10 && x < 58 && z > -36 && z < 7) continue;
       if (x > -12.5 && x < 12.5 && z > 5 && z < 25) continue;
+      if (x > 9 && x < 24 && z > 5.5 && z < 14) continue;
       if (((x + 19.5) / 9) ** 2 + ((z + 3) / 12) ** 2 < 1) continue;
       pts.push([x, z, 0.6 + r() * 0.9]);
     }
