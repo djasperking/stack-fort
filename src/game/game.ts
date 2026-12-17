@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { World } from './world';
+import { World, type Section } from './world';
 import { Horde, ZKind, type Zed } from './horde';
 import { Input } from './input';
 import { Sfx } from './audio';
 import { Hud } from './hud';
 import { Stack, itemMesh, pileLayout, coinLayout, type Kind } from './items';
-import { buildWorker, buildPress, buildFurnace, buildThrower, buildPad, buildWarnSign, buildGoalArrow, type Rig } from './models';
+import { buildPress, buildFurnace, buildThrower, buildPad, buildWarnSign, buildGoalArrow } from './models';
+import { buildWorker, animateRig, HELPER, type Rig } from './characters';
 import { canvasTex, roundRect, clamp, damp, dampAngle, easeOutBack, rand, mat, rbox } from './util';
 
 const V = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
@@ -177,6 +178,7 @@ class Press {
   t = 0;
   interval = 0.8;
   rr = 0;
+  made = 0;
   constructor(public pos: THREE.Vector3, public padPos: THREE.Vector3, scene: THREE.Scene) {
     this.model.group.position.copy(pos);
     this.pad.position.copy(padPos);
@@ -202,8 +204,11 @@ class Press {
     }
     this.t = 0;
     const m = itemMesh('brick');
+    // every third brick lands on the pile so there is always some to carry
+    this.made++;
+    const toPile = this.made % 3 === 0 && this.pile.room > 0;
     // belts first, taking turns
-    for (let i = 0; i < this.belts.length; i++) {
+    for (let i = 0; i < (toPile ? 0 : this.belts.length); i++) {
       const b = this.belts[(this.rr + i) % this.belts.length];
       if (b.canAccept()) {
         this.rr = (this.rr + i + 1) % this.belts.length;
@@ -376,6 +381,19 @@ class BuyPad {
   }
 }
 
+interface Helper {
+  rig: Rig;
+  pos: THREE.Vector3;
+  home: THREE.Vector3;
+  yaw: number;
+  walk: number;
+  carry: Stack;
+  active: boolean;
+  goal: 'get' | 'give';
+  dest: { st: Stack; at: THREE.Vector3 } | null;
+  tick: number;
+}
+
 /* ================================================================== quests */
 
 interface Quest {
@@ -418,7 +436,9 @@ export class Game {
 
   wallet = 0;
   stats = { delivered: 0, collected: 0, baked: 0, kills: 0 };
-  fenceHp = 100;
+  private fenceRefreshT = 0;
+  helpers: Helper[];
+  helperSpeed = 3.8;
   repair: BuyPad;
 
   press: Press;
@@ -428,6 +448,7 @@ export class Game {
   coinPads: CoinPad[];
   quests: Quest[];
   qi = 0;
+  doneIds = new Set<string>();
   bought = 0;
 
   private flyers: Flyer[] = [];
@@ -510,6 +531,14 @@ export class Game {
     this.marker.arrow.renderOrder = 5;
     s.add(this.marker.arrow, this.marker.ring);
 
+    this.helpers = [V(-1.5, 3.4), V(12.2, 3.4)].map((home) => {
+      const rig = buildWorker(HELPER);
+      rig.root.visible = false;
+      s.add(rig.root);
+      const h: Helper = { rig, pos: home.clone(), home, yaw: Math.PI, walk: 0, carry: null!, active: false, goal: 'get', dest: null, tick: 0 };
+      h.carry = new Stack(rig.carry, 8, (i, out) => out.set(0, i * 0.25 + 0.12, 0));
+      return h;
+    });
     this.quests = this.makeQuests();
     this.reveal(t1, true);
     this.coinPads[0].active = true;
@@ -537,9 +566,14 @@ export class Game {
       { id: 'b1', title: 'CONVEYOR', cost: 20, at: V(-3.4, -4.2), text: 'Buy a conveyor to feed the catapult', unlock: reveal(b1) },
       { id: 't2', title: 'CATAPULT', cost: 40, at: t2.padPos, text: 'Build a second catapult', unlock: reveal(t2) },
       { id: 'b2', title: 'CONVEYOR', cost: 60, at: V(1.5, 0.4), text: 'Conveyor to the new catapult', unlock: reveal(b2) },
+      { id: 'helper', title: 'HIRE HELPER', cost: 70, at: V(-1.5, 4.0), text: 'Hire a helper to carry bricks', unlock: (i) => this.hire(0, i) },
       {
         id: 'arms', title: 'STRONG ARMS', cost: 60, at: V(4.5, 3.4), text: 'Carry twice as many bricks',
         unlock: () => (this.carry.cap = 24),
+      },
+      {
+        id: 'wood1', title: 'THICK LOGS', cost: 80, at: V(-2.2, -6.4), text: 'Stronger wood: thicker fence logs',
+        unlock: (i) => this.upgradeWood(1, i),
       },
       {
         id: 'press', title: 'FAST PRESS', cost: 90, at: V(-3.5, 4.5), text: 'Make the press work faster',
@@ -562,9 +596,22 @@ export class Game {
       { id: 'furnace', title: 'FURNACE', cost: 80, at: V(16.75, 2.6), text: 'Build a furnace for fire bricks', unlock: reveal(this.furnace) },
       { id: 'bake', text: 'Carry bricks into the furnace', target: () => this.furnace.inPos, done: () => this.stats.baked > 0 },
       { id: 't3', title: 'CATAPULT', cost: 100, at: t3.padPos, text: 'Build a catapult in the new yard', unlock: reveal(t3) },
+      { id: 'helper2', title: 'HIRE HELPER', cost: 140, at: V(12.2, 3.8), text: 'Hire a second helper', unlock: (i) => this.hire(1, i) },
       { id: 'b3', title: 'FIRE BELT', cost: 90, at: V(16.3, -4.6), text: 'Conveyor from the furnace', unlock: reveal(b3) },
+      {
+        id: 'wood2', title: 'IRON BANDS', cost: 180, at: V(-2.2, -6.4), text: 'Strongest wood: iron-banded fence',
+        unlock: (i) => this.upgradeWood(2, i),
+      },
       { id: 't4', title: 'CATAPULT', cost: 130, at: t4.padPos, text: 'Build a fourth catapult', unlock: reveal(t4) },
       { id: 'b4', title: 'FIRE BELT', cost: 130, at: V(22.6, -4.6), text: 'Second fire conveyor', unlock: reveal(b4) },
+      {
+        id: 'helperUp', title: 'FAST HELPERS', cost: 160, at: V(-1.5, 4.0), text: 'Upgrade helpers: faster, carry more',
+        unlock: (i) => {
+          this.helperSpeed = 5.6;
+          for (const h of this.helpers) h.carry.cap = 16;
+          if (!i) this.hud.showBanner('HELPERS UPGRADED', 'Faster legs, bigger loads');
+        },
+      },
       {
         id: 'boss', text: 'Hold off the Big Horde!', target: () => V(8, -16),
         start: () => this.startBoss(),
@@ -592,7 +639,7 @@ export class Game {
       const q = this.quests[i];
       if (!q.cost) continue;
       if (!q.pad) q.pad = new BuyPad(q.id, q.title!, q.cost, q.at!, this.scene);
-      const vis = i >= this.qi && i >= 3 && this.qi >= 3 && shown < 2 && !q.pad.done;
+      const vis = !this.doneIds.has(q.id) && i >= this.qi && this.qi >= 3 && shown < 2 && !q.pad.done;
       if (vis && !q.pad.group.visible) this.popIn(q.pad.group);
       q.pad.group.visible = vis;
       if (vis) shown++;
@@ -602,11 +649,18 @@ export class Game {
     }
   }
 
-  private completeQuest(instant = false) {
-    const q = this.quest;
+  private completeQuest(instant = false, q = this.quest) {
+    if (this.doneIds.has(q.id)) return;
+    this.doneIds.add(q.id);
     q.unlock?.(instant);
-    if (q.cost) this.bought++;
-    this.qi = Math.min(this.qi + 1, this.quests.length - 1);
+    if (q.cost) {
+      this.bought++;
+      q.pad ??= new BuyPad(q.id, q.title!, q.cost, q.at!, this.scene);
+      q.pad.done = true;
+      q.pad.group.visible = false;
+    }
+    const next = this.quests.findIndex((x) => !this.doneIds.has(x.id));
+    this.qi = next < 0 ? this.quests.length - 1 : next;
     if (!instant) {
       this.sfx.build();
       this.save();
@@ -747,18 +801,7 @@ export class Game {
     // animation
     const rig = this.rig;
     const amt = clamp(sp / speed, 0, 1);
-    this.walk += dt * (4 + sp * 1.9);
-    const sw = Math.sin(this.walk);
-    rig.legL.rotation.x = sw * 0.8 * amt;
-    rig.legR.rotation.x = -sw * 0.8 * amt;
-    const holding = this.carry.count > 0;
-    const armHold = -1.25 - Math.min(0.25, this.carry.count * 0.01);
-    rig.armL.rotation.x = damp(rig.armL.rotation.x, holding ? armHold : -sw * 0.7 * amt, 14, dt);
-    rig.armR.rotation.x = damp(rig.armR.rotation.x, holding ? armHold : sw * 0.7 * amt, 14, dt);
-    rig.armL.rotation.z = holding ? -0.12 : 0;
-    rig.armR.rotation.z = holding ? 0.12 : 0;
-    rig.body.position.y = Math.abs(Math.cos(this.walk)) * 0.07 * amt;
-    rig.body.rotation.x = damp(rig.body.rotation.x, amt * 0.12 - (holding ? 0.05 : 0), 8, dt);
+    animateRig(rig, this, sp, speed, this.carry.count > 0, dt);
     rig.root.position.copy(this.pos);
     rig.root.rotation.y = this.yaw;
     rig.root.visible = this.invuln <= 0 || Math.floor(this.time * 14) % 2 === 0;
@@ -773,8 +816,7 @@ export class Game {
     return this.world.expanded ? 24.55 : 8.55;
   }
 
-  private collide() {
-    const p = this.pos;
+  private collide(p = this.pos) {
     p.x = clamp(p.x, -8.55, this.yardMaxX());
     p.z = clamp(p.z, -11.4, 5.45);
     const solids: [THREE.Vector3, number][] = [[this.press.pos, 1.45]];
@@ -806,6 +848,92 @@ export class Game {
       });
     }
     this.carry.items.length = 0;
+  }
+
+  /* ---------------------------------------------------------------- helpers */
+
+  private hire(i: number, instant: boolean) {
+    const h = this.helpers[i];
+    h.active = true;
+    h.pos.copy(h.home);
+    h.rig.root.visible = true;
+    h.rig.root.position.copy(h.pos);
+    if (!instant) {
+      this.popIn(h.rig.root);
+      this.hud.showBanner('HELPER HIRED!', 'They carry bricks to the catapults for you');
+      this.fx.emit(h.pos.clone().setY(1), 0x2fb35a, 24, 4, 0.8, 1.2, -10, 5);
+    }
+  }
+
+  private upgradeWood(level: number, instant: boolean) {
+    this.world.fence.setLevel(level);
+    if (!instant) {
+      this.hud.showBanner(level === 1 ? 'THICK LOGS!' : 'IRON BANDS!', 'The fence can take a lot more punishment');
+      for (const s of this.world.fence.sections) {
+        if (this.world.fence.shown.has(s.tag)) this.fx.emit(V((s.x0 + s.x1) / 2, this.horde.fenceZ, 0.8), level === 1 ? 0xc27e45 : 0x5d646e, 8, 3, 0.8, 1.2, -10, 4);
+      }
+    }
+  }
+
+  /** Where a helper's load is most needed: the furnace when it runs low (red bricks only), else the emptiest catapult. */
+  private neediest(kind: Kind | null) {
+    const f = this.furnace;
+    if (kind === 'brick' && f.active && f.input.count < 6) return { st: f.input, at: f.inPos };
+    let best: Thrower | null = null;
+    for (const t of this.throwers) if (t.active && t.pile.room > 0 && (!best || t.pile.count < best.pile.count)) best = t;
+    return best ? { st: best.pile, at: best.padPos } : null;
+  }
+
+  /** Helpers fetch bricks from the press (or fire bricks from the furnace) and keep the catapults full. */
+  private updateHelpers(dt: number) {
+    for (const h of this.helpers) {
+      if (!h.active) continue;
+      // leave a few bricks on the pile for the player
+      const src =
+        this.press.pile.count > 3 ? { st: this.press.pile, at: this.press.padPos }
+        : this.furnace.active && this.furnace.output.count > 0 ? { st: this.furnace.output, at: this.furnace.outPos }
+        : null;
+      let target: THREE.Vector3 = h.home;
+      if (h.goal === 'get') {
+        const mismatch = src && h.carry.count > 0 && src.st.top !== h.carry.top;
+        if (h.carry.room === 0 || (h.carry.count > 0 && (!src || mismatch))) h.goal = 'give';
+        else if (src) target = src.at;
+      }
+      if (h.goal === 'give') {
+        if (!h.dest || h.dest.st.room === 0) h.dest = this.neediest(h.carry.top);
+        if (h.carry.count === 0) {
+          h.goal = 'get';
+          h.dest = null;
+          if (src) target = src.at;
+        } else if (h.dest) target = h.dest.at;
+      }
+      const dx = target.x - h.pos.x, dz = target.z - h.pos.z, d = Math.hypot(dx, dz);
+      let sp = 0;
+      if (d > 0.3) {
+        const step = Math.min(d, this.helperSpeed * dt);
+        h.pos.x += (dx / d) * step;
+        h.pos.z += (dz / d) * step;
+        sp = this.helperSpeed;
+        h.yaw = dampAngle(h.yaw, Math.atan2(dx, dz), 10, dt);
+      }
+      this.collide(h.pos);
+      h.tick += dt;
+      if (h.tick >= 0.08) {
+        h.tick = 0;
+        if (h.goal === 'get' && src && near(h.pos, src.at) && h.carry.room > 0) {
+          const want = h.carry.top;
+          const e = src.st.pop((k) => want === null || k === want);
+          if (e) this.hop(e.m, h.carry, e.k, 0.22, 0.9);
+        } else if (h.goal === 'give' && h.dest && near(h.pos, h.dest.at) && h.dest.st.room > 0) {
+          const e = h.carry.pop((k) => h.dest!.st !== this.furnace.input || k === 'brick');
+          if (e) this.hop(e.m, h.dest.st, e.k, 0.22, 1.0);
+          else h.dest = this.neediest(h.carry.top === 'brick' ? null : h.carry.top);
+        }
+      }
+      animateRig(h.rig, h, sp, this.helperSpeed, h.carry.count > 0, dt);
+      h.rig.root.position.copy(h.pos);
+      h.rig.root.rotation.y = h.yaw;
+    }
   }
 
   /* ---------------------------------------------------------------- standing on pads */
@@ -904,33 +1032,72 @@ export class Game {
 
   /* ---------------------------------------------------------------- fence */
 
+  /** Zombies leaning on a section wear its wood down; the wood slowly recovers when left alone. */
   private updateFence(dt: number) {
-    const h = this.horde;
-    if (h.breach) return;
-    const loss = Math.max(0, h.pressing - 45) * 0.05 * dt;
-    if (h.pressing < 45) this.fenceHp = Math.min(100, this.fenceHp + 2 * dt);
-    this.fenceHp -= loss;
-    if (this.fenceHp <= 0) {
-      this.fenceHp = 0;
-      const x = clamp(h.pressX, -7.5, this.yardMaxX() - 1);
-      h.breach = { x, w: 1.2 };
-      this.world.setBreach(x);
-      this.repair.paid = 0;
-      this.repair.done = false;
-      this.repair.draw();
-      this.popIn(this.repair.group);
-      this.repair.group.visible = true;
-      this.hud.showBanner('THE FENCE IS DOWN!', 'Pay to repair it, and watch out', 3);
-      this.sfx.alarm();
-      this.fx.emit(V(x, h.fenceZ, 0.6), 0xc27e45, 24, 5, 0.9, 1.6, -12, 5);
+    const h = this.horde, f = this.world.fence;
+    const secs = f.sections.filter((q) => f.shown.has(q.tag));
+    const press = new Map<Section, number>();
+    for (const z of h.list) {
+      if (z.dying || z.inside || z.z < h.fenceZ - 1.2) continue;
+      const sec = secs.find((q) => z.x >= q.x0 && z.x < q.x1);
+      if (sec) press.set(sec, (press.get(sec) ?? 0) + (z.kind === ZKind.Giant ? 16 : z.kind === ZKind.Brute ? 3.5 : 1.3 * z.scale));
+    }
+    const armor = [1, 0.7, 0.45][f.level];
+    let changed = false;
+    for (const sec of secs) {
+      if (sec === f.broken) continue;
+      const p = press.get(sec) ?? 0;
+      const before = sec.hp;
+      if (p > 12) {
+        sec.hp -= (p - 12) * 1.6 * armor * dt;
+        if (Math.random() < dt * (p - 12) * 0.25) {
+          this.fx.emit(V(rand(sec.x0, sec.x1), h.fenceZ + 0.2, 0.8), 0xb8723d, 2, 2.5, 0.6, 0.9, -12, 3);
+          this.sfx.creak();
+        }
+      } else if (p < 10) sec.hp += 3 * dt;
+      sec.hp = clamp(sec.hp, 0, sec.max);
+      if (Math.abs(sec.hp - before) > 1e-4) changed = true;
+      if (sec.hp <= 0 && !f.broken) this.breakSection(sec);
+    }
+    this.fenceRefreshT += dt;
+    if (changed && this.fenceRefreshT > 0.15) {
+      this.fenceRefreshT = 0;
+      f.refresh();
     }
   }
 
+  private breakSection(sec: Section) {
+    const f = this.world.fence, h = this.horde;
+    f.broken = sec;
+    const x = (sec.x0 + sec.x1) / 2;
+    h.breach = { x, w: (sec.x1 - sec.x0) / 2 };
+    f.refresh();
+    this.repair.paid = 0;
+    this.repair.done = false;
+    this.repair.draw();
+    this.popIn(this.repair.group);
+    this.repair.group.visible = true;
+    this.hud.showBanner('THE WOOD GAVE WAY!', 'Pay to repair it, and watch out', 3);
+    this.sfx.alarm();
+    this.fx.emit(V(x, h.fenceZ, 0.6), 0xc27e45, 30, 5, 0.9, 1.6, -12, 5);
+  }
+
   private fixFence() {
-    this.fenceHp = 100;
+    const f = this.world.fence;
+    for (const s of f.sections) s.hp = s.max;
+    f.broken = null;
     this.horde.breach = null;
-    this.world.setBreach(null);
+    this.repair.group.visible = false;
+    f.refresh();
     this.hud.showBanner('FENCE REPAIRED', '', 1.8);
+  }
+
+  /** Weakest section, as a percentage. */
+  private woodPct() {
+    const f = this.world.fence;
+    let k = 1;
+    for (const s of f.sections) if (f.shown.has(s.tag)) k = Math.min(k, s.hp / s.max);
+    return k * 100;
   }
 
   /* ---------------------------------------------------------------- horde */
@@ -951,7 +1118,7 @@ export class Game {
       }
     }
     // regular surges once the fort is going
-    if (this.qi >= 5 && !this.bossStarted) {
+    if (this.doneIds.has('t2') && !this.bossStarted) {
       this.surgeT += dt;
       if (this.surgeT > 95) {
         this.surgeT = 0;
@@ -986,6 +1153,7 @@ export class Game {
     for (const b of this.belts) if (b.active) b.update(dt, this);
     this.beltTex.offset.y -= dt * 1.9;
     for (const t of this.throwers) if (t.active) t.update(dt, this);
+    this.updateHelpers(dt);
     this.updateShots(dt);
     this.updateFlyers(dt);
     this.updatePops(dt);
@@ -1099,8 +1267,9 @@ export class Game {
       const left = this.horde.list.filter((z) => z.surge && !z.dying).length + this.surgeQueue;
       prog = 1 - left / 170;
     }
-    h.setQuest(Math.min(this.qi + 1, this.quests.length), text, prog);
-    h.setFence(this.fenceHp < 85 || this.horde.breach ? this.fenceHp : null);
+    h.setQuest(Math.min(this.doneIds.size + 1, this.quests.length), text, prog);
+    const wood = this.woodPct();
+    h.setFence(wood < 90 || this.horde.breach ? wood : null);
 
     // goal arrow
     const g = this.running ? this.goal() : null;
@@ -1156,30 +1325,24 @@ export class Game {
   /* ---------------------------------------------------------------- save */
 
   save() {
-    localStorage.setItem(SAVE, JSON.stringify({ v: 1, qi: this.qi, wallet: Math.floor(this.wallet), kills: this.stats.kills }));
+    localStorage.setItem(SAVE, JSON.stringify({ v: 2, done: [...this.doneIds], wallet: Math.floor(this.wallet), kills: this.stats.kills }));
   }
 
   private load() {
-    let s: { v: number; qi: number; wallet: number; kills: number } | null = null;
+    let s: { v: number; qi?: number; done?: string[]; wallet: number; kills: number } | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
     } catch {
       s = null;
     }
-    if (!s || s.v !== 1) return;
-    const target = Math.min(s.qi, this.quests.length - 1);
-    while (this.qi < target) {
-      const q = this.quest;
-      if (q.cost) {
-        q.pad ??= new BuyPad(q.id, q.title!, q.cost, q.at!, this.scene);
-        q.pad.done = true;
-        q.pad.group.visible = false;
-      }
-      this.completeQuest(true);
-    }
-    if (this.qi >= 1) this.stats.delivered = 1;
-    if (this.qi >= 2) this.stats.collected = 1;
-    this.wallet = s.wallet;
+    if (!s) return;
+    // saves from before helpers and wood upgrades listed progress by position
+    const OLD = ['pick', 'load', 'cash', 'b1', 't2', 'b2', 'arms', 'press', 'expand', 'furnace', 'bake', 't3', 'b3', 't4', 'b4', 'boss', 'end'];
+    const done = new Set(s.v === 1 ? OLD.slice(0, s.qi ?? 0) : s.v === 2 ? (s.done ?? []) : []);
+    for (const q of this.quests) if (done.has(q.id)) this.completeQuest(true, q);
+    if (done.has('load')) this.stats.delivered = 1;
+    if (done.has('cash')) this.stats.collected = 1;
+    this.wallet = s.wallet ?? 0;
     this.stats.kills = s.kills ?? 0;
   }
 
@@ -1188,7 +1351,7 @@ export class Game {
   }
 
   get hasSave() {
-    return this.qi > 0;
+    return this.doneIds.size > 0;
   }
 
   private debug() {

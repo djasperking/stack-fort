@@ -20,54 +20,140 @@ const SEGMENTS: [Tag, number, number, number, number][] = [
   ['fieldE2', 25, -34, 25, -12],
 ];
 
-class Fence {
-  logs: Log[] = [];
+/** One stretch of the front fence with its own wood integrity. */
+export interface Section {
+  tag: 'front1' | 'front2';
+  x0: number;
+  x1: number;
+  hp: number;
+  max: number;
+  bg: THREE.Sprite;
+  fill: THREE.Sprite;
+}
+
+interface FLog extends Log {
+  sec: number;
+  shade: number;
+}
+
+const WOOD = [0xb8723d, 0xcc8a4e, 0xc27e45];
+
+export class Fence {
+  logs: FLog[] = [];
   mesh: THREE.InstancedMesh;
   shown = new Set<Tag>(['front1', 'west', 'south1', 'divider', 'fieldW', 'fieldDiv']);
-  breachX: number | null = null;
-  /** 0..1, how far the breach logs have fallen */
+  sections: Section[] = [];
+  /** section that has been broken through, if any */
+  broken: Section | null = null;
+  /** 0 plain logs, 1 thick logs, 2 thick logs with iron bands */
+  level = 0;
+  bands: THREE.Group;
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
   private v = new THREE.Vector3();
   private s = new THREE.Vector3();
+  private c = new THREE.Color();
+  private dark = new THREE.Color(0x3b2a1e);
 
   constructor(scene: THREE.Scene) {
     const r = seeded(7);
+    // front sections, about 3 m each
+    const bar = (color: number) => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ color, depthTest: false }));
+      sp.renderOrder = 12;
+      sp.visible = false;
+      scene.add(sp);
+      return sp;
+    };
+    for (const [tag, a, b, n] of [['front1', -9, 9, 6], ['front2', 9, 25, 5]] as const) {
+      for (let i = 0; i < n; i++) {
+        const fill = bar(0x5bd16b);
+        fill.center.set(0, 0.5);
+        fill.renderOrder = 13;
+        this.sections.push({ tag, x0: a + ((b - a) * i) / n, x1: a + ((b - a) * (i + 1)) / n, hp: 100, max: 100, bg: bar(0x1d2129), fill });
+      }
+    }
     for (const [tag, ax, az, bx, bz] of SEGMENTS) {
       const len = Math.hypot(bx - ax, bz - az), n = Math.round(len / 0.36);
       for (let i = 0; i <= n; i++) {
         const t = i / n;
         const field = tag.startsWith('field');
-        this.logs.push({ x: ax + (bx - ax) * t, z: az + (bz - az) * t, h: (field ? 1.5 : 0.8) + r() * 0.14, tag, lean: (r() - 0.5) * 0.06 });
+        const x = ax + (bx - ax) * t;
+        const sec = tag === 'front1' || tag === 'front2' ? this.sections.findIndex((q) => q.tag === tag && x >= q.x0 - 0.01 && x <= q.x1 + 0.01) : -1;
+        this.logs.push({ x, z: az + (bz - az) * t, h: (field ? 1.5 : 0.85) + r() * 0.14, tag, lean: (r() - 0.5) * 0.06, sec, shade: i % 3 });
       }
     }
     const geo = new THREE.CapsuleGeometry(0.17, 1, 3, 8).translate(0, 0.5, 0);
     this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }), this.logs.length);
-    const c = new THREE.Color();
-    this.logs.forEach((l, i) => this.mesh.setColorAt(i, c.set(i % 3 === 0 ? 0xb8723d : i % 3 === 1 ? 0xcc8a4e : 0xc27e45)));
+    this.logs.forEach((l, i) => this.mesh.setColorAt(i, this.c.set(WOOD[l.shade])));
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
     scene.add(this.mesh);
+    // iron bands across the front (yard side), shown at wood level 2
+    this.bands = new THREE.Group();
+    const iron = mat(0x3d434c, 0.45, 0.7);
+    for (const [x0, x1, tag] of [[-9, 9, 'front1'], [9, 25, 'front2']] as const) {
+      for (const y of [0.3, 0.68]) {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.09, 0.05), iron);
+        b.position.set((x0 + x1) / 2, y, -11.8);
+        b.userData.tag = tag;
+        b.castShadow = true;
+        this.bands.add(b);
+      }
+    }
+    this.bands.visible = false;
+    scene.add(this.bands);
     this.refresh();
   }
 
+  setLevel(level: number) {
+    this.level = level;
+    const max = [100, 180, 300][level];
+    for (const s of this.sections) {
+      const k = s.hp / s.max;
+      s.max = max;
+      s.hp = max * k;
+    }
+    this.refresh();
+  }
+
+  /** Lean and darken damaged logs; knock a broken section flat. */
   refresh() {
+    const thick = this.level >= 1 ? 1.22 : 1;
     this.logs.forEach((l, i) => {
-      let vis = this.shown.has(l.tag);
-      let fall = 0;
-      if (vis && this.breachX !== null && (l.tag === 'front1' || l.tag === 'front2') && Math.abs(l.x - this.breachX) < 1.3) {
-        fall = 1;
-      }
-      const sc = vis ? 1 : 0.0001;
-      this.e.set(l.lean - fall * 1.35, 0, l.lean * 0.5);
+      const vis = this.shown.has(l.tag);
+      const sec = l.sec >= 0 ? this.sections[l.sec] : null;
+      const dmg = sec ? 1 - sec.hp / sec.max : 0;
+      const down = sec && sec === this.broken;
+      // pushed in toward the yard as it weakens, each log a bit differently
+      const push = down ? 1.35 + l.lean * 4 : dmg * (0.25 + Math.abs(l.lean) * 5);
+      const sc = vis ? (l.sec >= 0 ? thick : 1) : 0.0001;
+      this.e.set(l.lean + push, 0, l.lean * 0.5 + (down ? l.lean * 6 : dmg * l.lean * 3));
       this.q.setFromEuler(this.e);
-      this.v.set(l.x, -0.12, l.z);
-      this.s.set(sc, l.h * sc, sc);
+      this.v.set(l.x, -0.12, l.z + (down ? 0.2 : 0));
+      this.s.set(sc, l.h * sc * (down ? 0.85 : 1), sc);
       this.m.compose(this.v, this.q, this.s);
       this.mesh.setMatrixAt(i, this.m);
+      this.mesh.setColorAt(i, this.c.set(WOOD[l.shade]).lerp(this.dark, Math.min(0.75, dmg * 0.8)));
     });
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceColor!.needsUpdate = true;
+    this.bands.visible = this.level >= 2;
+    for (const b of this.bands.children) b.visible = this.shown.has(b.userData.tag);
+    for (const s of this.sections) this.drawBar(s);
+  }
+
+  drawBar(s: Section) {
+    const show = this.shown.has(s.tag) && s.hp < s.max * 0.98 && s !== this.broken;
+    s.bg.visible = s.fill.visible = show;
+    if (!show) return;
+    const cx = (s.x0 + s.x1) / 2, w = (s.x1 - s.x0) * 0.7, k = Math.max(0, s.hp / s.max);
+    s.bg.position.set(cx, 1.65, -12);
+    s.bg.scale.set(w + 0.12, 0.26, 1);
+    s.fill.position.set(cx - w / 2, 1.65, -12);
+    s.fill.scale.set(Math.max(0.001, w * k), 0.16, 1);
+    (s.fill.material as THREE.SpriteMaterial).color.setHex(k > 0.6 ? 0x5bd16b : k > 0.3 ? 0xffc23a : 0xff4a3a);
   }
 }
 
@@ -200,8 +286,5 @@ export class World {
     this.lockedRocks.visible = false;
   }
 
-  setBreach(x: number | null) {
-    this.fence.breachX = x;
-    this.fence.refresh();
-  }
+
 }

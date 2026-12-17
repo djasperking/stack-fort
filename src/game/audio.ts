@@ -93,6 +93,12 @@ export class Sfx {
     this.tone(440, 0.25, 'sawtooth', 0.05, 330);
     this.tone(440, 0.25, 'sawtooth', 0.05, 330, 0.3);
   }
+  creak() {
+    if (this.gate('creak', 0.5)) {
+      this.noise(0.15, 0.12, 900);
+      this.tone(180 + Math.random() * 60, 0.18, 'sawtooth', 0.02, 120);
+    }
+  }
   ouch() {
     if (this.gate('ouch', 0.4)) this.tone(260, 0.25, 'square', 0.07, 120);
   }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { zombieGeometries } from './models';
+import { zombieGeometries, patchZombieMaterial } from './characters';
 import { rand, pick, dampAngle } from './util';
 
 export const ZKind = { Walker: 0, Brute: 1, Giant: 2 } as const;
@@ -23,6 +23,10 @@ export interface Zed {
   incoming: number;
   surge: boolean;
   hitFlash: number;
+  /** walking this frame (legs swing) */
+  moving: boolean;
+  /** leaning on the fence (arms pound it) */
+  atFence: boolean;
 }
 
 const SHIRTS = [0x5b84e8, 0xd95454, 0x4fae66, 0xdca43b, 0x9566cc, 0x6f7c8c, 0xd7dde4, 0x3c9ea0, 0xe07fb0, 0x8c6a4a];
@@ -50,12 +54,20 @@ export class Horde {
   private s = new THREE.Vector3();
   private c = new THREE.Color();
   private grid = new Map<number, number[]>();
+  private anim: THREE.InstancedBufferAttribute;
+  private t = 0;
 
   constructor(scene: THREE.Scene) {
     const g = zombieGeometries();
-    this.body = new THREE.InstancedMesh(g.body, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), MAX);
-    this.shirt = new THREE.InstancedMesh(g.shirt, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }), MAX);
+    // per-zombie animation: walk phase, walk amount, arm pound, head loll
+    this.anim = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
+    this.anim.setUsage(THREE.DynamicDrawUsage);
+    g.body.setAttribute('aAnim', this.anim);
+    g.shirt.setAttribute('aAnim', this.anim);
+    this.body = new THREE.InstancedMesh(g.body, patchZombieMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 })), MAX);
+    this.shirt = new THREE.InstancedMesh(g.shirt, patchZombieMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })), MAX);
     for (const m of [this.body, this.shirt]) {
+      m.customDepthMaterial = patchZombieMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
       m.castShadow = true;
       m.receiveShadow = true;
       m.frustumCulled = false;
@@ -78,7 +90,7 @@ export class Horde {
 
   spawn(kind: ZKind = ZKind.Walker, surge = false, near = false) {
     if (this.list.length >= MAX) return null;
-    const scale = kind === ZKind.Giant ? 2.5 : kind === ZKind.Brute ? 1.45 : rand(0.92, 1.08);
+    const scale = kind === ZKind.Giant ? 2.4 : kind === ZKind.Brute ? 1.4 : rand(1.0, 1.15);
     const z: Zed = {
       x: rand(this.minX + 0.5, this.maxX - 0.5),
       z: near ? rand(this.fenceZ - 14, this.fenceZ - 1) : rand(this.backZ - 3, this.backZ + 2),
@@ -94,6 +106,8 @@ export class Horde {
       incoming: 0,
       surge,
       hitFlash: 0,
+      moving: true,
+      atFence: false,
     };
     const i = this.list.length;
     this.list.push(z);
@@ -151,6 +165,7 @@ export class Horde {
     const fz = this.fenceZ;
     const br = this.breach;
     this.pressing = 0;
+    this.t += dt;
     let px = 0;
 
     for (const q of this.list) {
@@ -173,6 +188,9 @@ export class Horde {
         tz = fz - 0.45;
       }
       const dx = tx - q.x, dz = tz - q.z, d = Math.hypot(dx, dz);
+      // heavy, lurching steps: a surge forward on every other stride
+      sp *= 0.65 + 0.7 * Math.max(0, Math.sin(q.phase * 0.5));
+      q.moving = d > 0.05;
       if (d > 0.05) {
         const step = Math.min(d, sp * dt);
         q.x += (dx / d) * step;
@@ -186,6 +204,7 @@ export class Horde {
         const canPass = br && Math.abs(q.x - br.x) < br.w;
         if (!canPass && q.z > fz - 0.42 * q.scale) q.z = fz - 0.42 * q.scale;
         if (canPass && q.z > fz + 0.4) q.inside = true;
+        q.atFence = q.z > fz - 0.5 * q.scale - 0.15 && !canPass;
         if (q.z > fz - 1.1 && !canPass) {
           this.pressing += q.kind === ZKind.Giant ? 8 : q.kind === ZKind.Brute ? 2 : 1;
           px += q.x;
@@ -242,7 +261,7 @@ export class Horde {
           for (const j of list) {
             if (j <= i) continue;
             const b = L[j];
-            const min = 0.3 * (a.scale + b.scale);
+            const min = 0.34 * (a.scale + b.scale);
             const dx = b.x - a.x, dz = b.z - a.z;
             const d2 = dx * dx + dz * dz;
             if (d2 >= min * min || d2 < 1e-6) continue;
@@ -263,7 +282,9 @@ export class Horde {
     for (let i = 0; i < this.list.length; i++) {
       const z = this.list[i];
       const sw = Math.sin(z.phase);
-      let tilt = 0.08, y = Math.abs(sw) * 0.05 * z.scale, sc = z.scale;
+      // lumbering: hunched forward, rolling side to side, shoving when at the fence
+      const shove = z.atFence ? Math.max(0, Math.sin(this.t * 5 + z.phase)) : 0;
+      let tilt = 0.12 + shove * 0.18, y = Math.abs(sw) * 0.07 * z.scale, sc = z.scale;
       if (z.dying) {
         const t = Math.min(1, z.dying / 0.3);
         tilt = -1.5 * t;
@@ -271,7 +292,12 @@ export class Horde {
         if (z.dying > 0.5) sc *= Math.max(0.01, 1 - (z.dying - 0.5) / 0.25);
       }
       if (z.hitFlash > 0) sc *= 1.08;
-      e.set(tilt, z.yaw + sw * 0.08, z.dying ? 0 : sw * 0.1);
+      e.set(tilt, z.yaw + sw * 0.06, z.dying ? 0 : sw * 0.13);
+      const a = this.anim.array as Float32Array;
+      a[i * 4] = z.phase;
+      a[i * 4 + 1] = z.dying ? 0 : z.moving ? 1 : 0.25;
+      a[i * 4 + 2] = z.dying ? 0 : z.atFence ? Math.sin(this.t * 5 + z.phase) : Math.sin(z.phase * 0.3) * 0.25;
+      a[i * 4 + 3] = Math.sin(z.phase * 0.23) * 0.18;
       q.setFromEuler(e);
       p.set(z.x, y, z.z);
       s.set(sc, sc, sc);
@@ -282,5 +308,6 @@ export class Horde {
     this.body.count = this.shirt.count = this.list.length;
     this.body.instanceMatrix.needsUpdate = true;
     this.shirt.instanceMatrix.needsUpdate = true;
+    this.anim.needsUpdate = true;
   }
 }
