@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { World, type Section } from './world';
+import { World, YARDS, YARD_NAMES, type Section } from './world';
 import { Horde, ZKind, type Zed } from './horde';
 import { Input } from './input';
 import { Sfx } from './audio';
 import { Hud } from './hud';
 import { Stack, itemMesh, pileLayout, coinLayout, type Kind } from './items';
-import { buildPress, buildFurnace, buildThrower, buildPad, buildWarnSign, buildGoalArrow } from './models';
+import { buildPress, buildFurnace, buildPad, buildWarnSign, buildGoalArrow } from './models';
+import { buildWeapon, boltMesh, cannonBall, type WType, type WeaponModel } from './weapons';
 import { buildWorker, animateRig, HELPER, type Rig } from './characters';
 import { canvasTex, roundRect, clamp, damp, dampAngle, easeOutBack, rand, mat, rbox } from './util';
 
@@ -28,7 +29,11 @@ interface Flyer {
 }
 
 interface Shot {
-  m: THREE.Mesh;
+  m: THREE.Object3D;
+  w: WType;
+  th: Thrower;
+  dmg: number;
+  r: number;
   from: THREE.Vector3;
   to: THREE.Vector3;
   t: number;
@@ -57,7 +62,7 @@ class Belt {
   total = 0;
   active = false;
   speed = 2.6;
-  constructor(public pts: THREE.Vector3[], public target: Thrower, tex: THREE.Texture) {
+  constructor(public pts: THREE.Vector3[], public target: Thrower, public src: { belts: Belt[] }, tex: THREE.Texture) {
     const belt = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
     const rail = mat(0x5bbcf0, 0.4);
     const frame = mat(0x3a414c, 0.7);
@@ -131,17 +136,28 @@ class Belt {
   }
 }
 
-/** Catapult on the fence line: takes bricks from its pad and lobs them into the horde. */
+const WSPEC: Record<WType, { rate: number; range: number }> = {
+  catapult: { rate: 0.55, range: 30 },
+  ballista: { rate: 0.34, range: 32 },
+  cannon: { rate: 1.25, range: 34 },
+  flamer: { rate: 0, range: 8.5 },
+};
+
+/** A weapon on the fence line: takes bricks from its pad as ammo and fires into the horde. */
 class Thrower {
-  model = buildThrower();
+  model: WeaponModel;
   pad = buildPad('in');
   pile: Stack;
   active = false;
   cool = 0;
   swing = 0;
-  aim = Math.PI;
-  rate = 0.55;
-  constructor(public id: string, public pos: THREE.Vector3, public padPos: THREE.Vector3, scene: THREE.Scene) {
+  aim = 0;
+  /** flamethrower: seconds of fuel left, and whether it is burning a fire brick */
+  fuel = 0;
+  hot = false;
+  firing = false;
+  constructor(public id: string, public type: WType, public pos: THREE.Vector3, public padPos: THREE.Vector3, scene: THREE.Scene) {
+    this.model = buildWeapon(type);
     this.model.group.position.copy(pos);
     this.pad.position.copy(padPos);
     this.pile = new Stack(this.pad, 48, pileLayout);
@@ -151,20 +167,36 @@ class Thrower {
 
   update(dt: number, game: Game) {
     this.cool -= dt;
-    this.swing = Math.max(0, this.swing - dt * 2.2);
-    // the arm whips over, then settles back
-    const s = this.swing;
-    this.model.arm.rotation.x = s > 0.7 ? 0.22 - (1 - (s - 0.7) / 0.3) * 2.3 : 0.22 - (s / 0.7) * 2.08;
+    this.swing = Math.max(0, this.swing - dt * (this.type === 'cannon' ? 1.3 : 2.2));
+    this.model.pose(this.swing, game.time, this.firing);
     this.model.group.rotation.y = dampAngle(this.model.group.rotation.y, this.aim, 6, dt);
+    if (this.type === 'flamer') return this.flame(dt, game);
     if (this.cool > 0 || this.pile.count === 0) return;
-    const t = game.horde.pickTarget(this.pos.x, this.pos.z, 30);
+    const t = game.horde.pickTarget(this.pos.x, this.pos.z, WSPEC[this.type].range);
     if (!t) return;
     const e = this.pile.pop();
     if (!e) return;
     this.aim = Math.atan2(-(t.x - this.pos.x), -(t.z - this.pos.z));
     this.swing = 1;
-    this.cool = this.rate;
+    this.cool = WSPEC[this.type].rate * game.reloadK;
     game.launch(e.k, e.m, this, t);
+  }
+
+  private flame(dt: number, game: Game) {
+    if (this.fuel <= 0) {
+      const e = this.pile.pop();
+      if (e) {
+        e.m.removeFromParent();
+        this.fuel = e.k === 'fire' ? 4 : 2.2;
+        this.hot = e.k === 'fire';
+      }
+    }
+    const t = this.fuel > 0 ? game.horde.pickTarget(this.pos.x, this.pos.z, WSPEC.flamer.range) : null;
+    this.firing = !!t;
+    if (!t) return;
+    this.aim = Math.atan2(-(t.x - this.pos.x), -(t.z - this.pos.z));
+    this.fuel -= dt;
+    game.spray(this, dt);
   }
 }
 
@@ -179,12 +211,13 @@ class Press {
   interval = 0.8;
   rr = 0;
   made = 0;
-  constructor(public pos: THREE.Vector3, public padPos: THREE.Vector3, scene: THREE.Scene) {
+  constructor(public pos: THREE.Vector3, public padPos: THREE.Vector3, scene: THREE.Scene, public active = true) {
     this.model.group.position.copy(pos);
     this.pad.position.copy(padPos);
     this.pile = new Stack(this.pad, 64, pileLayout);
     this.warn.visible = false;
     scene.add(this.model.group, this.pad, this.warn);
+    this.model.group.visible = this.pad.visible = active;
   }
 
   update(dt: number, game: Game) {
@@ -356,7 +389,9 @@ class BuyPad {
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillStyle = '#fff';
-    c.font = '800 30px system-ui, sans-serif';
+    let fs = 30;
+    c.font = `800 ${fs}px system-ui, sans-serif`;
+    while (c.measureText(this.title).width > 214 && fs > 16) c.font = `800 ${--fs}px system-ui, sans-serif`;
     c.fillText(this.title, 128, 72);
     // coin + price
     c.font = '900 64px system-ui, sans-serif';
@@ -408,6 +443,10 @@ interface Quest {
   done?: () => boolean;
   unlock?: (instant: boolean) => void;
   start?: () => void;
+  /** which level (1-4) the goal belongs to */
+  lvl?: number;
+  /** boss horde of this level */
+  boss?: number;
 }
 
 /* ================================================================== game */
@@ -439,6 +478,15 @@ export class Game {
   private fenceRefreshT = 0;
   helpers: Helper[];
   helperSpeed = 3.8;
+  presses: Press[];
+  /** weapon upgrades */
+  powerK = 1;
+  reloadK = 1;
+  /** damage per second the fence spikes do to anything leaning on them */
+  spikeDps = 0;
+  private bossLive = false;
+  private bossTotal = 1;
+  private shake = 0;
   repair: BuyPad;
 
   press: Press;
@@ -459,7 +507,6 @@ export class Game {
   private spawnAcc = 0;
   surgeQueue = 0;
   private surgeT = 0;
-  private bossStarted = false;
   private saveT = 0;
   private marker = buildGoalArrow();
   private light: THREE.DirectionalLight;
@@ -513,25 +560,34 @@ export class Game {
 
     // stations (built hidden; quests reveal them)
     this.press = new Press(V(-6.2, 2.2), V(-3.55, 2.2), s);
-    const t1 = new Thrower('t1', V(-4.5, -10.5), V(-4.5, -8.3), s);
-    const t2 = new Thrower('t2', V(4.5, -10.5), V(4.5, -8.3), s);
-    const t3 = new Thrower('t3', V(13.5, -10.5), V(13.5, -8.3), s);
-    const t4 = new Thrower('t4', V(20.2, -10.5), V(20.2, -8.3), s);
-    this.throwers = [t1, t2, t3, t4];
+    const press2 = new Press(V(27, 2.2), V(29.65, 2.2), s, false);
+    const press3 = new Press(V(43, 2.2), V(45.65, 2.2), s, false);
+    press2.interval = press3.interval = 0.5;
+    this.presses = [this.press, press2, press3];
+    const W = (id: string, type: WType, x: number) => new Thrower(id, type, V(x, -10.5), V(x, -8.3), s);
+    const t1 = W('t1', 'catapult', -4.5), t2 = W('t2', 'catapult', 4.5), t3 = W('t3', 'catapult', 13.5), t4 = W('t4', 'ballista', 20.2);
+    const t5 = W('t5', 'cannon', 29.5), t6 = W('t6', 'ballista', 36.5), t7 = W('t7', 'flamer', 45.5), t8 = W('t8', 'cannon', 52.5);
+    this.throwers = [t1, t2, t3, t4, t5, t6, t7, t8];
     this.furnace = new Furnace(V(19.4, 2.6), V(16.75, 2.6), V(22.2, 2.6), s);
-    const b1 = new Belt([V(-6.2, 1.0), V(-6.2, -8.3), V(-5.45, -8.3)], t1, this.beltTex);
-    const b2 = new Belt([V(-5.35, 1.0), V(-5.35, -1.6), V(4.5, -1.6), V(4.5, -7.35)], t2, this.beltTex);
-    const b3 = new Belt([V(19.0, 1.3), V(19.0, -2.0), V(13.5, -2.0), V(13.5, -7.35)], t3, this.beltTex);
-    const b4 = new Belt([V(20.2, 1.3), V(20.2, -7.35)], t4, this.beltTex);
-    this.belts = [b1, b2, b3, b4];
+    const p1 = this.press, f = this.furnace, tx = this.beltTex;
+    this.belts = [
+      new Belt([V(-6.2, 1.0), V(-6.2, -8.3), V(-5.45, -8.3)], t1, p1, tx),
+      new Belt([V(-5.35, 1.0), V(-5.35, -1.6), V(4.5, -1.6), V(4.5, -7.35)], t2, p1, tx),
+      new Belt([V(19.0, 1.3), V(19.0, -2.0), V(13.5, -2.0), V(13.5, -7.35)], t3, f, tx),
+      new Belt([V(20.2, 1.3), V(20.2, -7.35)], t4, f, tx),
+      new Belt([V(27, 1.0), V(27, -8.3), V(28.55, -8.3)], t5, press2, tx),
+      new Belt([V(27.85, 1.0), V(27.85, -1.6), V(36.5, -1.6), V(36.5, -7.35)], t6, press2, tx),
+      new Belt([V(43, 1.0), V(43, -8.3), V(44.55, -8.3)], t7, press3, tx),
+      new Belt([V(43.85, 1.0), V(43.85, -1.6), V(52.5, -1.6), V(52.5, -7.35)], t8, press3, tx),
+    ];
     for (const b of this.belts) s.add(b.group);
-    this.coinPads = [new CoinPad(V(0, -9.4), s), new CoinPad(V(17, -9.4), s)];
+    this.coinPads = [0, 17, 33, 49].map((x) => new CoinPad(V(x, -9.4), s));
     this.repair = new BuyPad('repair', 'REPAIR', 15, V(0, -5.6), s);
 
     this.marker.arrow.renderOrder = 5;
     s.add(this.marker.arrow, this.marker.ring);
 
-    this.helpers = [V(-1.5, 3.4), V(12.2, 3.4)].map((home) => {
+    this.helpers = [V(-1.5, 3.4), V(12.2, 3.4), V(32.2, 3.2)].map((home) => {
       const rig = buildWorker(HELPER);
       rig.root.visible = false;
       s.add(rig.root);
@@ -556,10 +612,16 @@ export class Game {
   /* ---------------------------------------------------------------- quests */
 
   private makeQuests(): Quest[] {
-    const [t1, t2, t3, t4] = this.throwers;
-    const [b1, b2, b3, b4] = this.belts;
-    const reveal = (o: Thrower | Belt | Furnace) => (instant: boolean) => this.reveal(o, instant);
-    return [
+    const [t1, t2, t3, t4, t5, t6, t7, t8] = this.throwers;
+    const [b1, b2, b3, b4, b5, b6, b7, b8] = this.belts;
+    const [, press2, press3] = this.presses;
+    const reveal = (o: Thrower | Belt | Furnace | Press) => (instant: boolean) => this.reveal(o, instant);
+    const bossDone = () => this.bossLive && this.surgeQueue === 0 && !this.horde.list.some((z) => z.surge && !z.dying);
+    const boss = (id: string, lvl: number, text: string, x: number): Quest => ({
+      id, text, boss: lvl, target: () => V(x, -16), start: () => this.startBoss(lvl), done: bossDone,
+      unlock: (i) => this.levelDone(lvl, i),
+    });
+    const L1: Quest[] = [
       { id: 'pick', text: 'Pick up bricks from the press', target: () => this.press.padPos, done: () => this.carry.count > 0 || this.stats.delivered > 0 },
       { id: 'load', text: 'Load the catapult with bricks', target: () => t1.padPos, done: () => this.stats.delivered > 0 },
       { id: 'cash', text: 'Collect the coins from the horde', target: () => this.coinPads[0].pos, done: () => this.stats.collected > 0 },
@@ -567,43 +629,23 @@ export class Game {
       { id: 't2', title: 'CATAPULT', cost: 40, at: t2.padPos, text: 'Build a second catapult', unlock: reveal(t2) },
       { id: 'b2', title: 'CONVEYOR', cost: 60, at: V(1.5, 0.4), text: 'Conveyor to the new catapult', unlock: reveal(b2) },
       { id: 'helper', title: 'HIRE HELPER', cost: 70, at: V(-1.5, 4.0), text: 'Hire a helper to carry bricks', unlock: (i) => this.hire(0, i) },
-      {
-        id: 'arms', title: 'STRONG ARMS', cost: 60, at: V(4.5, 3.4), text: 'Carry twice as many bricks',
-        unlock: () => (this.carry.cap = 24),
-      },
-      {
-        id: 'wood1', title: 'THICK LOGS', cost: 80, at: V(-2.2, -6.4), text: 'Stronger wood: thicker fence logs',
-        unlock: (i) => this.upgradeWood(1, i),
-      },
-      {
-        id: 'press', title: 'FAST PRESS', cost: 90, at: V(-3.5, 4.5), text: 'Make the press work faster',
-        unlock: () => (this.press.interval = 0.42),
-      },
-      {
-        id: 'expand', title: 'NEW YARD', cost: 150, at: V(7.3, 1.5), text: 'Expand the fort',
-        unlock: (instant) => {
-          this.world.expand();
-          this.horde.maxX = 24.6;
-          this.coinPads[1].active = true;
-          this.coinPads[1].pad.visible = true;
-          if (!instant) {
-            this.hud.showBanner('NEW YARD!', 'The fort just got bigger');
-            for (let i = 0; i < 40; i++) this.fx.emit(V(rand(10, 24), rand(-33, 9)), 0xb5bcc6, 3, 3, 0.8, 2.5, 4, 5);
-            for (let i = 0; i < 40; i++) this.horde.spawn();
-          }
-        },
-      },
+      { id: 'arms', title: 'STRONG ARMS', cost: 60, at: V(4.5, 3.4), text: 'Carry twice as many bricks', unlock: () => (this.carry.cap = 24) },
+      { id: 'wood1', title: 'THICK LOGS', cost: 80, at: V(-2.2, -6.4), text: 'Stronger wood: thicker fence logs', unlock: (i) => this.upgradeWood(1, i) },
+      { id: 'tar1', title: 'TAR PIT', cost: 70, at: V(2.8, -4.4), text: 'Pour a tar pit: it slows the horde', unlock: (i) => this.pourTar(0, i) },
+      { id: 'press', title: 'FAST PRESS', cost: 90, at: V(-3.5, 4.5), text: 'Make the press work faster', unlock: () => (this.press.interval = 0.42) },
+      boss('boss1', 1, 'Level 1: survive the horde!', 0),
+    ];
+    const L2: Quest[] = [
+      { id: 'expand', title: 'NEW YARD', cost: 150, at: V(7.3, 1.5), text: 'Open the East Yard', unlock: (i) => this.openYard(1, i) },
       { id: 'furnace', title: 'FURNACE', cost: 80, at: V(16.75, 2.6), text: 'Build a furnace for fire bricks', unlock: reveal(this.furnace) },
       { id: 'bake', text: 'Carry bricks into the furnace', target: () => this.furnace.inPos, done: () => this.stats.baked > 0 },
       { id: 't3', title: 'CATAPULT', cost: 100, at: t3.padPos, text: 'Build a catapult in the new yard', unlock: reveal(t3) },
       { id: 'helper2', title: 'HIRE HELPER', cost: 140, at: V(12.2, 3.8), text: 'Hire a second helper', unlock: (i) => this.hire(1, i) },
       { id: 'b3', title: 'FIRE BELT', cost: 90, at: V(16.3, -4.6), text: 'Conveyor from the furnace', unlock: reveal(b3) },
-      {
-        id: 'wood2', title: 'IRON BANDS', cost: 180, at: V(-2.2, -6.4), text: 'Strongest wood: iron-banded fence',
-        unlock: (i) => this.upgradeWood(2, i),
-      },
-      { id: 't4', title: 'CATAPULT', cost: 130, at: t4.padPos, text: 'Build a fourth catapult', unlock: reveal(t4) },
-      { id: 'b4', title: 'FIRE BELT', cost: 130, at: V(22.6, -4.6), text: 'Second fire conveyor', unlock: reveal(b4) },
+      { id: 'spikes', title: 'SPIKES', cost: 120, at: V(11.5, -5.8), text: 'Sharp stakes that stab zombies at the fence', unlock: (i) => this.setSpikes(1, i) },
+      { id: 'wood2', title: 'IRON BANDS', cost: 180, at: V(-2.2, -6.4), text: 'Strongest wood: iron-banded fence', unlock: (i) => this.upgradeWood(2, i) },
+      { id: 't4', title: 'BALLISTA', cost: 150, at: t4.padPos, text: 'Build a ballista: bolts pierce the crowd', unlock: reveal(t4) },
+      { id: 'b4', title: 'FIRE BELT', cost: 130, at: V(22.6, -4.6), text: 'Fire conveyor to the ballista', unlock: reveal(b4) },
       {
         id: 'helperUp', title: 'FAST HELPERS', cost: 160, at: V(-1.5, 4.0), text: 'Upgrade helpers: faster, carry more',
         unlock: (i) => {
@@ -612,20 +654,56 @@ export class Game {
           if (!i) this.hud.showBanner('HELPERS UPGRADED', 'Faster legs, bigger loads');
         },
       },
+      { id: 'tar2', title: 'TAR PIT', cost: 140, at: V(22.8, -7.6), text: 'Tar pit in front of the East Yard', unlock: (i) => this.pourTar(1, i) },
+      boss('boss', 2, 'Level 2: hold off the Big Horde!', 8),
+    ];
+    const L3: Quest[] = [
+      { id: 'expand2', title: 'THE QUARRY', cost: 260, at: V(23.4, -1.0), text: 'Open the Quarry', unlock: (i) => this.openYard(2, i) },
+      { id: 'press2', title: 'BRICK PRESS', cost: 180, at: V(27, 2.2), text: 'Build a second brick press', unlock: reveal(press2) },
+      { id: 't5', title: 'CANNON', cost: 240, at: t5.padPos, text: 'Build a cannon: huge blasts', unlock: reveal(t5) },
+      { id: 'b5', title: 'CONVEYOR', cost: 150, at: V(30.2, -4.5), text: 'Conveyor to the cannon', unlock: reveal(b5) },
+      { id: 't6', title: 'BALLISTA', cost: 220, at: t6.padPos, text: 'Build a second ballista', unlock: reveal(t6) },
+      { id: 'b6', title: 'CONVEYOR', cost: 180, at: V(33, -4.2), text: 'Conveyor to the ballista', unlock: reveal(b6) },
+      { id: 'helper3', title: 'HIRE HELPER', cost: 200, at: V(32.2, 3.8), text: 'Hire a helper for the Quarry', unlock: (i) => this.hire(2, i) },
+      { id: 'wood3', title: 'STONE WALL', cost: 320, at: V(34.5, 1.0), text: 'Rebuild the fence in stone', unlock: (i) => this.upgradeWood(3, i) },
+      { id: 'tar3', title: 'TAR PIT', cost: 200, at: V(38.6, -5.0), text: 'Tar pit in front of the Quarry', unlock: (i) => this.pourTar(2, i) },
       {
-        id: 'boss', text: 'Hold off the Big Horde!', target: () => V(8, -16),
-        start: () => this.startBoss(),
-        done: () => this.bossStarted && this.surgeQueue === 0 && !this.horde.list.some((z) => z.surge && !z.dying),
+        id: 'power', title: 'HEAVY AMMO', cost: 300, at: V(31.8, 0.4), text: 'Every weapon hits 50% harder',
+        unlock: (i) => {
+          this.powerK = 1.5;
+          if (!i) this.hud.showBanner('HEAVY AMMO!', 'Every weapon hits harder');
+        },
       },
+      boss('boss3', 3, 'Level 3: the Quarry horde is coming!', 24),
+    ];
+    const L4: Quest[] = [
+      { id: 'expand3', title: 'THE OUTPOST', cost: 400, at: V(39.4, -1.0), text: 'Open the Outpost', unlock: (i) => this.openYard(3, i) },
+      { id: 'press3', title: 'BRICK PRESS', cost: 260, at: V(43, 2.2), text: 'Build a third brick press', unlock: reveal(press3) },
+      { id: 't7', title: 'FLAMETHROWER', cost: 320, at: t7.padPos, text: 'Build a flamethrower: burns everything close', unlock: reveal(t7) },
+      { id: 'b7', title: 'CONVEYOR', cost: 200, at: V(46.2, -4.5), text: 'Conveyor to the flamethrower', unlock: reveal(b7) },
+      { id: 't8', title: 'CANNON', cost: 360, at: t8.padPos, text: 'Build a second cannon', unlock: reveal(t8) },
+      { id: 'b8', title: 'CONVEYOR', cost: 240, at: V(49, -4.2), text: 'Conveyor to the cannon', unlock: reveal(b8) },
+      { id: 'spikes2', title: 'STEEL SPIKES', cost: 380, at: V(54.6, -5.2), text: 'Steel spikes: deadlier stakes', unlock: (i) => this.setSpikes(2, i) },
+      {
+        id: 'reload', title: 'FAST RELOAD', cost: 420, at: V(47.8, 0.4), text: 'Every weapon fires faster',
+        unlock: (i) => {
+          this.reloadK = 0.65;
+          if (!i) this.hud.showBanner('FAST RELOAD!', 'Every weapon fires faster');
+        },
+      },
+      { id: 'tar4', title: 'TAR PIT', cost: 260, at: V(54.6, -1.0), text: 'Tar pit in front of the Outpost', unlock: (i) => this.pourTar(3, i) },
+      boss('boss4', 4, 'Final level: the Giant Horde!', 40),
       {
         id: 'end', text: 'The fort holds! Keep the horde back',
         start: () => {
-          this.hud.showBanner('FORT SECURED!', 'You beat the Big Horde. More waves are coming', 4);
+          this.hud.showBanner('FORT SECURED!', 'You beat all four levels. More waves are coming', 4);
           this.sfx.build();
           for (let i = 0; i < 6; i++) this.fx.emit(this.pos.clone().setY(1.5), [0xffd34a, 0x5bbcf0, 0xff7417][i % 3], 20, 6, 1.2, 1.3, -10, 8);
         },
       },
     ];
+    [L1, L2, L3, L4].forEach((L, i) => L.forEach((q) => (q.lvl = i + 1)));
+    return [...L1, ...L2, ...L3, ...L4];
   }
 
   private get quest() {
@@ -669,22 +747,58 @@ export class Game {
     this.refreshPads();
   }
 
-  private reveal(o: Thrower | Belt | Furnace, instant: boolean) {
+  private reveal(o: Thrower | Belt | Furnace | Press, instant: boolean) {
     const objs: THREE.Object3D[] =
-      o instanceof Thrower ? [o.model.group, o.pad] : o instanceof Belt ? [o.group] : [o.model.group, o.inPad, o.outPad];
+      o instanceof Thrower ? [o.model.group, o.pad] : o instanceof Belt ? [o.group] : o instanceof Press ? [o.model.group, o.pad] : [o.model.group, o.inPad, o.outPad];
     o.active = true;
     for (const g of objs) {
       g.visible = true;
       if (!instant) this.popIn(g);
     }
-    if (o instanceof Belt) {
-      if (o.target === this.throwers[0] || o.target === this.throwers[1]) this.press.belts.push(o);
-      else this.furnace.belts.push(o);
-    }
+    if (o instanceof Belt) o.src.belts.push(o);
     if (!instant) {
-      const p = o instanceof Belt ? o.pts[1] : o instanceof Thrower ? o.pos : o.pos;
+      const p = o instanceof Belt ? o.pts[1] : o.pos;
       this.fx.emit(V(p.x, p.z, 0.6), 0xffe37a, 26, 5, 0.9, 1.3, -12, 6);
     }
+  }
+
+  /** Open the next area: it joins onto the fort and the horde spreads along its fence. */
+  private openYard(k: number, instant: boolean) {
+    this.world.openYard(k);
+    this.horde.maxX = YARDS[k][1] - 0.4;
+    this.coinPads[k].active = true;
+    this.coinPads[k].pad.visible = true;
+    if (!instant) {
+      this.hud.showBanner(`LEVEL ${k + 1}: ${YARD_NAMES[k]}`, 'A new area joins the fort', 3);
+      const [a, b] = YARDS[k];
+      for (let i = 0; i < 40; i++) this.fx.emit(V(rand(a + 1, b - 1), rand(-33, 5)), 0xb5bcc6, 3, 3, 0.8, 2.5, 4, 5);
+      for (let i = 0; i < 40; i++) this.horde.spawn();
+    }
+  }
+
+  private pourTar(k: number, instant: boolean) {
+    this.world.addTar(k);
+    const [a, b] = YARDS[k];
+    this.horde.slow.push({ x0: a, x1: b, z0: -15.9, z1: -12.2 });
+    if (!instant) {
+      this.hud.showBanner('TAR PIT!', 'Zombies wading through it slow to a crawl');
+      this.fx.emit(V((a + b) / 2, -14, 0.4), 0x1d1712, 30, 4, 0.9, 1.6, -12, 4);
+    }
+  }
+
+  private setSpikes(level: number, instant: boolean) {
+    const f = this.world.fence;
+    f.spikeLevel = level;
+    f.refresh();
+    this.spikeDps = [0, 0.6, 1.6][level];
+    if (!instant) this.hud.showBanner(level === 1 ? 'SPIKES!' : 'STEEL SPIKES!', 'Zombies pushing on the fence get stabbed');
+  }
+
+  private levelDone(lvl: number, instant: boolean) {
+    this.bossLive = false;
+    if (instant || lvl >= 4) return;
+    this.hud.showBanner(`LEVEL ${lvl} COMPLETE!`, `Next: ${YARD_NAMES[lvl]}`, 3.4);
+    for (let i = 0; i < 5; i++) this.fx.emit(this.pos.clone().setY(1.5), [0xffd34a, 0x5bbcf0, 0x59d36b][i % 3], 18, 6, 1.2, 1.3, -10, 8);
   }
 
   private popIn(o: THREE.Object3D) {
@@ -692,14 +806,16 @@ export class Game {
     this.pops.push({ o, t: 0 });
   }
 
-  private startBoss() {
-    if (this.bossStarted) return;
-    this.bossStarted = true;
-    this.hud.showBanner('THE BIG HORDE!', 'Keep every catapult loaded', 3.4);
+  private startBoss(lvl: number) {
+    if (this.bossLive) return;
+    this.bossLive = true;
+    const [n, brutes, giants] = [[70, 5, 0], [150, 18, 1], [210, 26, 2], [280, 36, 4]][lvl - 1];
+    this.hud.showBanner(lvl === 4 ? 'THE GIANT HORDE!' : `LEVEL ${lvl} HORDE!`, 'Keep every weapon loaded', 3.4);
     this.sfx.alarm();
-    this.surgeQueue = 150;
-    for (let i = 0; i < 18; i++) this.horde.spawn(ZKind.Brute, true);
-    this.horde.spawn(ZKind.Giant, true);
+    this.surgeQueue = n;
+    for (let i = 0; i < brutes; i++) this.horde.spawn(ZKind.Brute, true);
+    for (let i = 0; i < giants; i++) this.horde.spawn(ZKind.Giant, true);
+    this.bossTotal = n + brutes + giants;
   }
 
   /* ---------------------------------------------------------------- moving things */
@@ -731,30 +847,85 @@ export class Game {
   }
 
   launch(k: Kind, m: THREE.Mesh, th: Thrower, t: Zed) {
-    this.scene.attach(m);
-    const from = th.pos.clone().add(new THREE.Vector3(-Math.sin(th.aim) * 0.6, 2.4, -Math.cos(th.aim) * 0.6));
+    const fire = k === 'fire', P = this.powerK;
+    th.model.group.updateWorldMatrix(true, true);
+    const from = th.model.group.localToWorld(th.model.muzzle.clone());
     const dist = Math.hypot(t.x - th.pos.x, t.z - th.pos.z);
-    const dur = 0.5 + dist * 0.022;
+    let proj: THREE.Object3D = m, dur: number, h: number, dmg: number, r: number;
+    if (th.type === 'catapult') {
+      this.scene.attach(m);
+      dur = 0.5 + dist * 0.022;
+      h = 2.2 + dist * 0.16;
+      dmg = (fire ? 3 : 1) * P;
+      r = fire ? 1.9 : 0.75;
+      this.sfx.throw();
+    } else {
+      // the brick is the ammo: it goes into the breech and a bolt or ball comes out
+      m.removeFromParent();
+      if (th.type === 'ballista') {
+        proj = boltMesh();
+        dur = 0.16 + dist * 0.011;
+        h = 0.5;
+        dmg = (fire ? 4 : 2) * P;
+        r = 0.45;
+        this.sfx.twang();
+      } else {
+        proj = cannonBall(fire);
+        dur = 0.55 + dist * 0.02;
+        h = 3 + dist * 0.13;
+        dmg = (fire ? 7 : 4) * P;
+        r = fire ? 3.2 : 2.5;
+        this.sfx.boom();
+        this.shake = Math.max(this.shake, 0.18);
+        this.fx.emit(from, 0xdedede, 10, 2, 0.9, 2.4, 1.5, 1.5);
+        this.fx.emit(from, 0xffb03a, 6, 3, 0.25, 1.6, 0, 1);
+      }
+      this.scene.add(proj);
+    }
     // lead the target a little
     const lead = t.inside ? 0.4 : 1;
     const to = V(t.x + Math.sin(t.yaw) * t.speed * dur * lead * 0.6, t.z + Math.cos(t.yaw) * t.speed * dur * lead * 0.6, 0.2);
     to.z = Math.min(to.z, t.inside ? 9 : this.horde.fenceZ - 0.3);
-    m.position.copy(from);
-    const dmg = k === 'fire' ? 3 : 1;
+    proj.position.copy(from);
     t.incoming += dmg;
-    this.shots.push({ m, from, to, t: 0, dur, h: 2.2 + dist * 0.16, k, target: t });
-    this.sfx.throw();
+    this.shots.push({ m: proj, from, to, t: 0, dur, h, k, target: t, w: th.type, th, dmg, r });
   }
 
   private impact(s: Shot) {
-    s.target.incoming = Math.max(0, s.target.incoming - (s.k === 'fire' ? 3 : 1));
+    s.target.incoming = Math.max(0, s.target.incoming - s.dmg);
     const fire = s.k === 'fire';
-    const dead = this.horde.hitAt(s.to.x, s.to.z, fire ? 1.9 : 0.75, fire ? 3 : 1);
-    this.fx.emit(s.to, fire ? 0xff8a1a : 0xd9452e, fire ? 14 : 6, fire ? 5 : 3.5, 0.6, 1, -16, 4);
-    this.fx.emit(s.to, 0xcbb38c, 4, 2, 0.5, 1.6, -4, 1.5);
+    let dead: Zed[];
+    if (s.w === 'ballista') {
+      // the bolt carries on through everything in its path
+      const dx = s.to.x - s.th.pos.x, dz = s.to.z - s.th.pos.z, d = Math.hypot(dx, dz) || 1;
+      dead = this.horde.hitLine(s.th.pos.x, s.th.pos.z, s.to.x + (dx / d) * 3.5, s.to.z + (dz / d) * 3.5, 0.4, s.dmg);
+      this.fx.emit(s.to, 0x9b6b3d, 5, 2.5, 0.5, 0.8, -14, 3);
+    } else {
+      dead = this.horde.hitAt(s.to.x, s.to.z, s.r, s.dmg);
+      if (s.w === 'cannon') {
+        this.fx.emit(s.to, 0xffa21a, 16, 6, 0.35, 1.8, -4, 4);
+        this.fx.emit(s.to, 0x8a6b4a, 22, 5, 0.9, 1.4, -14, 7);
+        this.fx.emit(s.to, 0x6f6f6f, 10, 2, 1.2, 2.6, 2, 2);
+        this.shake = Math.max(this.shake, 0.12);
+      } else {
+        this.fx.emit(s.to, fire ? 0xff8a1a : 0xd9452e, fire ? 14 : 6, fire ? 5 : 3.5, 0.6, 1, -16, 4);
+        this.fx.emit(s.to, 0xcbb38c, 4, 2, 0.5, 1.6, -4, 1.5);
+      }
+    }
     s.m.removeFromParent();
     this.sfx.thud();
     for (const z of dead) this.dropCoins(z);
+  }
+
+  /** Flamethrower: burns everything in a cone in front of it. */
+  spray(th: Thrower, dt: number) {
+    const fx = -Math.sin(th.aim), fz = -Math.cos(th.aim);
+    const dead = this.horde.hitCone(th.pos.x, th.pos.z, fx, fz, WSPEC.flamer.range, 0.93, (th.hot ? 5 : 3.2) * this.powerK * dt);
+    for (const z of dead) this.dropCoins(z);
+    th.model.group.updateWorldMatrix(true, true);
+    const from = th.model.group.localToWorld(th.model.muzzle.clone());
+    this.fx.spray(from, fx, fz, 3, 11);
+    this.sfx.flame();
   }
 
   private dropCoins(z: Zed) {
@@ -813,15 +984,16 @@ export class Game {
   }
 
   private yardMaxX() {
-    return this.world.expanded ? 24.55 : 8.55;
+    return YARDS[this.world.open - 1][1] - 0.45;
   }
 
   private collide(p = this.pos) {
     p.x = clamp(p.x, -8.55, this.yardMaxX());
     p.z = clamp(p.z, -11.4, 5.45);
-    const solids: [THREE.Vector3, number][] = [[this.press.pos, 1.45]];
+    const solids: [THREE.Vector3, number][] = [];
+    for (const pr of this.presses) if (pr.active) solids.push([pr.pos, 1.45]);
     if (this.furnace.active) solids.push([this.furnace.pos, 1.5]);
-    for (const t of this.throwers) if (t.active) solids.push([t.pos, 0.95]);
+    for (const t of this.throwers) if (t.active) solids.push([t.pos, 1.1]);
     for (const [c, r] of solids) {
       const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz);
       if (d < r && d > 1e-4) {
@@ -868,19 +1040,26 @@ export class Game {
   private upgradeWood(level: number, instant: boolean) {
     this.world.fence.setLevel(level);
     if (!instant) {
-      this.hud.showBanner(level === 1 ? 'THICK LOGS!' : 'IRON BANDS!', 'The fence can take a lot more punishment');
+      this.hud.showBanner(['', 'THICK LOGS!', 'IRON BANDS!', 'STONE WALL!'][level], 'The fence can take a lot more punishment');
       for (const s of this.world.fence.sections) {
-        if (this.world.fence.shown.has(s.tag)) this.fx.emit(V((s.x0 + s.x1) / 2, this.horde.fenceZ, 0.8), level === 1 ? 0xc27e45 : 0x5d646e, 8, 3, 0.8, 1.2, -10, 4);
+        if (this.world.fence.shown.has(s.tag)) this.fx.emit(V((s.x0 + s.x1) / 2, this.horde.fenceZ, 0.8), [0, 0xc27e45, 0x5d646e, 0xa7a49b][level], 8, 3, 0.8, 1.2, -10, 4);
       }
     }
   }
 
   /** Where a helper's load is most needed: the furnace when it runs low (red bricks only), else the emptiest catapult. */
-  private neediest(kind: Kind | null) {
+  private neediest(kind: Kind | null, from: THREE.Vector3) {
     const f = this.furnace;
-    if (kind === 'brick' && f.active && f.input.count < 6) return { st: f.input, at: f.inPos };
-    let best: Thrower | null = null;
-    for (const t of this.throwers) if (t.active && t.pile.room > 0 && (!best || t.pile.count < best.pile.count)) best = t;
+    if (kind === 'brick' && f.active && f.input.count < 6 && from.distanceTo(f.inPos) < 22) return { st: f.input, at: f.inPos };
+    let best: Thrower | null = null, bs = 1e9;
+    for (const t of this.throwers) {
+      if (!t.active || t.pile.room <= 0) continue;
+      const sc = t.pile.count + from.distanceTo(t.padPos) * 0.5;
+      if (sc < bs) {
+        bs = sc;
+        best = t;
+      }
+    }
     return best ? { st: best.pile, at: best.padPos } : null;
   }
 
@@ -889,10 +1068,19 @@ export class Game {
     for (const h of this.helpers) {
       if (!h.active) continue;
       // leave a few bricks on the pile for the player
-      const src =
-        this.press.pile.count > 3 ? { st: this.press.pile, at: this.press.padPos }
-        : this.furnace.active && this.furnace.output.count > 0 ? { st: this.furnace.output, at: this.furnace.outPos }
-        : null;
+      // nearest pile with bricks to spare (a few are left on press piles for the player)
+      let src: { st: Stack; at: THREE.Vector3 } | null = null;
+      let bd = 1e9;
+      for (const [st, at, min] of [
+        ...this.presses.filter((pr) => pr.active).map((pr) => [pr.pile, pr.padPos, 3] as const),
+        ...(this.furnace.active ? [[this.furnace.output, this.furnace.outPos, 0] as const] : []),
+      ]) {
+        const d = h.pos.distanceTo(at);
+        if (st.count > min && d < bd) {
+          bd = d;
+          src = { st, at };
+        }
+      }
       let target: THREE.Vector3 = h.home;
       if (h.goal === 'get') {
         const mismatch = src && h.carry.count > 0 && src.st.top !== h.carry.top;
@@ -900,7 +1088,7 @@ export class Game {
         else if (src) target = src.at;
       }
       if (h.goal === 'give') {
-        if (!h.dest || h.dest.st.room === 0) h.dest = this.neediest(h.carry.top);
+        if (!h.dest || h.dest.st.room === 0) h.dest = this.neediest(h.carry.top, h.pos);
         if (h.carry.count === 0) {
           h.goal = 'get';
           h.dest = null;
@@ -927,7 +1115,7 @@ export class Game {
         } else if (h.goal === 'give' && h.dest && near(h.pos, h.dest.at) && h.dest.st.room > 0) {
           const e = h.carry.pop((k) => h.dest!.st !== this.furnace.input || k === 'brick');
           if (e) this.hop(e.m, h.dest.st, e.k, 0.22, 1.0);
-          else h.dest = this.neediest(h.carry.top === 'brick' ? null : h.carry.top);
+          else h.dest = this.neediest(h.carry.top === 'brick' ? null : h.carry.top, h.pos);
         }
       }
       animateRig(h.rig, h, sp, this.helperSpeed, h.carry.count > 0, dt);
@@ -946,7 +1134,7 @@ export class Game {
 
     // pick up from piles
     const sources: Stack[] = [];
-    if (near(p, this.press.padPos)) sources.push(this.press.pile);
+    for (const pr of this.presses) if (pr.active && near(p, pr.padPos)) sources.push(pr.pile);
     if (this.furnace.active && near(p, this.furnace.outPos)) sources.push(this.furnace.output);
     for (const src of sources) {
       if (this.carry.room <= 0) break;
@@ -1042,7 +1230,7 @@ export class Game {
       const sec = secs.find((q) => z.x >= q.x0 && z.x < q.x1);
       if (sec) press.set(sec, (press.get(sec) ?? 0) + (z.kind === ZKind.Giant ? 16 : z.kind === ZKind.Brute ? 3.5 : 1.3 * z.scale));
     }
-    const armor = [1, 0.7, 0.45][f.level];
+    const armor = [1, 0.7, 0.45, 0.3][f.level];
     let changed = false;
     for (const sec of secs) {
       if (sec === f.broken) continue;
@@ -1072,6 +1260,9 @@ export class Game {
     const x = (sec.x0 + sec.x1) / 2;
     h.breach = { x, w: (sec.x1 - sec.x0) / 2 };
     f.refresh();
+    // the repair tile appears right behind the hole
+    this.repair.pos.set(clamp(x, -6, YARDS[this.world.open - 1][1] - 2.5), 0, -5.2);
+    this.repair.group.position.copy(this.repair.pos);
     this.repair.paid = 0;
     this.repair.done = false;
     this.repair.draw();
@@ -1104,8 +1295,8 @@ export class Game {
 
   private updateHorde(dt: number) {
     const h = this.horde;
-    const cap = this.world.expanded ? 400 : 230;
-    const want = Math.min(cap, 90 + this.bought * 16);
+    const cap = [230, 400, 470, 540][this.world.open - 1];
+    const want = Math.min(cap, 90 + this.bought * 12);
     const brute = Math.min(0.14, 0.02 + this.bought * 0.011);
     this.spawnAcc += dt * (this.surgeQueue > 0 ? 18 : 5);
     while (this.spawnAcc >= 1) {
@@ -1118,7 +1309,7 @@ export class Game {
       }
     }
     // regular surges once the fort is going
-    if (this.doneIds.has('t2') && !this.bossStarted) {
+    if (this.doneIds.has('t2') && !this.bossLive && this.quest.id !== 'end') {
       this.surgeT += dt;
       if (this.surgeT > 95) {
         this.surgeT = 0;
@@ -1138,6 +1329,18 @@ export class Game {
       }
     }
     h.update(dt, { pos: this.pos }, { maxX: this.yardMaxX() }, (z) => this.hitPlayer(z));
+    // spikes stab anything leaning on the fence
+    if (this.spikeDps > 0) {
+      for (const z of h.list) {
+        if (z.dying || !z.atFence) continue;
+        z.hp -= this.spikeDps * dt;
+        if (z.hp <= 0) {
+          z.dying = 0.001;
+          this.fx.emit(V(z.x, z.z, 0.8), 0x7a1f1a, 4, 2, 0.5, 0.9, -14, 3);
+          this.dropCoins(z);
+        }
+      }
+    }
   }
 
   /* ---------------------------------------------------------------- frame */
@@ -1148,7 +1351,8 @@ export class Game {
       this.movePlayer(dt);
       this.interact(dt);
     }
-    this.press.update(dt, this);
+    for (const pr of this.presses) if (pr.active) pr.update(dt, this);
+    this.world.update(dt);
     if (this.furnace.active) this.furnace.update(dt, this);
     for (const b of this.belts) if (b.active) b.update(dt, this);
     this.beltTex.offset.y -= dt * 1.9;
@@ -1183,11 +1387,15 @@ export class Game {
       const s = this.shots[i];
       s.t += dt / s.dur;
       const t = Math.min(1, s.t);
+      const prev = tmp.copy(s.m.position);
       s.m.position.lerpVectors(s.from, s.to, t);
       s.m.position.y += s.h * 4 * t * (1 - t);
-      s.m.rotation.x += dt * 9;
-      s.m.rotation.z += dt * 5;
-      if (s.k === 'fire' && Math.random() < 0.5) this.fx.emit(s.m.position, 0xffa21a, 1, 0.4, 0.3, 0.8, 1, 0.4);
+      if (s.w === 'ballista') s.m.lookAt(prev);
+      else {
+        s.m.rotation.x += dt * 9;
+        s.m.rotation.z += dt * 5;
+      }
+      if (s.k === 'fire' && s.w !== 'ballista' && Math.random() < 0.5) this.fx.emit(s.m.position, 0xffa21a, 1, 0.4, 0.3, 0.8, 1, 0.4);
       if (s.t >= 1) {
         this.shots.splice(i, 1);
         this.impact(s);
@@ -1249,6 +1457,11 @@ export class Game {
     this.camTarget.z = damp(this.camTarget.z, want.z, 5, dt);
     this.camera.position.copy(this.camTarget).add(off);
     this.camera.lookAt(this.camTarget);
+    if (this.shake > 0) {
+      this.shake = Math.max(0, this.shake - dt);
+      this.camera.position.x += rand(-1, 1) * this.shake;
+      this.camera.position.y += rand(-1, 1) * this.shake;
+    }
     // keep the sun's shadow box on the action
     this.light.position.set(this.camTarget.x - 9, 20, this.camTarget.z + 8);
     this.light.target.position.set(this.camTarget.x, 0, this.camTarget.z);
@@ -1263,11 +1476,13 @@ export class Game {
     const text = repairing ? 'The fence is broken: repair it!' : q.text;
     let prog: number | null = null;
     if (!repairing && q.cost && q.pad) prog = q.pad.paid / q.cost;
-    if (!repairing && q.id === 'boss' && this.bossStarted) {
+    if (!repairing && q.boss && this.bossLive) {
       const left = this.horde.list.filter((z) => z.surge && !z.dying).length + this.surgeQueue;
-      prog = 1 - left / 170;
+      prog = clamp(1 - left / this.bossTotal, 0, 1);
     }
-    h.setQuest(Math.min(this.doneIds.size + 1, this.quests.length), text, prog);
+    const lvl = q.lvl ?? 4;
+    h.setLevel(`LEVEL ${lvl} · ${YARD_NAMES[lvl - 1]}`);
+    h.setQuest(this.quests.filter((x) => x.lvl === lvl && this.doneIds.has(x.id)).length + 1, text, prog);
     const wood = this.woodPct();
     h.setFence(wood < 90 || this.horde.breach ? wood : null);
 
@@ -1276,10 +1491,10 @@ export class Game {
     const mk = this.marker;
     mk.arrow.visible = mk.ring.visible = !!g;
     if (g) {
-      const over = this.quest.id === 'boss' ? 0 : 1.1;
+      const over = this.quest.boss ? 0 : 1.1;
       mk.arrow.position.set(g.x, over + 0.6 + Math.abs(Math.sin(this.time * 3.5)) * 0.45, g.z);
       mk.arrow.rotation.y = this.time * 1.5;
-      mk.arrow.visible = this.quest.id !== 'boss' || repairing;
+      mk.arrow.visible = !this.quest.boss || repairing;
       mk.ring.position.set(g.x, 0.09, g.z);
       mk.ring.scale.setScalar(1 + Math.sin(this.time * 4) * 0.06);
       mk.ring.visible = mk.arrow.visible && Math.hypot(g.x - this.pos.x, g.z - this.pos.z) > 1.4;
@@ -1318,7 +1533,7 @@ export class Game {
     this.sfx.unlock();
     this.camTarget.set(this.pos.x, 0, this.pos.z);
     if (this.qi === 0) this.hud.showBanner('HOLD THE FORT', 'Feed the catapults, stop the horde', 2.8);
-    if (this.quest.id === 'boss') this.startBoss();
+    if (this.quest.boss) this.startBoss(this.quest.boss);
     this.refreshPads();
   }
 
@@ -1339,6 +1554,8 @@ export class Game {
     // saves from before helpers and wood upgrades listed progress by position
     const OLD = ['pick', 'load', 'cash', 'b1', 't2', 'b2', 'arms', 'press', 'expand', 'furnace', 'bake', 't3', 'b3', 't4', 'b4', 'boss', 'end'];
     const done = new Set(s.v === 1 ? OLD.slice(0, s.qi ?? 0) : s.v === 2 ? (s.done ?? []) : []);
+    // saves from before levels: anyone already in the East Yard has beaten level 1
+    if (done.has('expand')) done.add('boss1');
     for (const q of this.quests) if (done.has(q.id)) this.completeQuest(true, q);
     if (done.has('load')) this.stats.delivered = 1;
     if (done.has('cash')) this.stats.collected = 1;
@@ -1388,6 +1605,23 @@ class Fx {
       mesh.rotation.set(rand(0, 3), rand(0, 3), 0);
       const a = rand(0, Math.PI * 2), s = speed * rand(0.4, 1);
       this.live.push({ m: mesh, v: new THREE.Vector3(Math.cos(a) * s, up * rand(0.6, 1.2), Math.sin(a) * s), life, max: life, g, s: size * rand(0.7, 1.3) });
+      this.scene.add(mesh);
+    }
+  }
+
+  /** Jet of flame particles that rise as they fly. */
+  spray(at: THREE.Vector3, dx: number, dz: number, n: number, speed: number) {
+    const cols = [0xffe15a, 0xffa21a, 0xff5a1a];
+    for (let i = 0; i < n && this.live.length < 420; i++) {
+      const color = cols[i % 3];
+      let m = this.mats.get(color);
+      if (!m) this.mats.set(color, (m = new THREE.MeshStandardMaterial({ color, roughness: 0.6, emissive: color, emissiveIntensity: 0.8 })));
+      const mesh = this.free.pop() ?? new THREE.Mesh(this.geo, m);
+      mesh.material = m;
+      mesh.position.copy(at);
+      const s = speed * rand(0.7, 1.1);
+      const life = rand(0.45, 0.7);
+      this.live.push({ m: mesh, v: new THREE.Vector3(dx * s + rand(-1.4, 1.4), rand(-0.6, 0.9), dz * s + rand(-1.4, 1.4)), life, max: life, g: 2.5, s: rand(1.6, 2.6) });
       this.scene.add(mesh);
     }
   }

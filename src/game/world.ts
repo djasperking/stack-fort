@@ -2,27 +2,23 @@ import * as THREE from 'three';
 import { pineGeometries, buildCrate } from './models';
 import { mat, seeded } from './util';
 
+/** The four yards, west to east. Each one opens up as a new level begins, joined onto the last. */
+export const YARDS = [[-9, 9], [9, 25], [25, 41], [41, 57]] as const;
+export const YARD_NAMES = ['THE YARD', 'EAST YARD', 'THE QUARRY', 'THE OUTPOST'];
+
 /** Fence pieces, so parts can appear when the fort grows or vanish when the horde breaks through. */
-type Tag = 'front1' | 'front2' | 'west' | 'south1' | 'divider' | 'east2' | 'south2' | 'fieldW' | 'fieldDiv' | 'fieldE2';
+type Tag = string;
 
 interface Log { x: number; z: number; h: number; tag: Tag; lean: number }
 
-const SEGMENTS: [Tag, number, number, number, number][] = [
-  ['front1', -9, -12, 9, -12],
-  ['front2', 9, -12, 25, -12],
-  ['west', -9, -12, -9, 6],
-  ['south1', -9, 6, 9, 6],
-  ['divider', 9, -12, 9, 6],
-  ['east2', 25, -12, 25, 6],
-  ['south2', 9, 6, 25, 6],
-  ['fieldW', -9, -34, -9, -12],
-  ['fieldDiv', 9, -34, 9, -12],
-  ['fieldE2', 25, -34, 25, -12],
-];
+const SEGMENTS: [Tag, number, number, number, number][] = [['west', -9, -12, -9, 6], ['fieldW', -9, -34, -9, -12]];
+YARDS.forEach(([a, b], k) => {
+  SEGMENTS.push([`front${k}`, a, -12, b, -12], [`south${k}`, a, 6, b, 6], [`wall${k}`, b, -12, b, 6], [`field${k}`, b, -34, b, -12]);
+});
 
 /** One stretch of the front fence with its own wood integrity. */
 export interface Section {
-  tag: 'front1' | 'front2';
+  tag: string;
   x0: number;
   x1: number;
   hp: number;
@@ -37,17 +33,22 @@ interface FLog extends Log {
 }
 
 const WOOD = [0xb8723d, 0xcc8a4e, 0xc27e45];
+const STONE = [0x9a9890, 0xaeaba2, 0x8c8a84];
 
 export class Fence {
   logs: FLog[] = [];
   mesh: THREE.InstancedMesh;
-  shown = new Set<Tag>(['front1', 'west', 'south1', 'divider', 'fieldW', 'fieldDiv']);
+  shown = new Set<Tag>(['front0', 'west', 'south0', 'wall0', 'fieldW', 'field0']);
   sections: Section[] = [];
   /** section that has been broken through, if any */
   broken: Section | null = null;
-  /** 0 plain logs, 1 thick logs, 2 thick logs with iron bands */
+  /** 0 plain logs, 1 thick logs, 2 iron bands, 3 stone wall */
   level = 0;
   bands: THREE.Group;
+  spikes: THREE.InstancedMesh;
+  /** 0 none, 1 wooden stakes, 2 steel spikes */
+  spikeLevel = 0;
+  private spikePts: { x: number; tag: Tag; tilt: number; h: number }[] = [];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
@@ -66,7 +67,7 @@ export class Fence {
       scene.add(sp);
       return sp;
     };
-    for (const [tag, a, b, n] of [['front1', -9, 9, 6], ['front2', 9, 25, 5]] as const) {
+    for (const [tag, a, b, n] of YARDS.map(([a, b], k) => [`front${k}`, a, b, k === 0 ? 6 : 5] as const)) {
       for (let i = 0; i < n; i++) {
         const fill = bar(0x5bd16b);
         fill.center.set(0, 0.5);
@@ -80,7 +81,7 @@ export class Fence {
         const t = i / n;
         const field = tag.startsWith('field');
         const x = ax + (bx - ax) * t;
-        const sec = tag === 'front1' || tag === 'front2' ? this.sections.findIndex((q) => q.tag === tag && x >= q.x0 - 0.01 && x <= q.x1 + 0.01) : -1;
+        const sec = tag.startsWith('front') ? this.sections.findIndex((q) => q.tag === tag && x >= q.x0 - 0.01 && x <= q.x1 + 0.01) : -1;
         this.logs.push({ x, z: az + (bz - az) * t, h: (field ? 1.5 : 0.85) + r() * 0.14, tag, lean: (r() - 0.5) * 0.06, sec, shade: i % 3 });
       }
     }
@@ -93,7 +94,7 @@ export class Fence {
     // iron bands across the front (yard side), shown at wood level 2
     this.bands = new THREE.Group();
     const iron = mat(0x3d434c, 0.45, 0.7);
-    for (const [x0, x1, tag] of [[-9, 9, 'front1'], [9, 25, 'front2']] as const) {
+    for (const [x0, x1, tag] of YARDS.map(([a, b], k) => [a, b, `front${k}`] as const)) {
       for (const y of [0.3, 0.68]) {
         const b = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.09, 0.05), iron);
         b.position.set((x0 + x1) / 2, y, -11.8);
@@ -104,12 +105,19 @@ export class Fence {
     }
     this.bands.visible = false;
     scene.add(this.bands);
+    // sharpened stakes angled out at the horde, in front of every front fence
+    for (const [x0, x1, tag] of YARDS.map(([a, b], k) => [a, b, `front${k}`] as const))
+      for (let x = x0 + 0.3; x < x1 - 0.2; x += 0.62) this.spikePts.push({ x: x + (r() - 0.5) * 0.15, tag, tilt: 0.75 + r() * 0.3, h: 0.9 + r() * 0.3 });
+    const sg = new THREE.ConeGeometry(0.09, 1, 6).translate(0, 0.5, 0);
+    this.spikes = new THREE.InstancedMesh(sg, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.2 }), this.spikePts.length);
+    this.spikes.castShadow = true;
+    scene.add(this.spikes);
     this.refresh();
   }
 
   setLevel(level: number) {
     this.level = level;
-    const max = [100, 180, 300][level];
+    const max = [100, 180, 300, 480][level];
     for (const s of this.sections) {
       const k = s.hp / s.max;
       s.max = max;
@@ -120,7 +128,8 @@ export class Fence {
 
   /** Lean and darken damaged logs; knock a broken section flat. */
   refresh() {
-    const thick = this.level >= 1 ? 1.22 : 1;
+    const thick = this.level >= 3 ? 1.4 : this.level >= 1 ? 1.22 : 1;
+    const stone = this.level >= 3;
     this.logs.forEach((l, i) => {
       const vis = this.shown.has(l.tag);
       const sec = l.sec >= 0 ? this.sections[l.sec] : null;
@@ -135,11 +144,24 @@ export class Fence {
       this.s.set(sc, l.h * sc * (down ? 0.85 : 1), sc);
       this.m.compose(this.v, this.q, this.s);
       this.mesh.setMatrixAt(i, this.m);
-      this.mesh.setColorAt(i, this.c.set(WOOD[l.shade]).lerp(this.dark, Math.min(0.75, dmg * 0.8)));
+      this.mesh.setColorAt(i, this.c.set(stone && l.sec >= 0 ? STONE[l.shade] : WOOD[l.shade]).lerp(this.dark, Math.min(0.75, dmg * 0.8)));
     });
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.instanceColor!.needsUpdate = true;
-    this.bands.visible = this.level >= 2;
+    this.bands.visible = this.level === 2;
+    this.spikePts.forEach((p, i) => {
+      const on = this.spikeLevel > 0 && this.shown.has(p.tag);
+      this.e.set(-p.tilt, 0, 0);
+      this.q.setFromEuler(this.e);
+      this.v.set(p.x, 0, -12.35);
+      const k = on ? 1 : 0.0001;
+      this.s.set(k * (this.spikeLevel > 1 ? 1.1 : 1.3), p.h * k, k * (this.spikeLevel > 1 ? 1.1 : 1.3));
+      this.m.compose(this.v, this.q, this.s);
+      this.spikes.setMatrixAt(i, this.m);
+      this.spikes.setColorAt(i, this.c.set(this.spikeLevel > 1 ? 0xb9c2cc : 0xd8a86a));
+    });
+    this.spikes.instanceMatrix.needsUpdate = true;
+    if (this.spikes.instanceColor) this.spikes.instanceColor.needsUpdate = true;
     for (const b of this.bands.children) b.visible = this.shown.has(b.userData.tag);
     for (const s of this.sections) this.drawBar(s);
   }
@@ -160,13 +182,21 @@ export class Fence {
 /** Ground, fences, forest, rocks, pond: everything that does not move. */
 export class World {
   fence: Fence;
-  yard2: THREE.Mesh;
-  /** trees and rocks standing where the new yard goes; cleared when it opens */
-  lockedTrees: THREE.InstancedMesh[] = [];
-  lockedRocks: THREE.InstancedMesh;
-  expanded = false;
+  yards: THREE.Mesh[] = [];
+  /** how many yards are open */
+  open = 1;
+  /** trees and rocks standing where each later yard goes; cleared when it opens */
+  lockedTrees: THREE.InstancedMesh[][] = [[], [], [], []];
+  lockedRocks: (THREE.InstancedMesh | null)[] = [null, null, null, null];
+  private bubbles: { m: THREE.Mesh; t: number; x0: number; x1: number }[] = [];
+  private scene: THREE.Scene;
+
+  get expanded() {
+    return this.open > 1;
+  }
 
   constructor(scene: THREE.Scene) {
+    this.scene = scene;
     const flat = (w: number, d: number, color: number, x: number, z: number, y: number, rough = 0.95) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(color, rough));
       m.rotation.x = -Math.PI / 2;
@@ -175,13 +205,16 @@ export class World {
       scene.add(m);
       return m;
     };
-    flat(260, 260, 0x6dbf4c, 0, 0, 0);
+    flat(300, 260, 0x6dbf4c, 20, 0, 0);
     // the horde's field: trampled dirt
-    flat(34, 22.5, 0xbc9a6c, 8, -23, 0.008);
-    // the fort yard: packed sand
-    flat(18, 18, 0xeed39f, 0, -3, 0.012);
-    this.yard2 = flat(16, 18, 0xeed39f, 17, -3, 0.012);
-    this.yard2.visible = false;
+    flat(66, 22.5, 0xbc9a6c, 24, -23, 0.008);
+    // the yards: packed sand, then gravel at the quarry, then red earth at the outpost
+    const ground = [0xeed39f, 0xeed39f, 0xd6d0c2, 0xe4b98a];
+    YARDS.forEach(([a, b], k) => {
+      const y = flat(b - a, 18, ground[k], (a + b) / 2, -3, 0.012);
+      y.visible = k === 0;
+      this.yards.push(y);
+    });
     // pond to the west
     const pond = new THREE.Mesh(new THREE.CircleGeometry(8, 40), mat(0x2f6a96, 0.15, 0.1));
     pond.rotation.x = -Math.PI / 2;
@@ -200,39 +233,42 @@ export class World {
     // forest around the fort
     const r = seeded(42);
     const free: { x: number; z: number; s: number }[] = [];
-    const locked: { x: number; z: number; s: number }[] = [];
-    for (let i = 0; i < 900 && free.length < 230; i++) {
-      const x = -48 + r() * 100, z = -30 + r() * 62;
-      const inFort = x > -10.5 && x < 26.5 && z > -36 && z < 7.5;
+    const locked: { x: number; z: number; s: number }[][] = [[], [], [], []];
+    for (let i = 0; i < 2200 && free.length < 330; i++) {
+      const x = -48 + r() * 135, z = -30 + r() * 62;
+      const inFort = x > -10.5 && x < 58.5 && z > -36 && z < 7.5;
       const inPond = ((x + 19.5) / 9.5) ** 2 + ((z + 3) / 12.5) ** 2 < 1;
       if (inPond) continue;
-      if (x > 9.6 && x < 24.4 && z > -11.4 && z < 5.4) {
-        if (locked.length < 26 && r() < 0.6) locked.push({ x, z, s: 0.75 + r() * 0.4 });
+      const k = YARDS.findIndex(([a, b]) => x > a + 0.6 && x < b - 0.6);
+      if (k > 0 && z > -11.4 && z < 5.4) {
+        if (locked[k].length < 26 && r() < 0.6) locked[k].push({ x, z, s: 0.75 + r() * 0.4 });
         continue;
       }
       if (inFort) continue;
       free.push({ x, z, s: 0.8 + r() * 0.6 });
     }
     this.addTrees(scene, free);
-    this.lockedTrees = this.addTrees(scene, locked);
+    for (let k = 1; k < 4; k++) this.lockedTrees[k] = this.addTrees(scene, locked[k]);
 
-    // rock band behind the horde, and rocks filling the field of the future yard
+    // rock band behind the horde, and rocks filling the field of each future yard
     const rockGeo = new THREE.DodecahedronGeometry(0.9, 0);
     const rockMat = new THREE.MeshStandardMaterial({ color: 0xa3abb5, roughness: 0.85, flatShading: true });
-    const band: THREE.Matrix4[] = [], field: THREE.Matrix4[] = [];
+    const band: THREE.Matrix4[] = [];
+    const field: THREE.Matrix4[][] = [[], [], [], []];
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-    for (let x = -12; x <= 30; x += 1.5)
+    for (let x = -12; x <= 61; x += 1.5)
       for (let z = -44; z <= -34.5; z += 1.5) {
         e.set(r() * 3, r() * 3, r() * 3);
         const s = 0.8 + r() * 0.6;
         band.push(m.clone().compose(new THREE.Vector3(x + r() * 0.6, 0.3, z + r() * 0.6), q.setFromEuler(e).clone(), new THREE.Vector3(s, s * 0.9, s)));
       }
-    for (let x = 10; x <= 24; x += 1.45)
-      for (let z = -33.5; z <= -12.8; z += 1.45) {
-        e.set(r() * 3, r() * 3, r() * 3);
-        const s = 0.72 + r() * 0.25;
-        field.push(m.clone().compose(new THREE.Vector3(x + r() * 0.3, 0.35, z + r() * 0.3), q.setFromEuler(e).clone(), new THREE.Vector3(s, s, s)));
-      }
+    for (let k = 1; k < 4; k++)
+      for (let x = YARDS[k][0] + 1; x <= YARDS[k][1] - 1; x += 1.45)
+        for (let z = -33.5; z <= -12.8; z += 1.45) {
+          e.set(r() * 3, r() * 3, r() * 3);
+          const s = 0.72 + r() * 0.25;
+          field[k].push(m.clone().compose(new THREE.Vector3(x + r() * 0.3, 0.35, z + r() * 0.3), q.setFromEuler(e).clone(), new THREE.Vector3(s, s, s)));
+        }
     const inst = (list: THREE.Matrix4[]) => {
       const im = new THREE.InstancedMesh(rockGeo, rockMat, list.length);
       list.forEach((mm, i) => im.setMatrixAt(i, mm));
@@ -242,10 +278,10 @@ export class World {
       return im;
     };
     inst(band);
-    this.lockedRocks = inst(field);
+    for (let k = 1; k < 4; k++) this.lockedRocks[k] = inst(field[k]);
 
     // crates and props outside the fence
-    for (const [x, z, ry] of [[-10.4, 4.6, 0.2], [-10.6, 3.3, -0.3], [-10.2, 3.9, 0.6], [10.6, 5.2, 0.1], [-6, 7.4, 0.4]]) {
+    for (const [x, z, ry] of [[-10.4, 4.6, 0.2], [-10.6, 3.3, -0.3], [-10.2, 3.9, 0.6], [59.6, 5.2, 0.1], [-6, 7.4, 0.4], [30, 7.6, 0.7]]) {
       const c = buildCrate();
       c.position.set(x, 0, z);
       c.rotation.y = ry;
@@ -274,17 +310,57 @@ export class World {
     return [trunk, leaves];
   }
 
-  /** Open the second yard: new fences go up, the divider comes down, trees and rocks are cleared. */
-  expand() {
-    this.expanded = true;
-    this.yard2.visible = true;
-    for (const t of ['front2', 'east2', 'south2', 'fieldE2'] as Tag[]) this.fence.shown.add(t);
-    this.fence.shown.delete('divider');
-    this.fence.shown.delete('fieldDiv');
+  /** Open yard k: its fences go up, the wall it shares with the last yard comes down, trees and rocks are cleared. */
+  openYard(k: number) {
+    this.open = Math.max(this.open, k + 1);
+    this.yards[k].visible = true;
+    for (const t of [`front${k}`, `south${k}`, `wall${k}`, `field${k}`]) this.fence.shown.add(t);
+    this.fence.shown.delete(`wall${k - 1}`);
+    this.fence.shown.delete(`field${k - 1}`);
     this.fence.refresh();
-    for (const im of this.lockedTrees) im.visible = false;
-    this.lockedRocks.visible = false;
+    for (const im of this.lockedTrees[k]) im.visible = false;
+    if (this.lockedRocks[k]) this.lockedRocks[k]!.visible = false;
   }
 
+  /** Bubbling tar spread in front of yard k's fence. */
+  addTar(k: number) {
+    const [a, b] = YARDS[k];
+    const g = new THREE.Group();
+    const tar = mat(0x17130f, 0.12, 0.35);
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(b - a - 0.6, 3.4), tar);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set((a + b) / 2, 0.025, -14.1);
+    pool.receiveShadow = true;
+    g.add(pool);
+    const rim = new THREE.Mesh(new THREE.PlaneGeometry(b - a - 0.2, 3.8), mat(0x4a3b2c, 0.9));
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.set((a + b) / 2, 0.02, -14.1);
+    g.add(rim);
+    // glossy lumps
+    const r = seeded(100 + k);
+    for (let i = 0; i < 14; i++) {
+      const blob = new THREE.Mesh(new THREE.SphereGeometry(0.3 + r() * 0.3, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), tar);
+      blob.scale.y = 0.25;
+      blob.position.set(a + 0.6 + r() * (b - a - 1.2), 0.02, -15.6 + r() * 3);
+      g.add(blob);
+    }
+    for (let i = 0; i < 10; i++) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), mat(0x241d16, 0.08, 0.4));
+      g.add(m);
+      this.bubbles.push({ m, t: r() * 2, x0: a + 0.5, x1: b - 0.5 });
+    }
+    this.scene.add(g);
+  }
 
+  update(dt: number) {
+    for (const b of this.bubbles) {
+      b.t += dt * 0.7;
+      if (b.t >= 1) {
+        b.t = 0;
+        b.m.position.set(b.x0 + Math.random() * (b.x1 - b.x0), 0.02, -15.6 + Math.random() * 3);
+      }
+      const k = Math.sin(b.t * Math.PI);
+      b.m.scale.set(k + 0.01, k * 0.8 + 0.01, k + 0.01);
+    }
+  }
 }

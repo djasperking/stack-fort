@@ -99,6 +99,17 @@ export class Sfx {
       this.tone(180 + Math.random() * 60, 0.18, 'sawtooth', 0.02, 120);
     }
   }
+  boom() {
+    if (!this.gate('boom', 0.15)) return;
+    this.noise(0.5, 0.35, 420);
+    this.tone(90, 0.4, 'sine', 0.2, 38);
+  }
+  twang() {
+    if (this.gate('twang', 0.08)) this.tone(320, 0.14, 'triangle', 0.06, 160);
+  }
+  flame() {
+    if (this.gate('flame', 0.12)) this.noise(0.16, 0.06, 1800);
+  }
   ouch() {
     if (this.gate('ouch', 0.4)) this.tone(260, 0.25, 'square', 0.07, 120);
   }

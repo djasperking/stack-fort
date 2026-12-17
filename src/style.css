@@ -386,3 +386,19 @@ body.playing #hud {
 @keyframes breathe {
   50% { transform: scale(1.04); }
 }
+
+#level {
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 58px);
+  left: max(12px, env(safe-area-inset-left));
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(24, 28, 36, 0.62);
+  color: #ffd34a;
+  font: 800 11px/1.2 system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+#level:empty {
+  display: none;
+}

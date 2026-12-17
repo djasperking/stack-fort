@@ -30,7 +30,7 @@ export interface Zed {
 }
 
 const SHIRTS = [0x5b84e8, 0xd95454, 0x4fae66, 0xdca43b, 0x9566cc, 0x6f7c8c, 0xd7dde4, 0x3c9ea0, 0xe07fb0, 0x8c6a4a];
-const MAX = 520;
+const MAX = 560;
 
 /** The horde outside the fence: hundreds of zombies, drawn as two instanced meshes. */
 export class Horde {
@@ -46,6 +46,8 @@ export class Horde {
   /** how many are leaning on the fence right now */
   pressing = 0;
   pressX = 0;
+  /** tar pits: anything walking through moves at a crawl */
+  slow: { x0: number; x1: number; z0: number; z1: number }[] = [];
 
   private m4 = new THREE.Matrix4();
   private q = new THREE.Quaternion();
@@ -141,6 +143,42 @@ export class Horde {
     return dead;
   }
 
+  /** Damage everything along a line (a ballista bolt goes straight through). */
+  hitLine(x0: number, z0: number, x1: number, z1: number, w: number, dmg: number) {
+    const dead: Zed[] = [];
+    const lx = x1 - x0, lz = z1 - z0, l2 = lx * lx + lz * lz || 1;
+    for (const q of this.list) {
+      if (q.dying) continue;
+      const t = Math.max(0, Math.min(1, ((q.x - x0) * lx + (q.z - z0) * lz) / l2));
+      const dx = q.x - (x0 + lx * t), dz = q.z - (z0 + lz * t), rr = w + q.scale * 0.22;
+      if (dx * dx + dz * dz > rr * rr) continue;
+      q.hp -= dmg;
+      q.hitFlash = 0.15;
+      if (q.hp <= 0) {
+        q.dying = 0.001;
+        dead.push(q);
+      }
+    }
+    return dead;
+  }
+
+  /** Damage everything inside a cone (flamethrower). */
+  hitCone(x: number, z: number, fx: number, fz: number, range: number, cosHalf: number, dmg: number) {
+    const dead: Zed[] = [];
+    for (const q of this.list) {
+      if (q.dying) continue;
+      const dx = q.x - x, dz = q.z - z, d = Math.hypot(dx, dz);
+      if (d > range || d < 0.01 || (dx * fx + dz * fz) / d < cosHalf) continue;
+      q.hp -= dmg;
+      q.hitFlash = 0.1;
+      if (q.hp <= 0) {
+        q.dying = 0.001;
+        dead.push(q);
+      }
+    }
+    return dead;
+  }
+
   /** Best target for a thrower at (x, z): anything inside the fort first, then whoever is closest to the fence. */
   pickTarget(x: number, z: number, range: number) {
     let best: Zed | null = null, bestScore = -1e9;
@@ -190,6 +228,7 @@ export class Horde {
       const dx = tx - q.x, dz = tz - q.z, d = Math.hypot(dx, dz);
       // heavy, lurching steps: a surge forward on every other stride
       sp *= 0.65 + 0.7 * Math.max(0, Math.sin(q.phase * 0.5));
+      if (!q.inside) for (const s of this.slow) if (q.x > s.x0 && q.x < s.x1 && q.z > s.z0 && q.z < s.z1) sp *= 0.3;
       q.moving = d > 0.05;
       if (d > 0.05) {
         const step = Math.min(d, sp * dt);

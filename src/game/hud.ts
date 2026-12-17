@@ -5,6 +5,8 @@ export class Hud {
   private coins = $('coin-n');
   private coinBox = $('coins');
   private qNum = $('q-num');
+  private level = $('level');
+  private levelText = '';
   private qText = $('q-text');
   private qBar = $('q-bar');
   private qFill = $('q-fill');
@@ -42,6 +44,12 @@ export class Hud {
     }
     this.qBar.classList.toggle('hidden', progress === null);
     if (progress !== null) this.qFill.style.width = `${Math.round(progress * 100)}%`;
+  }
+
+  setLevel(text: string) {
+    if (text === this.levelText) return;
+    this.levelText = text;
+    this.level.textContent = text;
   }
 
   setFence(hp: number | null) {
