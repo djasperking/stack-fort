@@ -2,144 +2,43 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Last Shelter</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#8fd0f2" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Stack Fort</title>
   </head>
   <body>
-    <div id="app"></div>
+    <canvas id="view"></canvas>
 
-    <div id="hud" class="hidden">
-      <div id="vignette"></div>
-      <div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
-      <div id="hitmarker"></div>
-      <div id="location"><div class="name"></div><div class="sub"></div></div>
-      <div id="prompt"></div>
-      <div id="search"><div class="bar"><div class="fill"></div></div></div>
-      <div id="reload"><div class="bar"><div class="fill"></div></div><span>Reloading</span></div>
-      <div id="toast"></div>
-      <div id="feed"></div>
-
-      <!-- top left: player status -->
-      <div id="status" class="hud-card">
-        <div class="stat health"><i class="ic" style="--ic:url(/ui/icons/health.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div><div class="ghost"></div></div><span class="lbl">Health</span></div><span class="val" id="hp-val"></span></div>
-        <div class="stat stamina"><i class="ic" style="--ic:url(/ui/icons/stamina.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div></div><span class="lbl">Stamina</span></div><span class="val" id="st-val"></span></div>
-        <div class="stat food need" id="need-food"><i class="ic" style="--ic:url(/ui/icons/food.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div></div><span class="lbl">Hunger</span></div><span class="val"></span></div>
-        <div class="stat water need" id="need-water"><i class="ic" style="--ic:url(/ui/icons/water.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div></div><span class="lbl">Thirst</span></div><span class="val"></span></div>
-      </div>
-
-      <!-- story: current chapter and objectives -->
-      <div id="objective" class="hud-card hidden"><div class="o-head"><span class="o-ch"></span><span class="o-dist"></span></div><ul class="o-list"></ul></div>
-      <!-- radio / dialogue -->
-      <div id="radio"><div class="r-ava"></div><div class="r-body"><div class="r-head"><b class="r-who"></b><span class="r-role"></span><span class="r-wave"><i></i><i></i><i></i><i></i></span></div><p class="r-text"></p></div></div>
-
-      <!-- bottom left: survival indicators, carrying capacity, status effects -->
-      <div id="survival" class="hud-card">
-        <div id="conditions"></div>
-        <div class="stat rest need" id="need-rest"><i class="ic" style="--ic:url(/ui/icons/rest.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div></div><span class="lbl">Rest</span></div><span class="val"></span></div>
-        <div class="stat noise"><i class="ic" style="--ic:url(/ui/icons/noise.svg)"></i><div class="meter"><div class="bar"><div class="fill"></div></div><span class="lbl">Noise</span></div><span class="val" id="noise-val">Quiet</span></div>
-        <div class="stat carry"><i class="ic" style="--ic:url(/ui/icons/weight.svg)"></i><div class="meter"><div class="bar"><div class="fill" id="carry-fill"></div></div><span class="lbl">Carrying</span></div><span class="val" id="weight-val"></span></div>
-        <div class="stance-tag" id="stance"></div>
-      </div>
-
-      <!-- bottom right: weapon and quick slots -->
-      <div id="weapon" class="hud-card">
-        <div class="wtop">
-          <i class="wicon" id="weapon-icon"></i>
-          <div class="winfo"><div class="name" id="weapon-name"></div><div class="ammo" id="weapon-ammo"></div></div>
-        </div>
-        <div class="dur"><div class="bar"><div class="fill" id="weapon-dur"></div></div><span id="weapon-dur-val"></span></div>
-        <div class="slots"><span data-slot="1"><i></i><b>1</b></span><span data-slot="2"><i></i><b>2</b></span><span data-slot="3"><i></i><b>3</b></span></div>
-      </div>
-
-      <div id="buildbar" class="hidden"></div>
-      <!-- top right: compass, minimap, place, time, weather -->
-      <div id="nav">
-        <div id="compass"><div class="strip" id="compass-strip"></div><b class="mark"></b></div>
-        <div id="minimap-wrap"><canvas id="minimap" width="220" height="220"></canvas><div class="n">N</div></div>
-        <div class="navinfo">
-          <div id="place-name">Hollow Creek</div>
-          <div class="row"><span id="clock"></span><span id="weather"><i class="ic" id="weather-ic"></i><span id="weather-txt">Clear</span></span></div>
-          <div id="stats-line"></div>
+    <div id="hud">
+      <div id="quest">
+        <span id="q-num">1</span>
+        <div class="q-body">
+          <p id="q-text"></p>
+          <div id="q-bar" class="hidden"><i id="q-fill"></i></div>
         </div>
       </div>
+      <div id="coins"><i class="coin"></i><b id="coin-n">0</b></div>
+      <button id="sound" aria-label="Sound on or off"></button>
+      <div id="fence" class="hidden"><span>FENCE</span><div><i id="fence-fill"></i></div></div>
     </div>
 
-    <div id="loot-panel" class="panel hidden">
-      <div class="panel-head"><h2 id="loot-title">Container</h2><span class="sub" id="loot-sub"></span></div>
-      <div id="loot-list" class="list"></div>
-      <div class="panel-foot">
-        <span id="loot-weight"></span>
-        <div class="btns"><button id="loot-take-all">Take all <kbd>F</kbd></button><button id="loot-close">Close <kbd>E</kbd></button></div>
+    <div id="banner"><h2></h2><p></p></div>
+    <div id="edge"></div>
+    <div id="flash"></div>
+    <div id="joy"><div id="knob"></div></div>
+
+    <section id="home">
+      <div class="home-card">
+        <p class="kicker">Build · Stack · Survive</p>
+        <h1><span>STACK</span><span>FORT</span></h1>
+        <p class="tag">The horde is at the fence. Stack bricks, feed the catapults, grow your fort.</p>
+        <button id="play"><span id="play-label">Play</span></button>
+        <button id="restart" class="hidden">Start over</button>
+        <p id="phone" class="hidden">Play on your phone: open <b></b></p>
+        <p class="how">Drag anywhere to move · or use WASD</p>
       </div>
-    </div>
-
-    <div id="inv-panel" class="panel wide hidden">
-      <div class="panel-head tabs">
-        <button data-tab="bag">Backpack</button><button data-tab="craft">Crafting</button><button data-tab="status">Status</button>
-        <span class="sub" id="inv-sub"></span>
-      </div>
-      <div class="weightbar"><div class="fill" id="inv-weight-fill"></div><span id="inv-weight-text"></span></div>
-      <div id="inv-filters" class="filters"></div>
-      <div id="inv-list" class="list"></div>
-      <div class="panel-foot"><span id="inv-desc" class="dim">Hover an item for details.</span><div class="btns"><button id="inv-close">Close <kbd>Tab</kbd></button></div></div>
-    </div>
-
-    <div id="start-screen" class="home">
-      <header class="home-top">
-        <div class="brand"><span class="mark">LS</span><span>Last Shelter</span></div>
-        <div class="home-meta"><span class="dot"></span>Hollow Creek · Day 1</div>
-      </header>
-
-      <main class="home-main">
-        <p class="eyebrow">A survival story</p>
-        <h1 class="home-title">Last<br />Shelter</h1>
-        <p class="home-tag">The town fell three weeks ago. A voice on the bunker radio says there is still a way out.</p>
-
-        <div class="home-actions">
-          <button id="start-btn" class="play"><span class="play-fill"></span><span class="play-label">Play</span></button>
-          <button class="view-toggle ghost" data-view-toggle>Camera: third person</button>
-        </div>
-        <button id="newgame-btn" class="newgame hidden">Start a new story instead</button>
-
-        <div id="phone-hint" class="hidden">
-          <span class="ph-ic" aria-hidden="true"></span>
-          <div><b>Use your phone as the controller</b><span>On the same Wi-Fi, open <code id="phone-url"></code></span></div>
-        </div>
-      </main>
-
-      <footer class="home-foot">
-        <ul class="pillars"><li><b>Scavenge</b>Houses, clinics and the police station</li><li><b>Fortify</b>Build defences around your bunker</li><li><b>Escape</b>Find the pilot and fly out</li></ul>
-        <p class="credits">Characters, animals &amp; animations: Quaternius (CC0) · Textures, models &amp; sky: Poly Haven (CC0) · Icons: Lorc, Delapouite, Skoll, sbed &amp; John Colburn, <a href="https://game-icons.net" target="_blank" rel="noopener">game-icons.net</a> (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>)</p>
-      </footer>
-    </div>
-
-    <div id="fade"></div>
-
-    <div id="pause-screen" class="overlay hidden">
-      <div class="title-card small">
-        <h1>PAUSED</h1>
-        <button id="resume-btn">Click to resume</button>
-        <button class="view-toggle" data-view-toggle>Camera: third person</button>
-      </div>
-    </div>
-
-    <div id="ending" class="overlay hidden">
-      <div class="end-card">
-        <p class="eyebrow">The end of the beginning</p>
-        <h1>You escaped<br />Hollow Creek</h1>
-        <p class="end-text">The town shrinks to a grey smudge beneath you. Reyes takes the controls and turns toward the coast, where the radio says there are lights.</p>
-        <p id="end-stats"></p>
-        <div class="end-btns"><button id="end-roam" class="play ready"><span class="play-label">Keep exploring</span></button><button id="end-menu" class="view-toggle ghost">Back to the title</button></div>
-      </div>
-    </div>
-
-    <div id="death-screen" class="overlay hidden red">
-      <div class="title-card small">
-        <h1>YOU DIED</h1>
-        <p id="death-stats"></p>
-        <button id="respawn-btn">Try again</button>
-      </div>
-    </div>
+    </section>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

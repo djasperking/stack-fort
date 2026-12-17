@@ -1,0 +1,286 @@
+import * as THREE from 'three';
+import { zombieGeometries } from './models';
+import { rand, pick, dampAngle } from './util';
+
+export const ZKind = { Walker: 0, Brute: 1, Giant: 2 } as const;
+export type ZKind = (typeof ZKind)[keyof typeof ZKind];
+
+export interface Zed {
+  x: number;
+  z: number;
+  yaw: number;
+  speed: number;
+  hp: number;
+  kind: ZKind;
+  scale: number;
+  /** >0 while falling over */
+  dying: number;
+  phase: number;
+  /** where along the fence this one is heading */
+  tx: number;
+  inside: boolean;
+  /** bricks already flying at it */
+  incoming: number;
+  surge: boolean;
+  hitFlash: number;
+}
+
+const SHIRTS = [0x5b84e8, 0xd95454, 0x4fae66, 0xdca43b, 0x9566cc, 0x6f7c8c, 0xd7dde4, 0x3c9ea0, 0xe07fb0, 0x8c6a4a];
+const MAX = 520;
+
+/** The horde outside the fence: hundreds of zombies, drawn as two instanced meshes. */
+export class Horde {
+  list: Zed[] = [];
+  body: THREE.InstancedMesh;
+  shirt: THREE.InstancedMesh;
+  minX = -8.6;
+  maxX = 8.6;
+  readonly fenceZ = -12;
+  readonly backZ = -33;
+  /** a gap in the fence, if it has been broken */
+  breach: { x: number; w: number } | null = null;
+  /** how many are leaning on the fence right now */
+  pressing = 0;
+  pressX = 0;
+
+  private m4 = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private e = new THREE.Euler(0, 0, 0, 'YXZ');
+  private p = new THREE.Vector3();
+  private s = new THREE.Vector3();
+  private c = new THREE.Color();
+  private grid = new Map<number, number[]>();
+
+  constructor(scene: THREE.Scene) {
+    const g = zombieGeometries();
+    this.body = new THREE.InstancedMesh(g.body, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), MAX);
+    this.shirt = new THREE.InstancedMesh(g.shirt, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }), MAX);
+    for (const m of [this.body, this.shirt]) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.frustumCulled = false;
+      m.count = 0;
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(m);
+    }
+    // instance colours must exist before first draw
+    for (let i = 0; i < MAX; i++) {
+      this.body.setColorAt(i, this.c.set(0xffffff));
+      this.shirt.setColorAt(i, this.c.set(pick(SHIRTS)));
+    }
+  }
+
+  get alive() {
+    let n = 0;
+    for (const z of this.list) if (!z.dying) n++;
+    return n;
+  }
+
+  spawn(kind: ZKind = ZKind.Walker, surge = false, near = false) {
+    if (this.list.length >= MAX) return null;
+    const scale = kind === ZKind.Giant ? 2.5 : kind === ZKind.Brute ? 1.45 : rand(0.92, 1.08);
+    const z: Zed = {
+      x: rand(this.minX + 0.5, this.maxX - 0.5),
+      z: near ? rand(this.fenceZ - 14, this.fenceZ - 1) : rand(this.backZ - 3, this.backZ + 2),
+      yaw: 0,
+      speed: kind === ZKind.Giant ? 0.75 : kind === ZKind.Brute ? rand(0.8, 0.95) : rand(0.85, 1.35) * (surge ? 1.35 : 1),
+      hp: kind === ZKind.Giant ? 60 : kind === ZKind.Brute ? 5 : 1,
+      kind,
+      scale,
+      dying: 0,
+      phase: rand(0, 10),
+      tx: rand(this.minX + 0.6, this.maxX - 0.6),
+      inside: false,
+      incoming: 0,
+      surge,
+      hitFlash: 0,
+    };
+    const i = this.list.length;
+    this.list.push(z);
+    const shirt = kind === ZKind.Giant ? 0x5a2a2a : kind === ZKind.Brute ? 0x8e2a2a : pick(SHIRTS);
+    this.shirt.setColorAt(i, this.c.set(shirt));
+    this.body.setColorAt(i, this.c.set(kind === ZKind.Walker ? 0xffffff : 0xd6c2b2));
+    this.shirt.instanceColor!.needsUpdate = true;
+    this.body.instanceColor!.needsUpdate = true;
+    return z;
+  }
+
+  /** Damage everything within r of (x, z). Returns the ones that died. */
+  hitAt(x: number, z: number, r: number, dmg: number) {
+    const dead: Zed[] = [];
+    for (const q of this.list) {
+      if (q.dying) continue;
+      const rr = r + q.scale * 0.25;
+      const dx = q.x - x, dz = q.z - z;
+      if (dx * dx + dz * dz > rr * rr) continue;
+      q.hp -= dmg;
+      q.hitFlash = 0.15;
+      if (q.hp <= 0) {
+        q.dying = 0.001;
+        dead.push(q);
+        // knocked back away from the hit
+        const d = Math.hypot(dx, dz) || 1;
+        q.x += (dx / d) * 0.3;
+        q.z += (dz / d) * 0.3;
+      }
+    }
+    return dead;
+  }
+
+  /** Best target for a thrower at (x, z): anything inside the fort first, then whoever is closest to the fence. */
+  pickTarget(x: number, z: number, range: number) {
+    let best: Zed | null = null, bestScore = -1e9;
+    for (const q of this.list) {
+      if (q.dying || q.incoming >= q.hp) continue;
+      const d = Math.hypot(q.x - x, q.z - z);
+      if (d > range) continue;
+      const score = q.inside ? 1000 - d : q.z * 2 - d * 0.25 + (q.kind === ZKind.Giant ? 6 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = q;
+      }
+    }
+    return best;
+  }
+
+  private cell(x: number, z: number) {
+    return (Math.floor(x / 0.9) + 500) * 10000 + (Math.floor(z / 0.9) + 500);
+  }
+
+  update(dt: number, player: { pos: THREE.Vector3 }, yard: { maxX: number }, onTouch: (z: Zed) => void) {
+    const fz = this.fenceZ;
+    const br = this.breach;
+    this.pressing = 0;
+    let px = 0;
+
+    for (const q of this.list) {
+      if (q.dying) {
+        q.dying += dt;
+        continue;
+      }
+      q.hitFlash = Math.max(0, q.hitFlash - dt);
+      let tx: number, tz: number, sp = q.speed;
+      const throughGap = br && Math.abs(q.x - br.x) < br.w + 1.5 && q.z > fz - 4;
+      if (q.inside) {
+        tx = player.pos.x;
+        tz = player.pos.z;
+        sp = q.speed * 1.55;
+      } else if (throughGap) {
+        tx = br!.x;
+        tz = fz + 3;
+      } else {
+        tx = q.tx;
+        tz = fz - 0.45;
+      }
+      const dx = tx - q.x, dz = tz - q.z, d = Math.hypot(dx, dz);
+      if (d > 0.05) {
+        const step = Math.min(d, sp * dt);
+        q.x += (dx / d) * step;
+        q.z += (dz / d) * step;
+        q.yaw = dampAngle(q.yaw, Math.atan2(dx, dz), 5, dt);
+        q.phase += dt * sp * 4.2;
+      } else {
+        q.phase += dt * 1.5;
+      }
+      if (!q.inside) {
+        const canPass = br && Math.abs(q.x - br.x) < br.w;
+        if (!canPass && q.z > fz - 0.42 * q.scale) q.z = fz - 0.42 * q.scale;
+        if (canPass && q.z > fz + 0.4) q.inside = true;
+        if (q.z > fz - 1.1 && !canPass) {
+          this.pressing += q.kind === ZKind.Giant ? 8 : q.kind === ZKind.Brute ? 2 : 1;
+          px += q.x;
+        }
+        q.x = Math.max(this.minX + 0.3, Math.min(this.maxX - 0.3, q.x));
+      } else {
+        q.x = Math.max(-8.5, Math.min(yard.maxX - 0.3, q.x));
+        q.z = Math.max(fz + 0.3, Math.min(5.4, q.z));
+        if (Math.hypot(player.pos.x - q.x, player.pos.z - q.z) < 0.75 + q.scale * 0.15) onTouch(q);
+      }
+    }
+    this.pressX = this.pressing ? px / Math.max(1, this.pressing) : 0;
+    this.separate();
+
+    // remove fallen bodies
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      if (this.list[i].dying > 0.75) {
+        const last = this.list.length - 1;
+        if (i !== last) {
+          this.list[i] = this.list[last];
+          this.shirt.getColorAt(last, this.c);
+          this.shirt.setColorAt(i, this.c);
+          this.body.getColorAt(last, this.c);
+          this.body.setColorAt(i, this.c);
+        }
+        this.list.pop();
+        this.shirt.instanceColor!.needsUpdate = true;
+        this.body.instanceColor!.needsUpdate = true;
+      }
+    }
+    this.draw();
+  }
+
+  /** Push zombies apart so they pile up into a crowd instead of one spot. */
+  private separate() {
+    const grid = this.grid;
+    grid.clear();
+    const L = this.list;
+    for (let i = 0; i < L.length; i++) {
+      if (L[i].dying) continue;
+      const k = this.cell(L[i].x, L[i].z);
+      let a = grid.get(k);
+      if (!a) grid.set(k, (a = []));
+      a.push(i);
+    }
+    for (let i = 0; i < L.length; i++) {
+      const a = L[i];
+      if (a.dying) continue;
+      const cx = Math.floor(a.x / 0.9), cz = Math.floor(a.z / 0.9);
+      for (let ox = -1; ox <= 1; ox++)
+        for (let oz = -1; oz <= 1; oz++) {
+          const list = grid.get((cx + ox + 500) * 10000 + (cz + oz + 500));
+          if (!list) continue;
+          for (const j of list) {
+            if (j <= i) continue;
+            const b = L[j];
+            const min = 0.3 * (a.scale + b.scale);
+            const dx = b.x - a.x, dz = b.z - a.z;
+            const d2 = dx * dx + dz * dz;
+            if (d2 >= min * min || d2 < 1e-6) continue;
+            const d = Math.sqrt(d2), push = (min - d) * 0.5;
+            const nx = dx / d, nz = dz / d;
+            const wa = b.scale / (a.scale + b.scale), wb = 1 - wa;
+            a.x -= nx * push * wa * 2;
+            a.z -= nz * push * wa * 2;
+            b.x += nx * push * wb * 2;
+            b.z += nz * push * wb * 2;
+          }
+        }
+    }
+  }
+
+  private draw() {
+    const { m4, q, e, p, s } = this;
+    for (let i = 0; i < this.list.length; i++) {
+      const z = this.list[i];
+      const sw = Math.sin(z.phase);
+      let tilt = 0.08, y = Math.abs(sw) * 0.05 * z.scale, sc = z.scale;
+      if (z.dying) {
+        const t = Math.min(1, z.dying / 0.3);
+        tilt = -1.5 * t;
+        y = 0;
+        if (z.dying > 0.5) sc *= Math.max(0.01, 1 - (z.dying - 0.5) / 0.25);
+      }
+      if (z.hitFlash > 0) sc *= 1.08;
+      e.set(tilt, z.yaw + sw * 0.08, z.dying ? 0 : sw * 0.1);
+      q.setFromEuler(e);
+      p.set(z.x, y, z.z);
+      s.set(sc, sc, sc);
+      m4.compose(p, q, s);
+      this.body.setMatrixAt(i, m4);
+      this.shirt.setMatrixAt(i, m4);
+    }
+    this.body.count = this.shirt.count = this.list.length;
+    this.body.instanceMatrix.needsUpdate = true;
+    this.shirt.instanceMatrix.needsUpdate = true;
+  }
+}

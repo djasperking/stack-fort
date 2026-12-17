@@ -1,32 +1,63 @@
 import './style.css';
-import { Assets } from './core/Assets';
-import { Game } from './Game';
-import { CharLib } from './world/Characters';
-import { StorySystem } from './systems/StorySystem';
+import { Game } from './game/game';
 
-const btn = document.getElementById('start-btn') as HTMLButtonElement;
-btn.disabled = true;
-const label = btn.querySelector('.play-label') as HTMLElement;
-label.textContent = 'Loading 0%';
-let pa = 0, pc = 0;
-const show = () => {
-  const p = pa * 0.75 + pc * 0.25;
-  label.textContent = `Loading ${Math.round(p * 100)}%`;
-  btn.style.setProperty('--p', String(p));
-};
-Promise.all([
-  Assets.load((p) => { pa = p; show(); }),
-  CharLib.load((p) => { pc = p; show(); }),
-]).then(() => {
-  btn.disabled = false;
-  const saved = StorySystem.saved();
-  label.textContent = saved ? 'Continue' : 'Play';
-  btn.classList.add('ready');
-  if (saved) {
-    btn.title = saved.chapter;
-    const sub = document.createElement('small'); sub.className = 'play-sub'; sub.textContent = saved.chapter;
-    btn.appendChild(sub); btn.classList.add('has-sub');
-    document.getElementById('newgame-btn')!.classList.remove('hidden');
-  }
-  new Game(document.getElementById('app')!);
+const canvas = document.getElementById('view') as HTMLCanvasElement;
+const game = new Game(canvas);
+
+// stop phones zooming or scrolling while you play
+for (const ev of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu']) {
+  document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+}
+document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
+const home = document.getElementById('home')!;
+const play = document.getElementById('play')!;
+const playLabel = document.getElementById('play-label')!;
+const restart = document.getElementById('restart')!;
+if (game.hasSave) {
+  playLabel.textContent = 'Continue';
+  restart.classList.remove('hidden');
+}
+
+play.addEventListener('click', () => {
+  home.classList.add('gone');
+  document.body.classList.add('playing');
+  game.start();
+  if (matchMedia('(pointer: coarse)').matches) void document.documentElement.requestFullscreen?.().catch(() => undefined);
 });
+restart.addEventListener('click', () => {
+  Game.reset();
+  location.reload();
+});
+
+const sound = document.getElementById('sound')!;
+const drawSound = () => sound.classList.toggle('off', !game.sfx.on);
+drawSound();
+sound.addEventListener('click', (e) => {
+  e.stopPropagation();
+  game.sfx.toggle();
+  drawSound();
+});
+
+// on a computer, show the address to open on a phone
+if (!matchMedia('(pointer: coarse)').matches) {
+  fetch('/__lan')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d: { urls: string[] } | null) => {
+      if (!d?.urls?.length) return;
+      const el = document.getElementById('phone')!;
+      el.querySelector('b')!.textContent = d.urls[0];
+      el.classList.remove('hidden');
+    })
+    .catch(() => undefined);
+}
+
+let last = performance.now();
+function frame(now: number) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  game.update(dt);
+  game.render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);

@@ -1,0 +1,82 @@
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** On-screen panels: coins, current goal, fence health, banners, off-screen goal arrow. */
+export class Hud {
+  private coins = $('coin-n');
+  private coinBox = $('coins');
+  private qNum = $('q-num');
+  private qText = $('q-text');
+  private qBar = $('q-bar');
+  private qFill = $('q-fill');
+  private quest = $('quest');
+  private fence = $('fence');
+  private fenceFill = $('fence-fill');
+  private banner = $('banner');
+  private edge = $('edge');
+  private flashEl = $('flash');
+  private shown = -1;
+  private qKey = '';
+  private bannerT = 0;
+
+  setCoins(n: number) {
+    const v = Math.floor(n);
+    if (v === this.shown) return;
+    if (v > this.shown && this.shown >= 0) {
+      this.coinBox.classList.remove('bump');
+      void this.coinBox.offsetWidth;
+      this.coinBox.classList.add('bump');
+    }
+    this.shown = v;
+    this.coins.textContent = v >= 10000 ? `${(v / 1000).toFixed(1)}k` : String(v);
+  }
+
+  setQuest(num: number, text: string, progress: number | null) {
+    const key = `${num}|${text}`;
+    if (key !== this.qKey) {
+      this.qKey = key;
+      this.qNum.textContent = String(num);
+      this.qText.textContent = text;
+      this.quest.classList.remove('new');
+      void this.quest.offsetWidth;
+      this.quest.classList.add('new');
+    }
+    this.qBar.classList.toggle('hidden', progress === null);
+    if (progress !== null) this.qFill.style.width = `${Math.round(progress * 100)}%`;
+  }
+
+  setFence(hp: number | null) {
+    this.fence.classList.toggle('hidden', hp === null);
+    if (hp !== null) {
+      this.fenceFill.style.width = `${Math.max(0, hp)}%`;
+      this.fence.classList.toggle('low', hp < 35);
+    }
+  }
+
+  showBanner(title: string, sub = '', secs = 2.6) {
+    this.banner.querySelector('h2')!.textContent = title;
+    this.banner.querySelector('p')!.textContent = sub;
+    this.banner.classList.remove('on');
+    void this.banner.offsetWidth;
+    this.banner.classList.add('on');
+    this.bannerT = secs;
+  }
+
+  tick(dt: number) {
+    if (this.bannerT > 0) {
+      this.bannerT -= dt;
+      if (this.bannerT <= 0) this.banner.classList.remove('on');
+    }
+  }
+
+  /** Arrow at the screen edge pointing at an off-screen goal. */
+  setEdge(x: number, y: number, angle: number, show: boolean) {
+    this.edge.classList.toggle('on', show);
+    if (show) this.edge.style.transform = `translate(${x}px, ${y}px) rotate(${angle}rad)`;
+  }
+
+  flash() {
+    this.flashEl.classList.remove('on');
+    void this.flashEl.offsetWidth;
+    this.flashEl.classList.add('on');
+  }
+}
