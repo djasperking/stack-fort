@@ -2,7 +2,13 @@
 export class Sfx {
   private ctx: AudioContext | null = null;
   private out: GainNode | null = null;
-  on = localStorage.getItem('sf.sound') !== 'off';
+  on = (() => {
+    try {
+      return localStorage.getItem('sf.sound') !== 'off';
+    } catch {
+      return true;
+    }
+  })();
   private last = new Map<string, number>();
 
   unlock() {
@@ -17,7 +23,11 @@ export class Sfx {
 
   toggle() {
     this.on = !this.on;
-    localStorage.setItem('sf.sound', this.on ? 'on' : 'off');
+    try {
+      localStorage.setItem('sf.sound', this.on ? 'on' : 'off');
+    } catch {
+      /* no storage: the choice lasts this visit */
+    }
     return this.on;
   }
 

@@ -2205,6 +2205,7 @@ export class Game {
   /* ---------------------------------------------------------------- save */
 
   save() {
+    try {
     localStorage.setItem(
       SAVE,
       JSON.stringify({
@@ -2213,6 +2214,9 @@ export class Game {
         iron: this.iron, wood: this.wood, spears: this.spears, lv: this.throwers.map((t) => t.lvl),
       }),
     );
+    } catch {
+      /* no storage here: progress lasts this visit */
+    }
   }
 
   private load() {
@@ -2254,7 +2258,11 @@ export class Game {
   }
 
   static reset() {
-    localStorage.removeItem(SAVE);
+    try {
+      localStorage.removeItem(SAVE);
+    } catch {
+      /* nothing saved */
+    }
   }
 
   get hasSave() {

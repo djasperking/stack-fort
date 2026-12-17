@@ -40,7 +40,7 @@ sound.addEventListener('click', (e) => {
 });
 
 // on a computer, show the address to open on a phone
-if (!matchMedia('(pointer: coarse)').matches) {
+if (import.meta.env.DEV && !matchMedia('(pointer: coarse)').matches) {
   fetch('/__lan')
     .then((r) => (r.ok ? r.json() : null))
     .then((d: { urls: string[] } | null) => {
