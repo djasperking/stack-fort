@@ -15,6 +15,11 @@ export class Hud {
   private qFill = $('q-fill');
   private quest = $('quest');
   private fence = $('fence');
+  private waveBox = $('wave');
+  private waveT = $('wave-t');
+  private waveS = $('wave-s');
+  private waveFill = $('wave-fill');
+  private waveKey = '';
   private boss = $('boss');
   private bossFill = $('boss-fill');
   private fenceFill = $('fence-fill');
@@ -64,6 +69,18 @@ export class Hud {
     if (text === this.levelText) return;
     this.levelText = text;
     this.level.textContent = text;
+  }
+
+  /** Big panel at the bottom: the current wave and how much is left, or the countdown to the next. */
+  setWave(title: string, sub: string, k: number | null, urgent: boolean) {
+    const key = `${title}|${sub}|${urgent}`;
+    if (key !== this.waveKey) {
+      this.waveKey = key;
+      this.waveT.textContent = title;
+      this.waveS.textContent = sub;
+      this.waveBox.classList.toggle('urgent', urgent);
+    }
+    this.waveFill.style.width = k === null ? '100%' : `${Math.round(k * 100)}%`;
   }
 
   setBoss(k: number | null) {

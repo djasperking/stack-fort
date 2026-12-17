@@ -64,6 +64,9 @@ export class Sfx {
   drop(n: number) {
     if (this.gate('drop', 0.045)) this.tone(300 - Math.min(n, 30) * 4, 0.07, 'square', 0.035);
   }
+  tick() {
+    if (this.gate('tick', 0.5)) this.tone(880, 0.12, 'square', 0.05);
+  }
   coin() {
     if (!this.gate('coin', 0.05)) return;
     this.tone(1320, 0.06, 'square', 0.03);

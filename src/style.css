@@ -458,3 +458,47 @@ body.playing #hud {
   height: 100%;
   background: linear-gradient(90deg, #ff3b2a, #ff8a3a);
 }
+
+#wave {
+  position: absolute;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 220px;
+  padding: 8px 18px 9px;
+  border-radius: 16px;
+  background: rgba(24, 28, 36, 0.72);
+  color: #fff;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+#wave b {
+  display: block;
+  font: 900 22px/1.05 system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  color: #ffd34a;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+#wave small {
+  display: block;
+  margin-top: 2px;
+  font: 700 12px/1.2 system-ui, sans-serif;
+  color: #dfe5ec;
+}
+#wave div {
+  margin-top: 6px;
+  height: 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+#wave-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #ff5a3a, #ffb03a);
+}
+#wave.urgent b {
+  color: #ff5a4a;
+  animation: throb 0.5s infinite alternate;
+}

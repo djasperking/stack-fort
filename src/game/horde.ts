@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { zombieGeometries, dogGeometry, patchZombieMaterial } from './characters';
+import { zombieGeometries, dogGeometry, bearGeometry, patchZombieMaterial } from './characters';
 import { rand, pick, dampAngle } from './util';
 
-export const ZKind = { Walker: 0, Brute: 1, Giant: 2, Dog: 3 } as const;
+export const ZKind = { Walker: 0, Brute: 1, Giant: 2, Dog: 3, Wolf: 4, Bear: 5 } as const;
 export type ZKind = (typeof ZKind)[keyof typeof ZKind];
 
 export interface Zed {
@@ -37,6 +37,13 @@ export interface Zed {
 const SHIRTS = [0x5b84e8, 0xd95454, 0x4fae66, 0xdca43b, 0x9566cc, 0x6f7c8c, 0xd7dde4, 0x3c9ea0, 0xe07fb0, 0x8c6a4a];
 const MAX = 560;
 const MAXD = 200;
+const MAXB = 40;
+/** per kind: scale, health, speed, skin tint */
+const BEAST: Record<number, [() => number, number, () => number, number]> = {
+  3: [() => rand(1.0, 1.2), 2, () => rand(2.3, 2.9), 0xffffff],
+  4: [() => rand(1.3, 1.45), 6, () => rand(2.7, 3.2), 0xc4ccd6],
+  5: [() => rand(1.9, 2.15), 32, () => rand(1.3, 1.6), 0xffffff],
+};
 
 /** The horde outside the fence: hundreds of zombies, drawn as two instanced meshes. */
 export class Horde {
@@ -44,6 +51,7 @@ export class Horde {
   body: THREE.InstancedMesh;
   shirt: THREE.InstancedMesh;
   dogs: THREE.InstancedMesh;
+  bears: THREE.InstancedMesh;
   minX = -8.6;
   maxX = 8.6;
   readonly fenceZ = -12;
@@ -65,6 +73,7 @@ export class Horde {
   private grid = new Map<number, number[]>();
   private anim: THREE.InstancedBufferAttribute;
   private dogAnim: THREE.InstancedBufferAttribute;
+  private bearAnim: THREE.InstancedBufferAttribute;
   private t = 0;
 
   constructor(scene: THREE.Scene) {
@@ -103,6 +112,19 @@ export class Horde {
       this.shirt.setColorAt(i, this.c.set(pick(SHIRTS)));
     }
     for (let i = 0; i < MAXD; i++) this.dogs.setColorAt(i, this.c.set(0xffffff));
+    // zombie bears
+    this.bearAnim = new THREE.InstancedBufferAttribute(new Float32Array(MAXB * 4), 4);
+    this.bearAnim.setUsage(THREE.DynamicDrawUsage);
+    const bg = bearGeometry();
+    bg.setAttribute('aAnim', this.bearAnim);
+    this.bears = new THREE.InstancedMesh(bg, patchZombieMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })), MAXB);
+    this.bears.customDepthMaterial = patchZombieMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
+    this.bears.castShadow = this.bears.receiveShadow = true;
+    this.bears.frustumCulled = false;
+    this.bears.count = 0;
+    this.bears.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(this.bears);
+    for (let i = 0; i < MAXB; i++) this.bears.setColorAt(i, this.c.set(0xffffff));
   }
 
   get alive() {
@@ -113,19 +135,21 @@ export class Horde {
 
   spawn(kind: ZKind = ZKind.Walker, surge = false, near = false) {
     if (this.list.length >= MAX) return null;
-    if (kind === ZKind.Dog && this.list.filter((q) => q.kind === ZKind.Dog).length >= MAXD) return null;
-    const scale = kind === ZKind.Giant ? 2.4 : kind === ZKind.Brute ? 1.4 : kind === ZKind.Dog ? rand(1.0, 1.2) : rand(1.0, 1.15);
-    const hp = kind === ZKind.Giant ? 160 : kind === ZKind.Brute ? 12 : kind === ZKind.Dog ? 2 : 3;
+    const beast = BEAST[kind];
+    if ((kind === ZKind.Dog || kind === ZKind.Wolf) && this.list.filter((q) => q.kind === ZKind.Dog || q.kind === ZKind.Wolf).length >= MAXD) return null;
+    if (kind === ZKind.Bear && this.list.filter((q) => q.kind === ZKind.Bear).length >= MAXB) return null;
+    const scale = beast ? beast[0]() : kind === ZKind.Giant ? 2.4 : kind === ZKind.Brute ? 1.4 : rand(1.0, 1.15);
+    const hp = beast ? beast[1] : kind === ZKind.Giant ? 160 : kind === ZKind.Brute ? 12 : 3;
     const z: Zed = {
       x: rand(this.minX + 0.5, this.maxX - 0.5),
-      z: near ? rand(this.fenceZ - 14, this.fenceZ - 1) : rand(this.backZ - 3, this.backZ + 2),
+      z: near ? rand(this.fenceZ - 14, this.fenceZ - 1) : rand(this.backZ + 6, this.backZ + 10),
       yaw: 0,
-      speed: kind === ZKind.Giant ? 0.75 : kind === ZKind.Brute ? rand(0.8, 0.95) : kind === ZKind.Dog ? rand(2.3, 2.9) : rand(0.85, 1.35) * (surge ? 1.1 : 1),
+      speed: beast ? beast[2]() : kind === ZKind.Giant ? 0.75 : kind === ZKind.Brute ? rand(0.8, 0.95) : rand(0.85, 1.35) * (surge ? 1.1 : 1),
       hp,
       maxHp: hp,
       kind,
       boss: false,
-      skinC: kind === ZKind.Walker || kind === ZKind.Dog ? 0xffffff : kind === ZKind.Giant ? 0xe0a090 : 0xd6c2b2,
+      skinC: beast ? beast[3] : kind === ZKind.Walker ? 0xffffff : kind === ZKind.Giant ? 0xe0a090 : 0xd6c2b2,
       shirtC: kind === ZKind.Giant ? 0x1e1a1a : kind === ZKind.Brute ? 0x8e2a2a : pick(SHIRTS),
       scale,
       dying: 0,
@@ -248,7 +272,7 @@ export class Horde {
       }
       const dx = tx - q.x, dz = tz - q.z, d = Math.hypot(dx, dz);
       // heavy, lurching steps: a surge forward on every other stride (dogs just run)
-      if (q.kind !== ZKind.Dog) sp *= 0.65 + 0.7 * Math.max(0, Math.sin(q.phase * 0.5));
+      if (q.kind < ZKind.Dog) sp *= 0.65 + 0.7 * Math.max(0, Math.sin(q.phase * 0.5));
       if (!q.inside) for (const s of this.slow) if (q.x > s.x0 && q.x < s.x1 && q.z > s.z0 && q.z < s.z1) sp *= 0.3;
       q.moving = d > 0.05;
       if (d > 0.05) {
@@ -256,7 +280,7 @@ export class Horde {
         q.x += (dx / d) * step;
         q.z += (dz / d) * step;
         q.yaw = dampAngle(q.yaw, Math.atan2(dx, dz), 5, dt);
-        q.phase += dt * sp * (q.kind === ZKind.Dog ? 5.5 : 4.2);
+        q.phase += dt * sp * (q.kind === ZKind.Bear ? 3.2 : q.kind >= ZKind.Dog ? 5.5 : 4.2);
       } else {
         q.phase += dt * 1.5;
       }
@@ -332,9 +356,9 @@ export class Horde {
   private draw() {
     const { m4, q, e, p, s, c } = this;
     const white = new THREE.Color(0xffffff);
-    let hi = 0, di = 0;
+    let hi = 0, di = 0, bi = 0;
     for (const z of this.list) {
-      const dog = z.kind === ZKind.Dog;
+      const dog = z.kind >= ZKind.Dog;
       const sw = Math.sin(z.phase);
       // lumbering: hunched forward, rolling side to side, shoving when at the fence
       const shove = z.atFence ? Math.max(0, Math.sin(this.t * (dog ? 9 : 5) + z.phase)) : 0;
@@ -354,15 +378,19 @@ export class Horde {
       m4.compose(p, q, s);
       const flash = z.hitFlash > 0 ? 0.55 : 0;
       if (dog) {
-        if (di >= MAXD) continue;
-        const a = this.dogAnim.array as Float32Array;
-        a[di * 4] = z.phase;
-        a[di * 4 + 1] = z.dying ? 0 : z.moving ? 1 : 0.2;
-        a[di * 4 + 2] = z.dying ? 0 : z.atFence ? Math.max(0, Math.sin(this.t * 9 + z.phase)) : 0;
-        a[di * 4 + 3] = this.t * 9 + z.phase;
-        this.dogs.setMatrixAt(di, m4);
-        this.dogs.setColorAt(di, c.set(z.skinC).lerp(white, flash));
-        di++;
+        const bear = z.kind === ZKind.Bear;
+        const i = bear ? bi : di;
+        if (i >= (bear ? MAXB : MAXD)) continue;
+        const a = (bear ? this.bearAnim : this.dogAnim).array as Float32Array;
+        a[i * 4] = z.phase;
+        a[i * 4 + 1] = z.dying ? 0 : z.moving ? 1 : 0.2;
+        a[i * 4 + 2] = z.dying ? 0 : z.atFence ? Math.max(0, Math.sin(this.t * (bear ? 4 : 9) + z.phase)) : 0;
+        a[i * 4 + 3] = this.t * (bear ? 3 : 9) + z.phase;
+        const mesh = bear ? this.bears : this.dogs;
+        mesh.setMatrixAt(i, m4);
+        mesh.setColorAt(i, c.set(z.skinC).lerp(white, flash));
+        if (bear) bi++;
+        else di++;
       } else {
         const a = this.anim.array as Float32Array;
         a[hi * 4] = z.phase;
@@ -378,11 +406,13 @@ export class Horde {
     }
     this.body.count = this.shirt.count = hi;
     this.dogs.count = di;
-    for (const m of [this.body, this.shirt, this.dogs]) {
+    this.bears.count = bi;
+    for (const m of [this.body, this.shirt, this.dogs, this.bears]) {
       m.instanceMatrix.needsUpdate = true;
       m.instanceColor!.needsUpdate = true;
     }
     this.anim.needsUpdate = true;
     this.dogAnim.needsUpdate = true;
+    this.bearAnim.needsUpdate = true;
   }
 }

@@ -524,6 +524,7 @@ export class Game {
   private waveSize = 1;
   private waveT = 0;
   private bossZ: Zed | null = null;
+  private lastTick = 0;
   private bossCleared = false;
   private emptyWarned = false;
   presses: Press[];
@@ -1133,7 +1134,7 @@ export class Game {
 
   private dropCoins(z: Zed) {
     this.stats.kills++;
-    const value = z.boss || z.kind === ZKind.Giant ? 60 : z.kind === ZKind.Brute ? 8 : z.kind === ZKind.Dog ? 3 : 2;
+    const value = z.boss || z.kind === ZKind.Giant ? 60 : z.kind === ZKind.Bear ? 15 : z.kind === ZKind.Brute ? 8 : z.kind === ZKind.Wolf ? 5 : z.kind === ZKind.Dog ? 3 : 2;
     const pads = this.coinPads.filter((p) => p.active);
     const pad = pads.reduce((a, b) => (Math.abs(b.pos.x - z.x) < Math.abs(a.pos.x - z.x) ? b : a));
     const n = Math.min(value, z.kind === ZKind.Walker || z.kind === ZKind.Dog ? 2 : 5);
@@ -1445,7 +1446,7 @@ export class Game {
     for (const z of h.list) {
       if (z.dying || z.inside || z.z < h.fenceZ - 1.2) continue;
       const sec = secs.find((q) => z.x >= q.x0 && z.x < q.x1);
-      if (sec) press.set(sec, (press.get(sec) ?? 0) + (z.kind === ZKind.Giant ? 16 : z.kind === ZKind.Brute ? 3.5 : z.kind === ZKind.Dog ? 0.8 : 1.3 * z.scale));
+      if (sec) press.set(sec, (press.get(sec) ?? 0) + (z.kind === ZKind.Giant ? 16 : z.kind === ZKind.Brute ? 3.5 : z.kind === ZKind.Bear ? 6 : z.kind === ZKind.Wolf ? 1.2 : z.kind === ZKind.Dog ? 0.8 : 1.3 * z.scale));
     }
     const armor = [1, 0.7, 0.45, 0.3][f.level];
     let changed = false;
@@ -1542,10 +1543,23 @@ export class Game {
       while (this.spawnAcc >= 1 && this.waveLeft > 0) {
         this.spawnAcc -= 1;
         this.waveLeft--;
-        const brute = Math.min(0.22, 0.03 + this.wave * 0.012);
-        const dog = this.wave >= 2 ? Math.min(0.3, 0.08 + this.wave * 0.02) : 0;
+        const w = this.wave;
+        const brute = Math.min(0.22, 0.03 + w * 0.012);
+        const dog = w >= 2 ? Math.min(0.25, 0.08 + w * 0.015) : 0;
+        const wolf = w >= 3 ? Math.min(0.12, (w - 2) * 0.02) : 0;
         const r = Math.random();
-        h.spawn(r < dog ? ZKind.Dog : r < dog + brute ? ZKind.Brute : ZKind.Walker, true);
+        if (r < wolf) {
+          // wolves hunt in packs of three
+          const lead = this.spawnFoe(ZKind.Wolf);
+          for (let k = 0; k < 2 && lead; k++) {
+            const m = this.spawnFoe(ZKind.Wolf);
+            if (m) {
+              m.x = clamp(lead.x + rand(-1.2, 1.2), h.minX + 0.5, h.maxX - 0.5);
+              m.z = lead.z + rand(-1, 1);
+              m.tx = lead.tx + rand(-1, 1);
+            }
+          }
+        } else this.spawnFoe(r < wolf + dog ? ZKind.Dog : r < wolf + dog + brute ? ZKind.Brute : ZKind.Walker);
       }
     } else {
       // the wave is over when it is beaten, or after a minute (stragglers stay at the fence)
@@ -1558,7 +1572,6 @@ export class Game {
   }
 
   private startWave() {
-    const h = this.horde;
     this.wave++;
     this.inWave = true;
     this.waveT = 0;
@@ -1566,21 +1579,34 @@ export class Game {
     if (lvl) {
       this.bossLive = true;
       const [n, brutes, giants] = [[60, 5, 0], [120, 16, 1], [170, 24, 2], [230, 34, 4]][lvl - 1];
-      for (let i = 0; i < brutes; i++) h.spawn(ZKind.Brute, true);
+      for (let i = 0; i < brutes; i++) this.spawnFoe(ZKind.Brute);
+      for (let i = 0; i < lvl * 3; i++) this.spawnFoe(ZKind.Bear);
       for (let i = 0; i < giants; i++) this.spawnBoss(260 + lvl * 140, i === 0);
       this.waveLeft = n;
-      this.waveSize = n + brutes + giants;
+      this.waveSize = n + brutes + giants + lvl * 3;
       this.hud.showBanner(lvl === 4 ? 'THE GIANT HORDE!' : `LEVEL ${lvl} HORDE!`, 'Hold the fence', 3);
     } else {
       const open = this.world.open;
-      this.waveLeft = Math.min(170, 16 + this.wave * 5 + (open - 1) * 22);
+      this.waveLeft = Math.min(220, 18 + this.wave * 7 + (open - 1) * 22);
       this.waveSize = this.waveLeft;
-      // every wave has its boss
-      this.spawnBoss(50 + this.wave * 20 + (open - 1) * 40, true);
-      this.waveSize++;
+      // every wave has its boss, and from wave 4 bears come too
+      this.spawnBoss(60 + this.wave * 30 + (open - 1) * 40, true);
+      const bears = this.wave >= 4 ? Math.min(10, Math.floor((this.wave - 2) / 2)) : 0;
+      for (let i = 0; i < bears; i++) this.spawnFoe(ZKind.Bear);
+      this.waveSize += 1 + bears;
       this.hud.showBanner(`WAVE ${this.wave}`, 'Here they come!', 2);
     }
     this.sfx.alarm();
+  }
+
+  /** One member of a wave: every wave they are a little tougher and faster. */
+  private spawnFoe(kind: ZKind) {
+    const z = this.horde.spawn(kind, true);
+    if (!z) return null;
+    const w = Math.max(0, this.wave - 1);
+    z.hp = z.maxHp = Math.ceil(z.hp * (1 + w * 0.1));
+    z.speed *= Math.min(1.35, 1 + w * 0.02);
+    return z;
   }
 
   /** A giant leading the wave: huge, tough, and worth a lot of coins. */
@@ -1714,7 +1740,7 @@ export class Game {
   private updateCamera(dt: number) {
     const off = this.camOffset();
     // in the yards look ahead at the horde; out in the quarry look at the miners
-    const want = tmp3.set(this.pos.x + 0.3, 0, this.pos.z > 5 ? this.pos.z + 1.5 : Math.max(this.pos.z - 4.2, -12.5));
+    const want = tmp3.set(this.pos.x + 0.3, 0, this.pos.z > 5 ? this.pos.z + 1.5 : Math.max(this.pos.z - 6, -16));
     if (!this.running) want.set(0 + Math.sin(this.time * 0.15) * 3, 0, -5);
     this.camTarget.x = damp(this.camTarget.x, want.x, 5, dt);
     this.camTarget.z = damp(this.camTarget.z, want.z, 5, dt);
@@ -1746,6 +1772,18 @@ export class Game {
     const lvl = q.lvl ?? 4;
     const wv = q.id === 'end' ? 'ALL WAVES BEATEN' : this.inWave ? `WAVE ${this.wave}` : `NEXT WAVE ${Math.ceil(this.calm)}s`;
     h.setLevel(`LEVEL ${lvl} · ${YARD_NAMES[lvl - 1]} · ${wv}`);
+    if (q.id === 'end') h.setWave('ALL WAVES BEATEN', '', null, false);
+    else if (this.inWave) {
+      const left = this.horde.list.filter((z) => z.surge && !z.dying).length + this.waveLeft;
+      h.setWave(q.boss && this.bossLive ? `LEVEL ${q.boss} HORDE` : `WAVE ${this.wave}`, `${left} zombies left`, clamp(1 - left / Math.max(1, this.waveSize), 0, 1), false);
+    } else {
+      const sec = Math.ceil(this.calm);
+      h.setWave(`WAVE ${this.wave + 1} IN ${sec}`, q.boss ? 'The level horde is next!' : 'Get the weapons loaded', 1 - this.calm / 30, sec <= 5);
+      if (sec <= 5 && sec !== this.lastTick && this.running) {
+        this.lastTick = sec;
+        this.sfx.tick();
+      }
+    }
     h.setStone(this.stone, this.quarryOn ? this.reserve : null);
     const b = this.bossZ;
     if (b && (b.dying || !this.horde.list.includes(b))) this.bossZ = null;

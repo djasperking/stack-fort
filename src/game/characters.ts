@@ -284,6 +284,47 @@ export function dogGeometry() {
   return mergeGeometries(parts)!;
 }
 
+/**
+ * Zombie bear: same skeleton as the dog (bones 6-9 legs, 10 tail, 11 head) so it shares the
+ * animation, but massive: thick legs with claws, a big hump, a broad head with an open jaw.
+ * Drawn at about twice the dog's size.
+ */
+export function bearGeometry() {
+  const fur = 0x5c3f2a, furD = 0x3e2a1c, gore = 0x6e1a14, bone = 0xd8ccb2, claw = 0xe8e0c8;
+  const C = (r: number, l: number) => new THREE.CapsuleGeometry(r, l, 3, 9);
+  const S = (r: number) => new THREE.SphereGeometry(r, 12, 9);
+  const B = (w: number, h: number, d: number, r = 0.02) => rbox(w, h, d, r, 1);
+  const parts: THREE.BufferGeometry[] = [];
+  parts.push(piece(C(0.24, 0.42), fur, 0, { y: 0.6, rx: Math.PI / 2, sx: 0.95 }, 0.3, 0.08));
+  parts.push(piece(S(0.25), fur, 0, { y: 0.74, z: 0.18, sx: 1.05, sy: 0.95, sz: 1 }, 0.3, 0.1));
+  parts.push(piece(S(0.2), fur, 0, { y: 0.66, z: -0.28, sx: 1.05 }, 0.3));
+  // torn flank showing ribs, wounds
+  for (let i = 0; i < 3; i++) parts.push(piece(C(0.02, 0.16), bone, 0, { x: 0.215, y: 0.6, z: 0.1 - i * 0.08, rz: 0.25 }));
+  parts.push(piece(S(0.09), gore, 0, { x: 0.2, y: 0.6, z: 0.02, sx: 0.4, sy: 1.1 }));
+  parts.push(piece(S(0.07), gore, 0, { x: -0.21, y: 0.7, z: -0.15, sx: 0.4 }));
+  // legs: thick, with paws and claws
+  for (const [x, z, b] of [[0.15, 0.34, 6], [-0.15, 0.34, 7], [0.15, -0.36, 8], [-0.15, -0.36, 9]] as const) {
+    parts.push(piece(C(0.095, 0.2), fur, b, { x, y: 0.38, z }, 0.3));
+    parts.push(piece(C(0.08, 0.14), furD, b, { x, y: 0.15, z }, 0.3));
+    parts.push(piece(B(0.15, 0.07, 0.17, 0.03), furD, b, { x, y: 0.035, z: z + 0.03 }));
+    for (let f = -1; f <= 1; f++) parts.push(piece(new THREE.ConeGeometry(0.014, 0.06, 4), claw, b, { x: x + f * 0.04, y: 0.03, z: z + 0.13, rx: Math.PI / 2 }));
+  }
+  parts.push(piece(S(0.06), furD, 10, { y: 0.68, z: -0.5 }));
+  // head
+  parts.push(piece(C(0.13, 0.1), fur, 11, { y: 0.72, z: 0.42, rx: 1.2 }, 0.3));
+  parts.push(piece(S(0.17), fur, 11, { y: 0.8, z: 0.58, sx: 1.05, sy: 0.9 }, 0.3));
+  parts.push(piece(B(0.15, 0.11, 0.16, 0.04), 0x8a6a4c, 11, { y: 0.74, z: 0.73 }, 0.2));
+  parts.push(piece(S(0.035), 0x141010, 11, { y: 0.78, z: 0.82 }));
+  parts.push(piece(B(0.13, 0.04, 0.14), 0x3a1210, 11, { y: 0.66, z: 0.7, rx: 0.45 }));
+  for (const sd of [1, -1]) {
+    parts.push(piece(B(0.015, 0.05, 0.015, 0.004), claw, 11, { x: sd * 0.05, y: 0.69, z: 0.79 }));
+    parts.push(piece(S(0.026), 0xff3a1a, 11, { x: sd * 0.07, y: 0.85, z: 0.7 }));
+    parts.push(piece(S(0.05), furD, 11, { x: sd * 0.12, y: 0.95, z: 0.54, sz: 0.5 }));
+  }
+  parts.push(piece(S(0.04), gore, 11, { x: -0.1, y: 0.86, z: 0.62, sx: 0.5 }));
+  return mergeGeometries(parts)!;
+}
+
 const ZOMBIE_GLSL = /* glsl */ `
 attribute float aBone;
 attribute vec4 aAnim;
