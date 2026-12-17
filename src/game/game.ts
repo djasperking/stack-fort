@@ -504,7 +504,7 @@ export class Game {
   stats = { delivered: 0, collected: 0, baked: 0, kills: 0 };
   private fenceRefreshT = 0;
   helpers: Helper[];
-  helperSpeed = 5;
+  helperSpeed = 3.4;
   /** stone in the fort's store, waiting for the presses */
   stone = 40;
   /** stone still in the ground at the quarry */
@@ -512,7 +512,7 @@ export class Game {
   quarryOn = false;
   /** quarry size: 0 = 10,000, 1 = +100,000, 2 = +1,000,000 */
   digTier = 0;
-  pickK = 1.2;
+  pickK = 0.75;
   miners: { rig: Rig; x: number; z: number; active: boolean; t: number; hits: number }[] = [];
   qbelt!: Belt;
   dig: BuyPad;
@@ -523,6 +523,7 @@ export class Game {
   calm = 10;
   private waveSize = 1;
   private waveT = 0;
+  private bossZ: Zed | null = null;
   private bossCleared = false;
   private emptyWarned = false;
   presses: Press[];
@@ -685,8 +686,9 @@ export class Game {
     for (let i = 0; i < 26; i++) this.horde.spawn(ZKind.Walker, true, true);
     this.wave = 1;
     this.inWave = true;
-    this.waveSize = 30;
+    this.waveSize = 31;
     this.waveLeft = 4;
+    this.spawnBoss(60, true);
 
     this.load();
     this.resize();
@@ -745,7 +747,7 @@ export class Game {
       {
         id: 'picks', title: 'STEEL PICKS', cost: 150, at: V(6.6, 10.2), text: 'Miners dig almost twice as fast',
         unlock: (i) => {
-          this.pickK = 1.6;
+          this.pickK = 1.2;
           if (!i) this.hud.showBanner('STEEL PICKS!', 'Miners dig almost twice as fast');
         },
       },
@@ -757,7 +759,7 @@ export class Game {
       {
         id: 'helperUp', title: 'FAST HELPERS', cost: 160, at: V(-1.5, 4.0), text: 'Upgrade helpers: faster, carry more',
         unlock: (i) => {
-          this.helperSpeed = 7.2;
+          this.helperSpeed = 4.8;
           for (const h of this.helpers) h.carry.cap = 16;
           if (!i) this.hud.showBanner('HELPERS UPGRADED', 'Faster legs, bigger loads');
         },
@@ -1131,10 +1133,10 @@ export class Game {
 
   private dropCoins(z: Zed) {
     this.stats.kills++;
-    const value = z.kind === ZKind.Giant ? 60 : z.kind === ZKind.Brute ? 8 : 2;
+    const value = z.boss || z.kind === ZKind.Giant ? 60 : z.kind === ZKind.Brute ? 8 : z.kind === ZKind.Dog ? 3 : 2;
     const pads = this.coinPads.filter((p) => p.active);
     const pad = pads.reduce((a, b) => (Math.abs(b.pos.x - z.x) < Math.abs(a.pos.x - z.x) ? b : a));
-    const n = Math.min(value, z.kind === ZKind.Walker ? 2 : 5);
+    const n = Math.min(value, z.kind === ZKind.Walker || z.kind === ZKind.Dog ? 2 : 5);
     const busy = this.flyers.length > 220;
     for (let i = 0; i < n; i++) {
       const v = Math.floor(value / n) + (i < value % n ? 1 : 0);
@@ -1159,7 +1161,7 @@ export class Game {
     const fx = -off.x, fz = -off.z, fl = Math.hypot(fx, fz);
     const f = { x: fx / fl, z: fz / fl };
     const r = { x: -f.z, z: f.x };
-    const speed = 7.6;
+    const speed = 6.4;
     const wx = (r.x * mv.x + f.x * mv.y) * speed, wz = (r.z * mv.x + f.z * mv.y) * speed;
     this.vel.x = damp(this.vel.x, wx, 16, dt);
     this.vel.z = damp(this.vel.z, wz, 16, dt);
@@ -1443,7 +1445,7 @@ export class Game {
     for (const z of h.list) {
       if (z.dying || z.inside || z.z < h.fenceZ - 1.2) continue;
       const sec = secs.find((q) => z.x >= q.x0 && z.x < q.x1);
-      if (sec) press.set(sec, (press.get(sec) ?? 0) + (z.kind === ZKind.Giant ? 16 : z.kind === ZKind.Brute ? 3.5 : 1.3 * z.scale));
+      if (sec) press.set(sec, (press.get(sec) ?? 0) + (z.kind === ZKind.Giant ? 16 : z.kind === ZKind.Brute ? 3.5 : z.kind === ZKind.Dog ? 0.8 : 1.3 * z.scale));
     }
     const armor = [1, 0.7, 0.45, 0.3][f.level];
     let changed = false;
@@ -1536,17 +1538,19 @@ export class Game {
       return;
     }
     if (this.waveLeft > 0) {
-      this.spawnAcc += dt * 9;
+      this.spawnAcc += dt * 3.5;
       while (this.spawnAcc >= 1 && this.waveLeft > 0) {
         this.spawnAcc -= 1;
         this.waveLeft--;
         const brute = Math.min(0.22, 0.03 + this.wave * 0.012);
-        h.spawn(Math.random() < brute ? ZKind.Brute : ZKind.Walker, true);
+        const dog = this.wave >= 2 ? Math.min(0.3, 0.08 + this.wave * 0.02) : 0;
+        const r = Math.random();
+        h.spawn(r < dog ? ZKind.Dog : r < dog + brute ? ZKind.Brute : ZKind.Walker, true);
       }
     } else {
       // the wave is over when it is beaten, or after a minute (stragglers stay at the fence)
       this.waveT += dt;
-      if (!h.list.some((z) => z.surge && !z.dying) || (this.waveT > 60 && !this.bossLive)) {
+      if (!h.list.some((z) => z.surge && !z.dying) || (this.waveT > 100 && !this.bossLive)) {
         for (const z of h.list) z.surge = false;
         this.endWave();
       }
@@ -1563,7 +1567,7 @@ export class Game {
       this.bossLive = true;
       const [n, brutes, giants] = [[60, 5, 0], [120, 16, 1], [170, 24, 2], [230, 34, 4]][lvl - 1];
       for (let i = 0; i < brutes; i++) h.spawn(ZKind.Brute, true);
-      for (let i = 0; i < giants; i++) h.spawn(ZKind.Giant, true);
+      for (let i = 0; i < giants; i++) this.spawnBoss(260 + lvl * 140, i === 0);
       this.waveLeft = n;
       this.waveSize = n + brutes + giants;
       this.hud.showBanner(lvl === 4 ? 'THE GIANT HORDE!' : `LEVEL ${lvl} HORDE!`, 'Hold the fence', 3);
@@ -1571,18 +1575,26 @@ export class Game {
       const open = this.world.open;
       this.waveLeft = Math.min(170, 16 + this.wave * 5 + (open - 1) * 22);
       this.waveSize = this.waveLeft;
-      if (open > 1 && this.wave % 5 === 0) {
-        h.spawn(ZKind.Giant, true);
-        this.waveSize++;
-      }
+      // every wave has its boss
+      this.spawnBoss(50 + this.wave * 20 + (open - 1) * 40, true);
+      this.waveSize++;
       this.hud.showBanner(`WAVE ${this.wave}`, 'Here they come!', 2);
     }
     this.sfx.alarm();
   }
 
+  /** A giant leading the wave: huge, tough, and worth a lot of coins. */
+  private spawnBoss(hp: number, announce: boolean) {
+    const z = this.horde.spawn(ZKind.Giant, true);
+    if (!z) return;
+    z.boss = true;
+    z.hp = z.maxHp = hp;
+    if (announce) this.bossZ = z;
+  }
+
   private endWave() {
     this.inWave = false;
-    this.calm = 16;
+    this.calm = 30;
     if (this.bossLive) {
       this.bossCleared = true;
       return;
@@ -1735,6 +1747,9 @@ export class Game {
     const wv = q.id === 'end' ? 'ALL WAVES BEATEN' : this.inWave ? `WAVE ${this.wave}` : `NEXT WAVE ${Math.ceil(this.calm)}s`;
     h.setLevel(`LEVEL ${lvl} · ${YARD_NAMES[lvl - 1]} · ${wv}`);
     h.setStone(this.stone, this.quarryOn ? this.reserve : null);
+    const b = this.bossZ;
+    if (b && (b.dying || !this.horde.list.includes(b))) this.bossZ = null;
+    h.setBoss(this.bossZ ? this.bossZ.hp / this.bossZ.maxHp : null);
     h.setQuest(this.quests.filter((x) => x.lvl === lvl && this.doneIds.has(x.id)).length + 1, text, prog);
     const wood = this.woodPct();
     h.setFence(wood < 90 || this.horde.breach ? wood : null);

@@ -15,6 +15,8 @@ export class Hud {
   private qFill = $('q-fill');
   private quest = $('quest');
   private fence = $('fence');
+  private boss = $('boss');
+  private bossFill = $('boss-fill');
   private fenceFill = $('fence-fill');
   private banner = $('banner');
   private edge = $('edge');
@@ -62,6 +64,11 @@ export class Hud {
     if (text === this.levelText) return;
     this.levelText = text;
     this.level.textContent = text;
+  }
+
+  setBoss(k: number | null) {
+    this.boss.classList.toggle('hidden', k === null);
+    if (k !== null) this.bossFill.style.width = `${Math.max(0, k) * 100}%`;
   }
 
   setFence(hp: number | null) {

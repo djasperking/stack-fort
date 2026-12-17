@@ -241,11 +241,55 @@ export function zombieGeometries() {
   return { body, shirt };
 }
 
+/**
+ * Zombie dog (about 0.8 m at the head), faces +Z. Bones: 6-9 legs (front left, front right,
+ * back left, back right), 10 tail, 11 head.
+ */
+export function dogGeometry() {
+  const fur = 0x6f6252, furD = 0x4b4136, rib = 0xd8ccb2, gore = 0x6e1a14;
+  const C = (r: number, l: number) => new THREE.CapsuleGeometry(r, l, 3, 8);
+  const S = (r: number) => new THREE.SphereGeometry(r, 10, 8);
+  const B = (w: number, h: number, d: number, r = 0.02) => rbox(w, h, d, r, 1);
+  const parts: THREE.BufferGeometry[] = [];
+  // lean body, deep chest, ribs showing through torn hide
+  parts.push(piece(C(0.15, 0.5), fur, 0, { y: 0.58, rx: Math.PI / 2, sx: 0.85 }, 0.35, 0.1));
+  parts.push(piece(S(0.19), fur, 0, { y: 0.6, z: 0.25, sx: 0.85, sy: 1, sz: 1.1 }, 0.35, 0.12));
+  for (let i = 0; i < 4; i++) {
+    for (const sd of [1, -1]) parts.push(piece(C(0.018, 0.14), rib, 0, { x: sd * 0.135, y: 0.56, z: 0.18 - i * 0.075, rz: sd * 0.3 }));
+  }
+  parts.push(piece(S(0.07), gore, 0, { x: 0.12, y: 0.6, z: 0.05, sx: 0.5 }));
+  parts.push(piece(S(0.06), gore, 0, { x: -0.1, y: 0.64, z: -0.2, sx: 0.5 }));
+  // spine ridge
+  for (let i = 0; i < 6; i++) parts.push(piece(S(0.03), furD, 0, { y: 0.74 - Math.abs(i - 2) * 0.01, z: 0.3 - i * 0.12 }));
+  // legs
+  for (const [x, z, bone] of [[0.12, 0.34, 6], [-0.12, 0.34, 7], [0.12, -0.36, 8], [-0.12, -0.36, 9]] as const) {
+    const back = z < 0 ? 1 : 0;
+    parts.push(piece(C(0.06, 0.18), fur, bone, { x, y: 0.4, z: z - back * 0.04, rx: back * 0.35 }, 0.3));
+    parts.push(piece(C(0.04, 0.2), furD, bone, { x, y: 0.18, z }, 0.3));
+    parts.push(piece(B(0.08, 0.05, 0.12), 0x2a2420, bone, { x, y: 0.03, z: z + 0.03 }));
+  }
+  // tail
+  parts.push(piece(C(0.03, 0.28), furD, 10, { y: 0.6, z: -0.6, rx: -2.3 }, 0.2));
+  // head: neck, skull, long snout, open jaw, teeth, glowing eyes, torn ears
+  parts.push(piece(C(0.08, 0.16), fur, 11, { y: 0.7, z: 0.45, rx: 1.0 }, 0.3));
+  parts.push(piece(S(0.12), fur, 11, { y: 0.8, z: 0.58, sx: 0.9, sy: 0.85, sz: 1 }, 0.3));
+  parts.push(piece(B(0.12, 0.09, 0.2, 0.03), furD, 11, { y: 0.77, z: 0.73 }, 0.2));
+  parts.push(piece(S(0.03), 0x161210, 11, { y: 0.79, z: 0.84 }));
+  parts.push(piece(B(0.1, 0.035, 0.16), 0x3a1210, 11, { y: 0.69, z: 0.71, rx: 0.4 }));
+  for (const sd of [1, -1]) {
+    parts.push(piece(B(0.012, 0.04, 0.012, 0.004), 0xf0e6c8, 11, { x: sd * 0.04, y: 0.725, z: 0.8 }));
+    parts.push(piece(S(0.024), 0xffd23a, 11, { x: sd * 0.055, y: 0.83, z: 0.67 }));
+    parts.push(piece(new THREE.ConeGeometry(0.04, 0.11, 5), furD, 11, { x: sd * 0.07, y: 0.93, z: 0.53, rz: -sd * 0.3 }));
+  }
+  return mergeGeometries(parts)!;
+}
+
 const ZOMBIE_GLSL = /* glsl */ `
 attribute float aBone;
 attribute vec4 aAnim;
 mat3 zRotX(float a) { float c = cos(a), s = sin(a); return mat3(1., 0., 0., 0., c, s, 0., -s, c); }
 mat3 zRotZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0., -s, c, 0., 0., 0., 1.); }
+mat3 zRotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0., -s, 0., 1., 0., s, 0., c); }
 mat3 zBone(out vec3 piv) {
   piv = vec3(0.);
   if (aBone > 0.5 && aBone < 2.5) {
@@ -259,9 +303,24 @@ mat3 zBone(out vec3 piv) {
     float pound = aAnim.z * (side > 0. ? 1. : -1.);
     return zRotX(-max(0., pound) * .9 + sin(aAnim.x * .5 + side) * .14 * aAnim.y);
   }
-  if (aBone > 4.5) {
+  if (aBone > 4.5 && aBone < 5.5) {
     piv = vec3(0., 1.6, .15);
     return zRotZ(aAnim.w) * zRotX(sin(aAnim.x) * .07);
+  }
+  if (aBone > 5.5 && aBone < 9.5) {
+    float b = floor(aBone + .5);
+    float front = b < 7.5 ? 1. : -1.;
+    float ph = (b == 6. || b == 9.) ? 0. : 3.14159;
+    piv = vec3(0., .5, .36 * front);
+    return zRotX(sin(aAnim.x + ph) * .8 * aAnim.y);
+  }
+  if (aBone > 9.5 && aBone < 10.5) {
+    piv = vec3(0., .64, -.45);
+    return zRotY(sin(aAnim.w) * .7);
+  }
+  if (aBone > 10.5) {
+    piv = vec3(0., .66, .42);
+    return zRotX(aAnim.z * .45 + sin(aAnim.x * 2.) * .07 * aAnim.y);
   }
   return mat3(1.);
 }

@@ -429,3 +429,32 @@ body.playing #hud {
   background: linear-gradient(145deg, #c4c0b6, #8d887e);
   box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25);
 }
+
+#boss {
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 94px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(40, 10, 10, 0.72);
+  color: #ff6a5a;
+  font: 900 12px/1 system-ui, sans-serif;
+  letter-spacing: 0.12em;
+  pointer-events: none;
+}
+#boss div {
+  width: 170px;
+  height: 10px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+}
+#boss-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #ff3b2a, #ff8a3a);
+}

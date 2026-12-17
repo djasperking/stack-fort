@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { pineGeometries, buildCrate } from './models';
 import { mat, seeded, canvasTex, rbox, part } from './util';
 
@@ -185,6 +186,121 @@ export class Fence {
   }
 }
 
+/* ------------------------------------------------------------------ painted ground */
+
+type Ground = 'grass' | 'dirt' | 'sand' | 'gravel' | 'red';
+const groundCache = new Map<Ground, THREE.CanvasTexture>();
+
+/** A tiling 512 px texture: soft patches, then grass blades, cracks, pebbles or grit on top. */
+function groundTex(kind: Ground) {
+  let t = groundCache.get(kind);
+  if (t) return t;
+  const r = seeded(kind.length * 977 + kind.charCodeAt(0));
+  const P: Record<Ground, { base: string; patches: string[]; grit: string[] }> = {
+    grass: { base: '#5a9b3e', patches: ['#4c8a33', '#69ad48', '#77b752', '#538f38', '#7a9a45'], grit: ['#3f7a2b', '#86c45d', '#9ccf6a', '#4a8a30'] },
+    dirt: { base: '#a3825a', patches: ['#8b6a46', '#b5916a', '#97754e', '#7d6143', '#ad8c62'], grit: ['#6f5539', '#c4a57c', '#8f8a80', '#5e4630'] },
+    sand: { base: '#e0c28c', patches: ['#d2b07a', '#ead1a1', '#c9a56d', '#e6c996'], grit: ['#b8955f', '#f2dcb2', '#a89a86', '#9c7d52'] },
+    gravel: { base: '#a39a8a', patches: ['#948b7c', '#b3aa9a', '#8a8274', '#aaa292'], grit: ['#cfc8bb', '#6f685d', '#bab3a6', '#57514a'] },
+    red: { base: '#cc9b6a', patches: ['#b9845a', '#d9ab7c', '#a8744d', '#c4915f'], grit: ['#8f5f3c', '#e6c09a', '#9a8f84', '#7a4f32'] },
+  };
+  const k = P[kind];
+  t = canvasTex(512, 512, (c) => {
+    c.fillStyle = k.base;
+    c.fillRect(0, 0, 512, 512);
+    // soft patches, drawn on all sides so the tile repeats without seams
+    for (let i = 0; i < 150; i++) {
+      const x = r() * 512, y = r() * 512, rad = 18 + r() * 70, col = k.patches[Math.floor(r() * k.patches.length)];
+      for (const dx of [-512, 0, 512])
+        for (const dy of [-512, 0, 512]) {
+          const g = c.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, rad);
+          g.addColorStop(0, col + 'aa');
+          g.addColorStop(1, col + '00');
+          c.fillStyle = g;
+          c.fillRect(x + dx - rad, y + dy - rad, rad * 2, rad * 2);
+        }
+    }
+    if (kind === 'grass') {
+      c.lineCap = 'round';
+      for (let i = 0; i < 11000; i++) {
+        const x = r() * 512, y = r() * 512, len = 3 + r() * 6, a = -Math.PI / 2 + (r() - 0.5) * 0.9;
+        c.strokeStyle = k.grit[Math.floor(r() * k.grit.length)];
+        c.globalAlpha = 0.35 + r() * 0.45;
+        c.lineWidth = 0.8 + r() * 1.1;
+        c.beginPath();
+        c.moveTo(x, y);
+        c.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+        c.stroke();
+      }
+      for (let i = 0; i < 50; i++) {
+        c.globalAlpha = 0.9;
+        c.fillStyle = r() < 0.5 ? '#f4f0d8' : '#f2d34a';
+        c.beginPath();
+        c.arc(r() * 512, r() * 512, 1.6, 0, Math.PI * 2);
+        c.fill();
+      }
+    } else {
+      // fine grit
+      for (let i = 0; i < 7000; i++) {
+        c.globalAlpha = 0.25 + r() * 0.35;
+        c.fillStyle = k.grit[Math.floor(r() * k.grit.length)];
+        c.fillRect(r() * 512, r() * 512, 1 + r() * 1.5, 1 + r() * 1.5);
+      }
+      // cracks in dry ground
+      if (kind === 'dirt' || kind === 'red' || kind === 'sand') {
+        c.strokeStyle = kind === 'sand' ? '#b8955f' : '#5e452e';
+        for (let i = 0; i < (kind === 'sand' ? 10 : 34); i++) {
+          let x = r() * 512, y = r() * 512, a = r() * Math.PI * 2;
+          c.globalAlpha = 0.3 + r() * 0.3;
+          c.lineWidth = 0.8 + r() * 1.4;
+          c.beginPath();
+          c.moveTo(x, y);
+          for (let j = 0; j < 6; j++) {
+            a += (r() - 0.5) * 1.3;
+            x += Math.cos(a) * (6 + r() * 12);
+            y += Math.sin(a) * (6 + r() * 12);
+            c.lineTo(x, y);
+          }
+          c.stroke();
+        }
+      }
+      // pebbles and stones with a lit top and a shadow
+      const n = kind === 'gravel' ? 2600 : kind === 'dirt' ? 700 : 380;
+      for (let i = 0; i < n; i++) {
+        const x = r() * 512, y = r() * 512, rad = kind === 'gravel' ? 1.5 + r() * 3.5 : 1 + r() * 3;
+        c.globalAlpha = 0.5;
+        c.fillStyle = '#00000055';
+        c.beginPath();
+        c.ellipse(x + 1, y + 1.2, rad, rad * 0.75, 0, 0, Math.PI * 2);
+        c.fill();
+        c.globalAlpha = 0.9;
+        c.fillStyle = k.grit[Math.floor(r() * k.grit.length)];
+        c.beginPath();
+        c.ellipse(x, y, rad, rad * 0.75, r() * 3, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+    c.globalAlpha = 1;
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  groundCache.set(kind, t);
+  return t;
+}
+
+/** A flat textured patch of ground, the pattern about 7 m across. */
+function groundPlane(scene: THREE.Scene, kind: Ground, w: number, d: number, x: number, z: number, y: number, tint = 0xffffff, tile = 7) {
+  const tex = groundTex(kind).clone();
+  tex.needsUpdate = true;
+  tex.repeat.set(w / tile, d / tile);
+  tex.offset.set((x - w / 2) / tile, (z - d / 2) / tile);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: tex, color: tint, roughness: 0.97 }));
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(x, y, z);
+  m.receiveShadow = true;
+  scene.add(m);
+  return m;
+}
+
 /** Ground, fences, forest, rocks, pond: everything that does not move. */
 export class World {
   fence: Fence;
@@ -203,21 +319,13 @@ export class World {
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
-    const flat = (w: number, d: number, color: number, x: number, z: number, y: number, rough = 0.95) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(color, rough));
-      m.rotation.x = -Math.PI / 2;
-      m.position.set(x, y, z);
-      m.receiveShadow = true;
-      scene.add(m);
-      return m;
-    };
-    flat(300, 260, 0x6dbf4c, 20, 0, 0);
+    groundPlane(scene, 'grass', 300, 260, 20, 0, 0, 0xffffff, 9);
     // the horde's field: trampled dirt
-    flat(66, 22.5, 0xbc9a6c, 24, -23, 0.008);
+    groundPlane(scene, 'dirt', 66, 22.5, 24, -23, 0.008);
     // the yards: packed sand, then gravel at the quarry, then red earth at the outpost
-    const ground = [0xeed39f, 0xeed39f, 0xd6d0c2, 0xe4b98a];
+    const ground: Ground[] = ['sand', 'sand', 'gravel', 'red'];
     YARDS.forEach(([a, b], k) => {
-      const y = flat(b - a, 18, ground[k], (a + b) / 2, -3, 0.012);
+      const y = groundPlane(scene, ground[k], b - a, 18, (a + b) / 2, -3, 0.012);
       y.visible = k === 0;
       this.yards.push(y);
     });
@@ -255,6 +363,7 @@ export class World {
       free.push({ x, z, s: 0.8 + r() * 0.6 });
     }
     this.addTrees(scene, free);
+    this.addTufts(scene);
     for (let k = 1; k < 4; k++) this.lockedTrees[k] = this.addTrees(scene, locked[k]);
 
     // rock band behind the horde, and rocks filling the field of each future yard
@@ -306,16 +415,9 @@ export class World {
   /** Gravel pit outside the south gate, a big rock mound the miners dig into, and a reserve board. */
   private buildQuarry(scene: THREE.Scene) {
     const r = seeded(77);
-    const plane = (w: number, d: number, color: number, x: number, z: number, y: number) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(color, 0.95));
-      m.rotation.x = -Math.PI / 2;
-      m.position.set(x, y, z);
-      m.receiveShadow = true;
-      scene.add(m);
-    };
-    plane(21, 17, 0xb4ab9b, 0, 14.6, 0.011);
-    plane(3.4, 3, 0xa88e69, 0, 7.4, 0.014);
-    plane(15, 7.5, 0x958c7e, 0, 17.6, 0.016);
+    groundPlane(scene, 'gravel', 21, 17, 0, 14.6, 0.011);
+    groundPlane(scene, 'dirt', 3.4, 3, 0, 7.4, 0.014);
+    groundPlane(scene, 'gravel', 15, 7.5, 0, 17.6, 0.016, 0xc9c1b4);
     // gate: two posts, a beam and a sign
     const wood = mat(0x7a4f2c, 0.85);
     for (const x of [-1.9, 1.9]) part(rbox(0.32, 2.9, 0.32, 0.05), wood, x, 1.45, 6, scene);
@@ -405,6 +507,31 @@ export class World {
     c.font = '900 44px system-ui, sans-serif';
     c.fillText(txt, 128, 98);
     this.signTex.needsUpdate = true;
+  }
+
+  /** Clumps of long grass scattered over the meadow. */
+  private addTufts(scene: THREE.Scene) {
+    const r = seeded(9);
+    const blade = (a: number) => new THREE.ConeGeometry(0.05, 0.5, 3).translate(0, 0.25, 0).rotateZ(Math.sin(a) * 0.35).rotateX(Math.cos(a) * 0.35);
+    const geo = mergeGeometries([0, 1.3, 2.6, 3.9, 5.2].map(blade))!;
+    const pts: [number, number, number][] = [];
+    for (let i = 0; i < 6000 && pts.length < 1800; i++) {
+      const x = -45 + r() * 130, z = -46 + r() * 90;
+      if (x > -10 && x < 58 && z > -36 && z < 7) continue;
+      if (x > -12.5 && x < 12.5 && z > 5 && z < 25) continue;
+      if (((x + 19.5) / 9) ** 2 + ((z + 3) / 12) ** 2 < 1) continue;
+      pts.push([x, z, 0.6 + r() * 0.9]);
+    }
+    const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }), pts.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
+    pts.forEach(([x, z, sc], i) => {
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), x * 3 + z);
+      m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(sc, sc * (0.8 + ((i * 7) % 5) / 10), sc));
+      im.setMatrixAt(i, m);
+      im.setColorAt(i, c.setHSL(0.24 + ((i * 13) % 10) / 120, 0.5, 0.3 + ((i * 29) % 10) / 60));
+    });
+    im.receiveShadow = true;
+    scene.add(im);
   }
 
   private addTrees(scene: THREE.Scene, pts: { x: number; z: number; s: number }[]) {
