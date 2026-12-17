@@ -1932,19 +1932,21 @@ export class Game {
     const lvl = this.quest.boss;
     if (lvl) {
       this.bossLive = true;
-      const [n, brutes, giants] = [[60, 5, 0], [120, 16, 1], [170, 24, 2], [230, 34, 4]][lvl - 1];
-      for (let i = 0; i < brutes; i++) this.spawnFoe(ZKind.Brute);
+      const [n, brutes, big] = [[60, 5, 0], [120, 16, 1], [170, 24, 2], [230, 34, 4]][lvl - 1];
+      // no boss before wave 5: an early level horde brings extra brutes instead
+      const giants = this.wave >= 5 ? big : 0;
+      for (let i = 0; i < brutes + (big - giants) * 4; i++) this.spawnFoe(ZKind.Brute);
       for (let i = 0; i < lvl * 3; i++) this.spawnFoe(ZKind.Bear);
       for (let i = 0; i < giants; i++) this.spawnBoss(250 + lvl * 300, i === 0);
       this.waveLeft = n;
-      this.waveSize = n + brutes + giants + lvl * 3;
+      this.waveSize = n + brutes + (big - giants) * 4 + giants + lvl * 3;
       this.hud.showBanner(lvl === 4 ? 'THE GIANT HORDE!' : `LEVEL ${lvl} HORDE!`, 'Hold the fence', 3);
     } else {
       const open = this.world.open;
       this.waveLeft = Math.min(220, 18 + this.wave * 7 + (open - 1) * 22);
       this.waveSize = this.waveLeft;
-      // from wave 2 every wave has its boss, and from wave 4 bears come too
-      const boss = this.wave >= 2 ? 1 : 0;
+      // from wave 5 every wave has its boss, and from wave 4 bears come too
+      const boss = this.wave >= 5 ? 1 : 0;
       if (boss) this.spawnBoss(40 + this.wave * 40 + (open - 1) * 60, true);
       const bears = this.wave >= 4 ? Math.min(10, Math.floor((this.wave - 2) / 2)) : 0;
       for (let i = 0; i < bears; i++) this.spawnFoe(ZKind.Bear);
