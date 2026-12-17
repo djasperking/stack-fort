@@ -6,6 +6,9 @@ export class Hud {
   private coinBox = $('coins');
   private qNum = $('q-num');
   private level = $('level');
+  private stoneN = $('stone-n');
+  private reserveN = $('reserve-n');
+  private stoneKey = '';
   private levelText = '';
   private qText = $('q-text');
   private qBar = $('q-bar');
@@ -44,6 +47,15 @@ export class Hud {
     }
     this.qBar.classList.toggle('hidden', progress === null);
     if (progress !== null) this.qFill.style.width = `${Math.round(progress * 100)}%`;
+  }
+
+  setStone(stock: number, reserve: number | null) {
+    const r = reserve === null ? 'no quarry yet' : reserve >= 10000 ? `${Math.floor(reserve / 1000)}k left` : `${Math.max(0, reserve).toLocaleString('en-US')} left`;
+    const key = `${stock}|${r}`;
+    if (key === this.stoneKey) return;
+    this.stoneKey = key;
+    this.stoneN.textContent = String(stock);
+    this.reserveN.textContent = r;
   }
 
   setLevel(text: string) {

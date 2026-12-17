@@ -97,7 +97,7 @@ export class Horde {
       x: rand(this.minX + 0.5, this.maxX - 0.5),
       z: near ? rand(this.fenceZ - 14, this.fenceZ - 1) : rand(this.backZ - 3, this.backZ + 2),
       yaw: 0,
-      speed: kind === ZKind.Giant ? 0.75 : kind === ZKind.Brute ? rand(0.8, 0.95) : rand(0.85, 1.35) * (surge ? 1.35 : 1),
+      speed: kind === ZKind.Giant ? 0.75 : kind === ZKind.Brute ? rand(0.8, 0.95) : rand(0.85, 1.35) * (surge ? 1.1 : 1),
       hp: kind === ZKind.Giant ? 60 : kind === ZKind.Brute ? 5 : 1,
       kind,
       scale,

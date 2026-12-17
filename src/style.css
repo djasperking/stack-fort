@@ -402,3 +402,30 @@ body.playing #hud {
 #level:empty {
   display: none;
 }
+
+#stone {
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 56px);
+  right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 999px;
+  background: rgba(24, 28, 36, 0.62);
+  color: #fff;
+  font: 800 14px/1 system-ui, sans-serif;
+  pointer-events: none;
+}
+#stone small {
+  font-size: 10px;
+  font-weight: 700;
+  color: #cfd6de;
+}
+.stone-ic {
+  width: 16px;
+  height: 14px;
+  border-radius: 4px;
+  background: linear-gradient(145deg, #c4c0b6, #8d887e);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25);
+}

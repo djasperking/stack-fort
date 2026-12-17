@@ -1,15 +1,18 @@
 import * as THREE from 'three';
 import { rbox, mat, part } from './util';
+import { buildWorker, ARCHER } from './characters';
 
 /** The four weapon types. Every model faces -Z (toward the horde) when its group has no rotation. */
-export type WType = 'catapult' | 'ballista' | 'cannon' | 'flamer';
+export type WType = 'catapult' | 'ballista' | 'cannon' | 'flamer' | 'archer';
 
 export interface WeaponModel {
   group: THREE.Group;
   /** swing: 1 right after firing, eases to 0; firing: flamethrower is spraying */
   pose: (swing: number, time: number, firing: boolean) => void;
-  /** where shots leave from, in the model's own space */
+  /** where shots leave from, in the space of the part that aims */
   muzzle: THREE.Vector3;
+  /** the part that turns to aim (the whole group if absent) */
+  turret?: THREE.Object3D;
 }
 
 const WOOD = () => mat(0xa8713f, 0.78);
@@ -228,7 +231,63 @@ function flamer(): WeaponModel {
   };
 }
 
+/** Wooden lookout tower with an archer on top who draws and looses arrows. */
+function archer(): WeaponModel {
+  const g = new THREE.Group();
+  const wood = WOOD(), dark = WOOD_DARK();
+  for (const [x, z] of [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]]) part(rbox(0.13, 1.85, 0.13, 0.03), dark, x, 0.92, z, g);
+  for (const y of [0.5, 1.2]) {
+    beam(V(-0.55, y, -0.55), V(0.55, y + 0.5, -0.55), 0.07, wood, g);
+    beam(V(-0.55, y, 0.55), V(0.55, y + 0.5, 0.55), 0.07, wood, g);
+  }
+  part(rbox(1.45, 0.12, 1.45, 0.03), wood, 0, 1.86, 0, g);
+  for (const [x, z, w, d] of [[0, -0.7, 1.45, 0.06], [-0.7, 0, 0.06, 1.45], [0.7, 0, 0.06, 1.45]]) part(rbox(w, 0.08, d, 0.02), wood, x, 2.35, z, g);
+  for (const [x, z] of [[-0.7, -0.7], [0.7, -0.7], [-0.7, 0.7], [0.7, 0.7]]) part(rbox(0.08, 0.5, 0.08, 0.02), dark, x, 2.12, z, g);
+  // ladder at the back
+  for (const x of [-0.2, 0.2]) beam(V(x, 0, 1.05), V(x, 1.9, 0.62), 0.06, dark, g);
+  for (let i = 1; i < 7; i++) {
+    const k = i / 7;
+    part(rbox(0.42, 0.04, 0.04, 0.01), wood, 0, 1.9 * k, 1.05 - 0.43 * k, g);
+  }
+  // the archer turns on the platform
+  const turret = new THREE.Group();
+  turret.position.y = 1.92;
+  g.add(turret);
+  const rig = buildWorker(ARCHER);
+  rig.root.rotation.y = Math.PI;
+  rig.root.scale.setScalar(0.95);
+  turret.add(rig.root);
+  const bow = part(new THREE.TorusGeometry(0.45, 0.025, 6, 18, Math.PI * 0.9), dark, 0, -0.3, 0.05, rig.elbowL);
+  bow.rotation.set(0, Math.PI / 2, Math.PI / 2 + Math.PI * 0.05);
+  const quiver = part(new THREE.CylinderGeometry(0.08, 0.07, 0.5, 10), mat(0x7a4a24, 0.8), 0.1, 1.35, -0.2, rig.body);
+  quiver.rotation.z = 0.3;
+  rig.armL.rotation.set(-1.45, 0, 0.12);
+  return {
+    group: g,
+    turret,
+    muzzle: V(0, 1.45, -0.6),
+    pose: (s) => {
+      // right hand draws the string back, then looses
+      const draw = s > 0.75 ? 0 : 1 - s / 0.75;
+      rig.armR.rotation.x = -1.45 + draw * 0.1;
+      rig.elbowR.rotation.x = -draw * 1.5;
+      rig.armR.rotation.z = -0.1;
+    },
+  };
+}
+
+/** Arrow in flight (points along -Z). */
+export function arrowMesh() {
+  const g = new THREE.Group();
+  part(new THREE.CylinderGeometry(0.018, 0.018, 0.8, 6), mat(0xc79a5a, 0.7), 0, 0, 0, g).rotation.x = Math.PI / 2;
+  const tip = part(new THREE.ConeGeometry(0.04, 0.12, 6), IRON(), 0, 0, -0.45, g);
+  tip.rotation.x = -Math.PI / 2;
+  for (const s of [-1, 1]) part(rbox(0.1, 0.01, 0.14, 0.004), mat(0xf2f2f2, 0.8), s * 0.04, 0, 0.34, g).rotation.z = s * 0.5;
+  return g;
+}
+
 export function buildWeapon(type: WType): WeaponModel {
+  if (type === 'archer') return archer();
   return type === 'catapult' ? catapult() : type === 'ballista' ? ballista() : type === 'cannon' ? cannon() : flamer();
 }
 

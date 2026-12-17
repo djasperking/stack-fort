@@ -110,6 +110,9 @@ export class Sfx {
   flame() {
     if (this.gate('flame', 0.12)) this.noise(0.16, 0.06, 1800);
   }
+  chip() {
+    if (this.gate('chip', 0.12)) this.tone(900 + Math.random() * 300, 0.06, 'square', 0.025, 500);
+  }
   ouch() {
     if (this.gate('ouch', 0.4)) this.tone(260, 0.25, 'square', 0.07, 120);
   }

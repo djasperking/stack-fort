@@ -14,6 +14,8 @@ export interface Look {
   glove: number;
 }
 export const PLAYER: Look = { vest: 0xff7417, hat: 0xffcb2e, shirt: 0x4d6a8a, pants: 0x2f4472, skin: 0xe6b089, hair: 0x3b2a1e, glove: 0x8a6a3a };
+export const MINER: Look = { vest: 0x2f6fd6, hat: 0xf2c230, shirt: 0x5c5f66, pants: 0x34302b, skin: 0xc98d62, hair: 0x2a1e16, glove: 0x6b5a44 };
+export const ARCHER: Look = { vest: 0x3f6b2e, hat: 0x6b4a2a, shirt: 0x7a5a36, pants: 0x4a3a2a, skin: 0xe0a982, hair: 0x5a3a1e, glove: 0x5a3e24 };
 export const HELPER: Look = { vest: 0x2fb35a, hat: 0xf3f3f3, shirt: 0x6b4f3a, pants: 0x3a3f4a, skin: 0x9a6a48, hair: 0x1d1612, glove: 0x5a4a3a };
 
 export interface Rig {
