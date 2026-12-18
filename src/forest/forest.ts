@@ -15,7 +15,7 @@ import { buildPad, buildGoalArrow } from '../game/models';
 import { groundPlane } from '../game/world';
 import { Vfx } from '../game/vfx';
 import { surface } from '../game/surfaces';
-import { mat, rbox, clamp, damp, dampAngle, rand, canvasTex, seeded, mergeByMaterial } from '../game/util';
+import { mat, rbox, clamp, damp, lerp, dampAngle, rand, canvasTex, seeded, mergeByMaterial, roundRect } from '../game/util';
 
 const V = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
 const SAVE = location.search.includes('debug') ? 'sf.forest.debug' : 'sf.forest';
@@ -129,6 +129,11 @@ interface Worker {
 }
 
 interface Customer {
+  /** seconds of patience left, out of max */
+  patience: number;
+  max: number;
+  tag: Tag;
+  angry: boolean;
   rig: Rig;
   pos: THREE.Vector3;
   yaw: number;
@@ -138,6 +143,104 @@ interface Customer {
   carry: Stack;
   leaving: boolean;
   takeT: number;
+}
+
+/** the three sizes of truck that come to buy planks by the load */
+const TRUCKS = [
+  { name: 'PICKUP', want: 8, len: 4.4, body: 0x2f6fa5, pat: 80 },
+  { name: 'FLATBED', want: 18, len: 6.2, body: 0xb8322a, pat: 110 },
+  { name: 'LORRY', want: 32, len: 8.4, body: 0xd9a21f, pat: 150 },
+];
+/** trucks back along this line to the loading bay */
+const LANE_Z = 11.6;
+
+interface Truck {
+  g: THREE.Group;
+  size: number;
+  want: number;
+  len: number;
+  /** from the truck's centre to the middle of its bed */
+  bedX: number;
+  bed: Stack;
+  state: 'in' | 'load' | 'out';
+  patience: number;
+  max: number;
+  tag: Tag;
+  wheels: THREE.Object3D[];
+  honked: boolean;
+}
+
+interface Fork {
+  g: THREE.Group;
+  pos: THREE.Vector3;
+  yaw: number;
+  carriage: THREE.Group;
+  load: Stack;
+  phase: 'fetch' | 'deliver';
+  dest: 'saw' | 'stall' | 'bay';
+  path: THREE.Vector3[];
+  t: number;
+  rig: Rig;
+  st: { walk: number; amt?: number };
+  wheels: THREE.Object3D[];
+}
+
+/** A small sign over a head: a few words and a patience bar that runs from green to red. */
+class Tag {
+  sprite: THREE.Sprite;
+  private c: HTMLCanvasElement;
+  private tex: THREE.CanvasTexture;
+  private key = '';
+  constructor(scene: THREE.Scene, w = 1.25) {
+    this.c = document.createElement('canvas');
+    this.c.width = 192;
+    this.c.height = 72;
+    this.tex = new THREE.CanvasTexture(this.c);
+    this.tex.colorSpace = THREE.SRGBColorSpace;
+    this.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex, depthTest: false, transparent: true }));
+    this.sprite.scale.set(w, w * 0.375, 1);
+    this.sprite.renderOrder = 6;
+    scene.add(this.sprite);
+  }
+  draw(text: string, p: number | null, color = '#ffffff', plate = true) {
+    const q = p === null ? -1 : Math.round(clamp(p, 0, 1) * 24);
+    const key = `${text}|${q}|${color}`;
+    if (key === this.key) return;
+    this.key = key;
+    const c = this.c.getContext('2d')!;
+    c.clearRect(0, 0, 192, 72);
+    if (plate) {
+      c.fillStyle = 'rgba(14, 16, 20, 0.78)';
+      roundRect(c, 4, 4, 184, 64, 14);
+      c.fill();
+    }
+    c.font = "800 32px 'Barlow Condensed', 'Arial Narrow', sans-serif";
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    if (!plate) {
+      c.lineWidth = 6;
+      c.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+      c.strokeText(text, 96, 37);
+    }
+    c.fillStyle = color;
+    c.fillText(text, 96, p === null ? 37 : 28);
+    if (p !== null) {
+      c.fillStyle = 'rgba(255, 255, 255, 0.15)';
+      roundRect(c, 20, 48, 152, 10, 5);
+      c.fill();
+      if (q > 0) {
+        c.fillStyle = `hsl(${(q / 24) * 115}, 75%, 50%)`;
+        roundRect(c, 20, 48, Math.max(10, (152 * q) / 24), 10, 5);
+        c.fill();
+      }
+    }
+    this.tex.needsUpdate = true;
+  }
+  dispose() {
+    this.sprite.removeFromParent();
+    this.tex.dispose();
+    this.sprite.material.dispose();
+  }
 }
 
 interface Flyer {
@@ -198,7 +301,23 @@ export class Forest {
   private stallPos = V(7.6, 7.2);
   private customers: Customer[] = [];
   private spawnT = 2;
-  private queueMax = 4;
+  private queueMax = 8;
+  /** how happy travellers are with the camp, 0..1: a happy camp draws bigger crowds and tips */
+  sat = 0.7;
+  private warnT = -99;
+  private trucks: Truck[] = [];
+  private truckT = 10;
+  private truckOn = false;
+  private bayPos = V(18, 13.5);
+  private bayPad: THREE.Group;
+  private fork: Fork | null = null;
+  private chainsaw = false;
+  private crewSaws = false;
+  private floats: { tag: Tag; t: number }[] = [];
+  private cut: { log: THREE.Mesh; planks: THREE.Group; rollers: THREE.Mesh[] };
+  private moodEl = document.getElementById('mood');
+  private moodFill = document.getElementById('mood-fill');
+  private moodN = document.getElementById('mood-n');
   private price = 3;
 
   private workers: Worker[] = [];
@@ -208,7 +327,7 @@ export class Forest {
   private done = new Set<string>();
   private stats = { logs: 0, sawn: 0, stocked: 0, sold: 0 };
   private marker = buildGoalArrow();
-  private bounds = { x0: -13.2, x1: 13.2, z0: -22.5, z1: 13.5 };
+  private bounds = { x0: -13.2, x1: 30.5, z0: -22.5, z1: 14.6 };
 
   constructor(private fort: Game) {
     const s = this.scene;
@@ -236,8 +355,11 @@ export class Forest {
     this.buildRopes();
 
     // the sawmill
+    // the saw shows the cut: the log is clipped away at the blade and planks appear behind it
+    this.fort.renderer.localClippingEnabled = true;
     const mill = this.buildMill();
     this.blade = mill.blade;
+    this.cut = mill.cut;
     const inPad = buildPad('in');
     inPad.position.copy(this.sawInPos);
     const outPad = buildPad('out');
@@ -254,6 +376,10 @@ export class Forest {
     const counter = new THREE.Group();
     counter.position.set(this.stallPos.x, 0.98, this.stallPos.z);
     s.add(counter);
+    this.bayPad = buildPad('in');
+    this.bayPad.position.copy(this.bayPos);
+    this.bayPad.visible = false;
+    s.add(this.bayPad);
     this.stock = new Stack(counter, 30, (i, o) => o.set(0, Math.floor(i / 2) * 0.07, ((i % 2) - 0.5) * 0.3 - 0.35));
 
     // the player, with an axe
@@ -281,7 +407,7 @@ export class Forest {
     groundPlane(s, 'grass', 160, 140, 0, -6, 0, 0xc8d8a8);
     groundPlane(s, 'dirt', 24, 14, 1, 5.5, 0.01);
     // the road the travellers come along
-    groundPlane(s, 'dirt', 40, 3.4, 30, 8.2, 0.012, 0xd8c8a8);
+    groundPlane(s, 'dirt', 46, 8.2, 33, 10.4, 0.012, 0xd8c8a8);
     // sawdust round the mill
     groundPlane(s, 'sand', 10, 4.5, -1, 3, 0.015, 0xe8d2a0);
   }
@@ -324,8 +450,8 @@ export class Forest {
     const spots: [number, number, number][] = [];
     for (let i = 0; i < 2400 && spots.length < 260; i++) {
       const x = -58 + r() * 116, z = -48 + r() * 72;
-      const inside = x > -31.5 && x < 31.5 && z > -23 && z < 15;
-      const road = z > 6 && z < 10.5 && x > 8;
+      const inside = x > -31.5 && x < 31.5 && z > -23 && z < (x > -16 ? 22 : 15);
+      const road = z > 5.5 && z < 15 && x > 8;
       if (inside || road) continue;
       if (spots.some(([a, b]) => Math.hypot(a - x, b - z) < 2.6)) continue;
       spots.push([x, z, 0.9 + r() * 0.6]);
@@ -368,66 +494,111 @@ export class Forest {
     }
   }
 
-  /** An open shed over a long saw bench with a big round blade. */
+  /** An open-air saw bench: a roller table, a big guarded blade and a motor, so every cut can be watched. */
   private buildMill() {
     const g = new THREE.Group();
     const planks = surface(new THREE.MeshStandardMaterial({ color: 0xc9a27a, roughness: 0.9 }), 'plank');
-    const post = mat(0x6e4626, 0.85), iron = mat(0x3a3836, 0.6, 0.6);
-    for (const [x, z] of [[-3, -1.3], [3, -1.3], [-3, 1.3], [3, 1.3]]) {
-      const p = new THREE.Mesh(rbox(0.22, 3.0, 0.22, 0.03), post);
-      p.position.set(x, 1.5, z);
-      p.castShadow = true;
-      g.add(p);
+    const steel = mat(0x7a828c, 0.45, 0.3), dark = mat(0x3a3d42, 0.6, 0.25), orange = mat(0xe07a1f, 0.5, 0.1), yellow = mat(0xe8b923, 0.55, 0.05);
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number) => {
+      const o = new THREE.Mesh(geo, m);
+      o.position.set(x, y, z);
+      o.castShadow = o.receiveShadow = true;
+      g.add(o);
+      return o;
+    };
+    add(rbox(6.4, 0.1, 2.6, 0.02), planks, 0, 0.05, 0);
+    // steel table: two rails on legs
+    for (const z of [-0.36, 0.36]) {
+      add(rbox(5.4, 0.1, 0.08, 0.01), steel, 0, 0.88, z);
+      for (const x of [-2.5, -1.2, 1.2, 2.5]) add(rbox(0.08, 0.8, 0.08, 0.01), steel, x, 0.45, z);
     }
-    // sloping plank roof
-    const roof = new THREE.Mesh(rbox(6.8, 0.12, 3.4, 0.02), planks);
-    roof.position.set(0, 3.15, 0);
-    roof.rotation.x = 0.16;
-    roof.castShadow = true;
-    g.add(roof);
-    for (const x of [-3, 3]) {
-      const b = new THREE.Mesh(rbox(0.16, 0.18, 2.9, 0.02), post);
-      b.position.set(x, 3.0, 0);
-      g.add(b);
+    // rollers the log rides on (they turn while a log goes through)
+    const rollers: THREE.Mesh[] = [];
+    for (let x = -2.45; x <= 2.5; x += 0.42) {
+      if (Math.abs(x) < 0.4) continue;
+      const r = add(new THREE.CylinderGeometry(0.05, 0.05, 0.7, 10), mat(0xb0b6be, 0.35, 0.35), x, 0.9, 0);
+      r.rotation.x = Math.PI / 2;
+      r.userData.keep = true;
+      rollers.push(r);
     }
-    // the bench: logs ride along it from the west, planks come off the east end
-    const bench = new THREE.Mesh(rbox(5.2, 0.16, 0.8, 0.02), planks);
-    bench.position.set(0, 0.86, 0);
-    bench.castShadow = bench.receiveShadow = true;
-    g.add(bench);
-    for (const x of [-2.3, 2.3]) for (const z of [-0.3, 0.3]) {
-      const l = new THREE.Mesh(rbox(0.12, 0.8, 0.12, 0.02), post);
-      l.position.set(x, 0.4, z);
-      g.add(l);
-    }
-    // the saw: a steel disc with teeth, half above the bench, in an iron housing
+    // the blade stands up through a slot in the table
     const blade = new THREE.Group();
-    blade.position.set(0, 0.92, 0);
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.02, 32), mat(0xb8bec6, 0.25, 0.9));
+    blade.position.set(0, 0.72, 0);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.025, 40), mat(0xd8dde3, 0.3, 0.35));
     disc.rotation.x = Math.PI / 2;
-    blade.add(disc);
-    for (let i = 0; i < 24; i++) {
-      const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.08, 4), mat(0x9aa0a8, 0.3, 0.9));
-      const a = (i / 24) * Math.PI * 2;
-      tooth.position.set(Math.cos(a) * 0.53, Math.sin(a) * 0.53, 0);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.06, 16), dark);
+    hub.rotation.x = Math.PI / 2;
+    blade.add(disc, hub);
+    for (let i = 0; i < 30; i++) {
+      const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.09, 4), mat(0xb8bec6, 0.3, 0.4));
+      const a = (i / 30) * Math.PI * 2;
+      tooth.position.set(Math.cos(a) * 0.65, Math.sin(a) * 0.65, 0);
       tooth.rotation.z = a - Math.PI / 2;
       blade.add(tooth);
     }
+    // dark spokes so you can see it spin
+    for (let i = 0; i < 3; i++) {
+      const s = new THREE.Mesh(rbox(0.9, 0.05, 0.03, 0.005), mat(0x5a6068, 0.4, 0.3));
+      s.rotation.z = (i * Math.PI) / 3;
+      blade.add(s);
+    }
+    blade.traverse((o) => {
+      o.userData.keep = true;
+      o.castShadow = true;
+    });
     g.add(blade);
-    const housing = new THREE.Mesh(rbox(0.3, 0.7, 0.5, 0.04), iron);
-    housing.position.set(0, 0.45, 0);
-    g.add(housing);
-    // a stack of finished boards and some offcuts for the look
+    // orange guard: an arch over the top of the blade, open at the sides so the cut shows
+    for (const z of [-0.07, 0.07]) {
+      const guard = add(new THREE.TorusGeometry(0.76, 0.035, 6, 28, Math.PI * 0.8), orange, 0, 0.72, z);
+      guard.rotation.z = Math.PI * 0.1;
+    }
+    // the motor under the table, with a belt up to the blade's axle
+    const motor = add(new THREE.CylinderGeometry(0.22, 0.22, 0.5, 16), yellow, -0.7, 0.3, 0.6);
+    motor.rotation.x = Math.PI / 2;
+    const belt = add(rbox(0.06, 0.7, 0.04, 0.01), dark, -0.35, 0.5, 0.45);
+    belt.rotation.z = -0.95;
+    // control box with a red stop button
+    add(rbox(0.06, 0.95, 0.06, 0.01), steel, -1.6, 0.5, 0.75);
+    add(rbox(0.3, 0.4, 0.18, 0.03), yellow, -1.6, 1.15, 0.75);
+    const btn = add(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 12), mat(0xd02020, 0.4, 0, 0xa00000, 0.4), -1.6, 1.2, 0.85);
+    btn.rotation.x = Math.PI / 2;
+    // a stack of finished boards
     for (let i = 0; i < 5; i++) {
       const b = itemMesh('plank');
-      b.position.set(2.2, 0.05 + i * 0.07, -1.0);
+      b.position.set(2.3, 0.14 + i * 0.07, -1.05);
       g.add(b);
     }
     g.position.set(-1, 0, 3);
     mergeByMaterial(g);
     this.scene.add(g);
-    // the blade spins on its own, so it is moved out of the merged group
-    return { blade };
+    // the log being cut: the part before the blade is still a log, the part past it is planks
+    const bx = g.position.x;
+    const clipLog = new THREE.Plane(new THREE.Vector3(-1, 0, 0), bx);
+    const clipPlanks = new THREE.Plane(new THREE.Vector3(1, 0, 0), -bx);
+    // copies keep the wood-grain shader, which clone() leaves behind
+    const copy = (m: THREE.Material, plane: THREE.Plane) => {
+      const c = m.clone();
+      c.onBeforeCompile = m.onBeforeCompile;
+      c.customProgramCacheKey = m.customProgramCacheKey;
+      c.clippingPlanes = [plane];
+      return c;
+    };
+    const log = itemMesh('log');
+    log.material = (log.material as THREE.Material[]).map((m) => copy(m, clipLog));
+    log.visible = false;
+    this.scene.add(log);
+    const pl = new THREE.Group();
+    const pm = copy(itemMesh('plank').material as THREE.Material, clipPlanks);
+    for (let i = 0; i < 3; i++) {
+      const p = itemMesh('plank');
+      p.material = pm;
+      p.scale.set(0.9, 1, 1.15);
+      p.position.y = -0.08 + i * 0.075;
+      pl.add(p);
+    }
+    pl.visible = false;
+    this.scene.add(pl);
+    return { blade, cut: { log, planks: pl, rollers } };
   }
 
   /** A roadside stall: a counter, a striped awning and a sign. */
@@ -484,6 +655,26 @@ export class Forest {
     const blade = new THREE.Mesh(rbox(0.035, 0.2, 0.17, 0.012), mat(0x8e959e, 0.3, 0.8));
     blade.position.set(0, -0.07, 0.6);
     axe.add(handle, blade);
+    rig.root.userData.tool = axe;
+    rig.root.traverse((o) => ((o as THREE.Mesh).castShadow = true));
+  }
+
+  private giveChainsaw(rig: Rig) {
+    (rig.root.userData.tool as THREE.Object3D | undefined)?.removeFromParent();
+    const s = new THREE.Group();
+    s.position.set(0, rig.handY, 0);
+    rig.elbowR.add(s);
+    const body = new THREE.Mesh(rbox(0.13, 0.17, 0.3, 0.03), mat(0xe8641c, 0.5, 0.1));
+    body.position.z = 0.08;
+    const grip = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.014, 6, 14, Math.PI), mat(0x222222, 0.7));
+    grip.position.set(0, 0.09, 0.08);
+    grip.rotation.y = Math.PI / 2;
+    const bar = new THREE.Mesh(rbox(0.035, 0.07, 0.55, 0.012), mat(0xb8bec6, 0.3, 0.8));
+    bar.position.set(0, -0.02, 0.48);
+    const chain = new THREE.Mesh(rbox(0.028, 0.095, 0.58, 0.02), mat(0x2a2a2a, 0.6, 0.6));
+    chain.position.copy(bar.position);
+    s.add(body, grip, chain, bar);
+    rig.root.userData.tool = s;
     rig.root.traverse((o) => ((o as THREE.Mesh).castShadow = true));
   }
 
@@ -493,26 +684,42 @@ export class Forest {
     const pine = () => this.nearestTree(this.pos, true)?.pos ?? null;
     return [
       { id: 'chop', text: 'Walk up to a pine to chop it down, then pick up the logs', target: pine, done: () => this.stats.logs > 0 },
-      { id: 'saw', text: 'Carry the logs to the sawmill', target: () => this.sawInPos, done: () => this.stats.sawn > 0 },
+      { id: 'saw', text: 'Carry the logs to the saw', target: () => this.sawInPos, done: () => this.stats.sawn > 0 },
       { id: 'sell', text: 'Take the planks from the saw to your stall', target: () => (this.sawOut.count ? this.sawOutPos : this.stallPadPos), done: () => this.stats.stocked > 0 },
-      { id: 'cash', text: 'Travellers buy planks: sell 12', target: () => (this.stock.count < 4 ? this.sawOutPos : null), done: () => this.stats.sold >= 12 },
+      { id: 'cash', text: 'Sell 12 planks. Keep the queue moving: people who wait too long leave angry', target: () => (this.stock.count < 4 ? this.sawOutPos : null), done: () => this.stats.sold >= 12 },
       { id: 'axe', title: 'STEEL AXE', cost: 25, at: V(-3.4, 7.4), text: 'Buy a steel axe: pines fall in half the swings', unlock: () => (this.axePower = 2) },
       { id: 'pack', title: 'BIG PACK', cost: 40, at: V(-1.0, 7.4), text: 'Carry twice as much', unlock: () => (this.carry.cap = 12) },
       { id: 'jack', title: 'LUMBERJACK', cost: 70, at: V(-6.4, 6.4), text: 'Hire a lumberjack: fells pines and brings the logs in', unlock: (i) => this.hire('jack', i) },
-      { id: 'saw2', title: 'FAST SAW', cost: 90, at: V(1.5, 6.2), text: 'A faster blade: logs go through the saw quicker', unlock: () => (this.sawEvery = 1.3) },
-      { id: 'queue', title: 'BIGGER STALL', cost: 80, at: V(4.6, 10.2), text: 'More travellers stop at a bigger stall', unlock: () => (this.queueMax = 7) },
-      { id: 'porter', title: 'PORTER', cost: 120, at: V(1.8, 9.6), text: 'Hire a porter: carries planks from the saw to the stall', unlock: (i) => this.hire('porter', i) },
-      { id: 'grove2', title: 'EAST GROVE', cost: 150, at: V(12, -3), text: 'Buy the east grove: more pines to fell', unlock: (i) => this.openGrove(1, i) },
-      { id: 'price', title: 'FINE PLANKS', cost: 180, at: V(5.0, 4.4), text: 'Plane the boards smooth: planks sell for 5 coins', unlock: () => (this.price = 5) },
-      { id: 'jack2', title: 'LUMBERJACK', cost: 200, at: V(-8.4, 6.6), text: 'Hire a second lumberjack', unlock: (i) => this.hire('jack', i) },
-      { id: 'pack2', title: 'LOG SLING', cost: 160, at: V(-1.0, 9.8), text: 'A log sling: carry 20 at once', unlock: () => (this.carry.cap = 20) },
-      { id: 'grove3', title: 'WEST GROVE', cost: 260, at: V(-12, -3), text: 'Buy the west grove', unlock: (i) => this.openGrove(2, i) },
-      { id: 'saw3', title: 'TWIN BLADES', cost: 300, at: V(-3.6, 9.8), text: 'Twin blades: three planks from every log', unlock: () => (this.perLog = 3) },
-      { id: 'jack3', title: 'LUMBERJACK', cost: 320, at: V(-10.4, 6.6), text: 'Hire a third lumberjack', unlock: (i) => this.hire('jack', i) },
-      { id: 'queue2', title: 'ROADSIDE SIGNS', cost: 420, at: V(4.6, 12.0), text: 'Signs down the road: up to 10 travellers queue', unlock: () => (this.queueMax = 10) },
-      { id: 'varnish', title: 'VARNISHED BOARDS', cost: 600, at: V(5.0, 2.4), text: 'Varnished boards: planks sell for 7 coins', unlock: () => (this.price = 7) },
-      { id: 'saw4', title: 'STEAM SAW', cost: 900, at: V(-6.0, 2.4), text: 'A steam saw: logs fly through the blade', unlock: () => (this.sawEvery = 0.8) },
-      { id: 'end', text: 'The camp is thriving. Keep the saw singing!' },
+      { id: 'bay', title: 'LOADING BAY', cost: 110, at: V(12.5, 12.8), text: 'Open a loading bay: trucks back in to buy planks by the load', unlock: (i) => this.openBay(i) },
+      {
+        id: 'chainsaw', title: 'CHAINSAW', cost: 150, at: V(-3.4, 10.0), text: 'A chainsaw: pines come down in seconds',
+        unlock: () => {
+          this.chainsaw = true;
+          this.giveChainsaw(this.rig);
+        },
+      },
+      { id: 'saw2', title: 'FAST SAW', cost: 160, at: V(1.5, 6.2), text: 'A faster blade: logs go through the saw quicker', unlock: () => (this.sawEvery = 1.3) },
+      { id: 'queue', title: 'BIGGER STALL', cost: 140, at: V(4.6, 10.2), text: 'A bigger stall draws crowds of 12. Serve them fast or they leave angry', unlock: () => (this.queueMax = 12) },
+      { id: 'porter', title: 'PORTER', cost: 180, at: V(1.8, 9.6), text: 'Hire a porter: carries planks from the saw to the stall', unlock: (i) => this.hire('porter', i) },
+      { id: 'grove2', title: 'EAST GROVE', cost: 220, at: V(12, -3), text: 'Buy the east grove: more pines, and flatbed trucks start coming', unlock: (i) => this.openGrove(1, i) },
+      { id: 'forklift', title: 'FORKLIFT', cost: 380, at: V(8.8, 12.8), text: 'A forklift: takes planks from the saw to the trucks and the stall. Lorries start coming', unlock: (i) => this.buyForklift(i) },
+      { id: 'price', title: 'FINE PLANKS', cost: 300, at: V(5.0, 4.4), text: 'Plane the boards smooth: planks sell for 5 coins', unlock: () => (this.price = 5) },
+      { id: 'jack2', title: 'LUMBERJACK', cost: 320, at: V(-8.4, 6.6), text: 'Hire a second lumberjack', unlock: (i) => this.hire('jack', i) },
+      { id: 'pack2', title: 'LOG SLING', cost: 260, at: V(-1.0, 9.8), text: 'A log sling: carry 20 at once', unlock: () => (this.carry.cap = 20) },
+      { id: 'grove3', title: 'WEST GROVE', cost: 400, at: V(-12, -3), text: 'Buy the west grove', unlock: (i) => this.openGrove(2, i) },
+      {
+        id: 'crewsaws', title: 'CREW CHAINSAWS', cost: 450, at: V(-6.4, 9.6), text: 'Chainsaws for every lumberjack',
+        unlock: () => {
+          this.crewSaws = true;
+          for (const w of this.workers) if (w.job === 'jack') this.giveChainsaw(w.rig);
+        },
+      },
+      { id: 'saw3', title: 'TWIN BLADES', cost: 500, at: V(-3.6, 9.8), text: 'Twin blades: three planks from every log', unlock: () => (this.perLog = 3) },
+      { id: 'jack3', title: 'LUMBERJACK', cost: 520, at: V(-10.4, 6.6), text: 'Hire a third lumberjack', unlock: (i) => this.hire('jack', i) },
+      { id: 'queue2', title: 'ROADSIDE SIGNS', cost: 600, at: V(4.6, 12.0), text: 'Signs down the road: crowds of up to 16', unlock: () => (this.queueMax = 16) },
+      { id: 'varnish', title: 'VARNISHED BOARDS', cost: 750, at: V(5.0, 2.4), text: 'Varnished boards: planks sell for 7 coins', unlock: () => (this.price = 7) },
+      { id: 'saw4', title: 'STEAM SAW', cost: 1000, at: V(-6.0, 2.4), text: 'A steam saw: logs fly through the blade', unlock: () => (this.sawEvery = 0.8) },
+      { id: 'end', text: 'The camp is thriving. Keep the saw singing and the customers happy!' },
     ];
   }
 
@@ -552,7 +759,10 @@ export class Forest {
     const rig = buildWorker(job === 'jack' ? WOODCUTTER : HELPER);
     rig.carryMoves = true;
     rig.workMove = 'chop';
-    if (job === 'jack') this.giveAxe(rig);
+    if (job === 'jack') {
+      if (this.crewSaws) this.giveChainsaw(rig);
+      else this.giveAxe(rig);
+    }
     const home = job === 'jack' ? V(-6 - this.workers.length * 1.2, 6.2) : V(1.5, 6.5);
     rig.root.position.copy(home);
     this.scene.add(rig.root);
@@ -603,6 +813,9 @@ export class Forest {
     this.updateTrees(dt);
     this.updateSaw(dt);
     this.updateStall(dt);
+    this.updateTrucks(dt);
+    this.updateFork(dt);
+    this.updateFloats(dt);
     this.updateWorkers(dt);
     this.updateFlyers(dt);
     const q = this.quest;
@@ -651,7 +864,7 @@ export class Forest {
     p.x = clamp(p.x, b.x0, b.x1);
     p.z = clamp(p.z, b.z0, b.z1);
     // a closed grove's rope line
-    if (!this.open[1]) p.x = Math.min(p.x, 13.6);
+    if (!this.open[1] && p.z < 6.3) p.x = Math.min(p.x, 13.6);
     if (!this.open[2]) p.x = Math.max(p.x, -13.6);
     for (const t of this.trees) {
       if (t.state !== 'stand' && t.state !== 'grow') continue;
@@ -670,6 +883,7 @@ export class Forest {
       }
     };
     box(-1, 3, 2.9, 0.75);
+    for (const t of this.trucks) box(t.g.position.x, LANE_Z, t.len / 2 + 0.1, 1.15);
     box(this.stallPos.x, this.stallPos.z, 0.95, 1.6);
   }
 
@@ -697,24 +911,26 @@ export class Forest {
     const n = this.nearestTree(this.pos);
     const moving = Math.hypot(this.vel.x, this.vel.z) > 0.8;
     const at = n && n.d < 1.25 + 0.3 * n.tree.size && !moving && this.carry.room > 0 ? n.tree : null;
-    this.rig.work = at ? 1.25 : 0;
+    this.rig.work = at ? (this.chainsaw ? 2.2 : 1.25) : 0;
     if (!at) {
       this.hitT = 0;
       return;
     }
     this.yaw = dampAngle(this.yaw, Math.atan2(at.x - this.pos.x, at.z - this.pos.z), 10, dt);
     this.hitT += dt;
-    if (this.hitT >= 0.8) {
-      this.hitT -= 0.8;
-      this.hit(at, this.axePower, this.pos);
+    const every = this.chainsaw ? 0.3 : 0.8;
+    if (this.hitT >= every) {
+      this.hitT -= every;
+      this.hit(at, this.chainsaw ? 2 : this.axePower, this.pos, this.chainsaw);
     }
   }
 
-  private hit(t: Tree, power: number, from: THREE.Vector3) {
+  private hit(t: Tree, power: number, from: THREE.Vector3, saw = false) {
     if (t.state !== 'stand') return;
     t.hp -= power;
     t.shake = 1;
-    this.fort.sfx.chip();
+    if (saw) this.fort.sfx.chainsaw();
+    else this.fort.sfx.chip();
     const p = V(t.x + (from.x - t.x) * 0.15, t.z + (from.z - t.z) * 0.15, 0.9);
     this.vfx.dust(p, 2, 0.35);
     this.vfx.sparks(p, 6, 2.2, 0xd8b27a);
@@ -856,6 +1072,15 @@ export class Forest {
         this.fort.sfx.drop(c.count);
       }
     }
+    // planks onto a truck at the loading bay
+    const bt = this.bayTruck();
+    if (bt && near(p, this.bayPos, 1.3) && bt.bed.room > 0) {
+      const e = c.pop((k) => k === 'plank');
+      if (e) {
+        this.hop(e.m, bt.bed, 'plank', 0.3, 1.0);
+        this.fort.sfx.drop(c.count);
+      }
+    }
     // pay at price tiles
     for (const q of this.quests) {
       const bp = q.pad;
@@ -872,21 +1097,28 @@ export class Forest {
   /* ---------------------------------------------------------------- the saw */
 
   private updateSaw(dt: number) {
-    const sawing = !!this.sawLog || this.sawIn.count > 0;
-    this.blade.rotation.z -= dt * (sawing ? 24 : 4);
+    const C = this.cut;
+    this.blade.rotation.z -= dt * (this.sawLog ? 30 : this.sawIn.count ? 14 : 3);
     if (this.sawLog) {
-      // the log rides along the bench through the blade
+      // the log rides the rollers through the blade; past the blade it is planks
       this.sawT += dt;
       const u = Math.min(1, this.sawT / (this.sawEvery * 0.8));
-      this.sawLog.position.set(-3.4 + u * 4.6, 1.1, 3);
-      if (Math.random() < dt * 30) this.vfx.dust(V(-1 + rand(-0.1, 0.3), 3 + rand(-0.3, 0.3), 1.0), 1, 0.25);
+      const x = -3.6 + u * 4.4;
+      C.log.position.set(x, 1.1, 3);
+      C.planks.position.set(x, 1.1, 3);
+      for (const r of C.rollers) r.rotation.y -= dt * 12;
+      if (Math.abs(x + 1) < 0.5) {
+        this.fort.sfx.saw();
+        if (Math.random() < dt * 40) this.vfx.sparks(V(-1 + rand(0.1, 0.3), 3 + rand(-0.15, 0.15), 1.25), 3, 1.8, 0xe8cf9a);
+        if (Math.random() < dt * 12) this.vfx.dust(V(-0.8, 3 + rand(-0.4, 0.4), 0.95), 1, 0.3);
+      }
       if (u >= 1) {
-        this.sawLog.removeFromParent();
+        C.log.visible = C.planks.visible = false;
         this.sawLog = null;
         for (let i = 0; i < this.perLog; i++) {
           if (this.sawOut.room <= 0) break;
           const m = itemMesh('plank');
-          m.position.set(1.4, 1.1, 3);
+          m.position.set(0.9, 1.1 + i * 0.07, 3);
           this.scene.add(m);
           this.hop(m, this.sawOut, 'plank', 0.3, 0.6);
         }
@@ -898,9 +1130,12 @@ export class Forest {
     if (this.sawT >= this.sawEvery * 0.2 && this.sawOut.room >= this.perLog) {
       const e = this.sawIn.pop();
       if (e) {
-        this.scene.attach(e.m);
-        e.m.rotation.set(0, 0, 0);
+        e.m.removeFromParent();
         this.sawLog = e.m;
+        C.log.visible = C.planks.visible = true;
+        C.log.position.set(-3.6, 1.1, 3);
+        C.planks.position.set(-3.6, 1.1, 3);
+        C.planks.children.forEach((p, i) => (p.visible = i < this.perLog));
         this.sawT = 0;
       }
     }
@@ -908,24 +1143,30 @@ export class Forest {
 
   /* ---------------------------------------------------------------- the stall */
 
+  /** Two rows of ten along the road in front of the stall. */
   private queueSpot(i: number) {
-    return V(this.stallPos.x + 2.0 + i * 1.15, this.stallPos.z + 0.6);
+    const row = Math.floor(i / 10), k = i % 10;
+    return V(this.stallPos.x + 2.0 + k * 1.0, this.stallPos.z + 0.6 + row * 1.4);
   }
 
   private updateStall(dt: number) {
     const waiting = this.customers.filter((c) => !c.leaving);
     this.spawnT -= dt;
     if (this.spawnT <= 0 && waiting.length < this.queueMax) {
-      this.spawnT = rand(3.5, 7) * (this.queueMax > 7 ? 0.45 : this.queueMax > 4 ? 0.7 : 1);
+      // a happy camp draws a steady crowd; an unhappy one sees the road go quiet
+      this.spawnT = rand(3.5, 6.5) * lerp(2.2, 0.55, this.sat) * (this.queueMax > 12 ? 0.6 : this.queueMax > 8 ? 0.8 : 1);
       const rig = buildWorker(HELPER);
       rig.carryMoves = true;
       this.dressTraveller(rig);
       const pos = V(46, 8.2);
       rig.root.position.copy(pos);
       this.scene.add(rig.root);
+      // patient while you learn, then about a minute
+      const max = this.qi < 4 ? 150 : rand(50, 80);
       this.customers.push({
         rig, pos, yaw: -Math.PI / 2, st: { walk: 0 }, want: 2 + Math.floor(Math.random() * 4), got: 0, leaving: false, takeT: 0,
         carry: new Stack(rig.carry, 10, (i, o) => o.set(0, 0.12 + i * 0.075, 0)),
+        patience: max, max, tag: new Tag(this.scene), angry: false,
       });
     }
     let qi = 0;
@@ -934,6 +1175,7 @@ export class Forest {
       if (c.leaving) to = V(48, 8.2);
       else {
         to = this.queueSpot(qi);
+        c.patience -= dt;
         // the one at the front buys once the stall has enough planks
         if (qi === 0 && near(c.pos, to, 0.4)) {
           c.yaw = dampAngle(c.yaw, -Math.PI / 2, 8, dt);
@@ -951,13 +1193,14 @@ export class Forest {
             this.pay(c);
           }
         }
+        if (!c.leaving && c.patience <= 0) this.storm(c);
         qi++;
       }
       const d = to.clone().sub(c.pos).setY(0);
       const len = d.length();
       let sp = 0;
       if (len > 0.08) {
-        sp = Math.min(2.2, len * 2.5);
+        sp = Math.min(c.angry ? 3 : 2.2, len * 2.5);
         d.multiplyScalar(Math.min(1, (sp * dt) / len));
         c.pos.add(d);
         c.yaw = dampAngle(c.yaw, Math.atan2(d.x, d.z), 10, dt);
@@ -965,9 +1208,55 @@ export class Forest {
       animateRig(c.rig, c.st, sp, 2.2, c.carry.count > 0, dt);
       c.rig.root.position.copy(c.pos);
       c.rig.root.rotation.y = c.yaw;
+      c.tag.sprite.position.set(c.pos.x, 2.5, c.pos.z);
+      c.tag.sprite.visible = !c.leaving || c.angry;
+      if (c.angry) c.tag.draw('ANGRY', null, '#ff6a5a');
+      else if (!c.leaving) {
+        const n = c.want - c.got;
+        c.tag.draw(`${n} PLANK${n > 1 ? 'S' : ''}`, c.patience / c.max);
+      }
       if (c.leaving && c.pos.x > 47) {
         this.scene.remove(c.rig.root);
+        c.tag.dispose();
         this.customers.splice(this.customers.indexOf(c), 1);
+      }
+    }
+  }
+
+  /** A traveller gives up waiting: they storm off, word gets round, and the camp pays for it. */
+  private storm(c: Customer) {
+    c.leaving = c.angry = true;
+    this.sat = clamp(this.sat - 0.07, 0, 1);
+    this.lose(Math.ceil(c.want * this.price * 0.6), c.pos);
+  }
+
+  /** Money lost: shown in red where it happened. */
+  private lose(n: number, at: THREE.Vector3) {
+    this.wallet = Math.max(0, this.wallet - n);
+    this.float(`-${n}`, '#ff5a4a', at);
+    this.fort.sfx.ouch();
+    if (this.sat < 0.35 && this.time - this.warnT > 35) {
+      this.warnT = this.time;
+      this.fort.hud.showBanner('CUSTOMERS UNHAPPY', 'Serve them faster or they leave without paying', 2.6);
+    }
+  }
+
+  private float(text: string, color: string, at: THREE.Vector3) {
+    const t = new Tag(this.scene, 1.3);
+    t.draw(text, null, color, false);
+    t.sprite.position.set(at.x, 2.9, at.z);
+    this.floats.push({ tag: t, t: 0 });
+  }
+
+  private updateFloats(dt: number) {
+    for (let i = this.floats.length - 1; i >= 0; i--) {
+      const f = this.floats[i];
+      f.t += dt;
+      f.tag.sprite.position.y += dt * 0.9;
+      f.tag.sprite.material.opacity = 1 - Math.max(0, (f.t - 0.9) / 0.6);
+      if (f.t > 1.5) {
+        f.tag.dispose();
+        this.floats.splice(i, 1);
       }
     }
   }
@@ -1010,14 +1299,23 @@ export class Forest {
     rig.root.traverse((o) => ((o as THREE.Mesh).castShadow = true));
   }
 
-  /** The traveller pays: coins fly from them to you. */
+  /** The traveller pays: coins fly from them to you. Quick service and a happy camp earn tips. */
   private pay(c: Customer) {
-    const total = c.want * this.price;
+    const quick = c.patience / c.max > 0.5;
+    const tip = this.sat > 0.8 ? c.want : 0;
+    const total = c.want * this.price + tip;
     this.stats.sold += c.want;
+    this.sat = clamp(this.sat + (quick ? 0.035 : 0.015), 0, 1);
+    this.payCoins(total, c.pos);
+    if (tip) this.float(`+${total} TIP`, '#ffd25a', c.pos);
+    this.save();
+  }
+
+  private payCoins(total: number, from: THREE.Vector3) {
     const n = Math.min(6, total);
     for (let i = 0; i < n; i++) {
       const m = itemMesh('coin');
-      m.position.copy(c.pos).setY(1.4);
+      m.position.copy(from).setY(1.4);
       this.scene.add(m);
       const share = i === n - 1 ? total - Math.floor(total / n) * (n - 1) : Math.floor(total / n);
       this.flyers.push({
@@ -1029,7 +1327,287 @@ export class Forest {
         },
       });
     }
+  }
+
+  /* ---------------------------------------------------------------- trucks */
+
+  private openBay(instant: boolean) {
+    this.truckOn = true;
+    this.bayPad.visible = true;
+    this.truckT = instant ? 15 : 6;
+  }
+
+  /** the truck parked at the bay, if it is there and still loading */
+  private bayTruck() {
+    const t = this.trucks.find((t) => t.state !== 'out');
+    return t && t.state === 'load' ? t : null;
+  }
+
+  private buildTruck(size: number) {
+    const T = TRUCKS[size], L = T.len;
+    const g = new THREE.Group();
+    const paint = mat(T.body, 0.45, 0.3), black = mat(0x1d1f22, 0.85), chrome = mat(0xc0c4c8, 0.25, 0.9);
+    const glass = mat(0x1e2a38, 0.08, 0.6), deckM = surface(new THREE.MeshStandardMaterial({ color: 0xa88a6a, roughness: 0.9 }), 'plank');
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => {
+      const o = new THREE.Mesh(geo, m);
+      o.position.set(x, y, z);
+      o.castShadow = true;
+      parent.add(o);
+      return o;
+    };
+    const cabL = 1.7, bedL = L - cabL - 0.15, bedX = -L / 2 + bedL / 2;
+    add(rbox(L, 0.22, 1.5, 0.04), black, 0, 0.58, 0);
+    // the cab faces the road out (+x)
+    add(rbox(cabL, 1.35, 2.0, 0.12), paint, L / 2 - cabL / 2, 1.35, 0);
+    add(rbox(0.05, 0.55, 1.7, 0.02), glass, L / 2 + 0.01, 1.66, 0);
+    add(rbox(0.8, 0.45, 2.02, 0.02), glass, L / 2 - cabL / 2 + 0.15, 1.68, 0);
+    add(rbox(0.05, 0.4, 1.3, 0.02), chrome, L / 2 + 0.02, 0.98, 0);
+    add(rbox(0.14, 0.22, 2.04, 0.04), black, L / 2 + 0.04, 0.62, 0);
+    for (const z of [-0.78, 0.78]) add(rbox(0.04, 0.16, 0.26, 0.02), mat(0xfff2c0, 0.3, 0, 0xfff2c0, 0.6), L / 2 + 0.03, 1.0, z);
+    // the bed: a plank deck with low sides and a headboard behind the cab
+    add(rbox(bedL, 0.12, 2.0, 0.02), deckM, bedX, 0.78, 0);
+    for (const z of [-0.97, 0.97]) add(rbox(bedL, 0.34, 0.06, 0.01), paint, bedX, 1.0, z);
+    add(rbox(0.06, 0.34, 2.0, 0.01), paint, -L / 2 + 0.03, 1.0, 0);
+    add(rbox(0.08, 1.1, 2.0, 0.02), black, bedX + bedL / 2 + 0.04, 1.35, 0);
+    // wheels: two axles, three on the lorry
+    const axles = size === 2 ? [L / 2 - 0.9, -L / 2 + 1.0, -L / 2 + 2.15] : [L / 2 - 0.85, -L / 2 + 1.0];
+    const wheels: THREE.Object3D[] = [];
+    for (const x of axles)
+      for (const z of [-0.88, 0.88]) {
+        const w = new THREE.Group();
+        w.position.set(x, 0.42, z);
+        const tyre = add(new THREE.CylinderGeometry(0.42, 0.42, 0.3, 18), black, 0, 0, 0, w);
+        tyre.rotation.x = Math.PI / 2;
+        const hub = add(new THREE.CylinderGeometry(0.2, 0.2, 0.32, 10), chrome, 0, 0, 0, w);
+        hub.rotation.x = Math.PI / 2;
+        g.add(w);
+        wheels.push(w);
+      }
+    const bedG = new THREE.Group();
+    bedG.position.set(bedX, 0.84, 0);
+    g.add(bedG);
+    return { g, bedG, bedL, bedX, wheels };
+  }
+
+  private spawnTruck() {
+    // bigger trucks come once the camp is bigger
+    const sizes = 1 + (this.done.has('grove2') ? 1 : 0) + (this.done.has('forklift') ? 1 : 0);
+    const size = Math.floor(Math.random() * sizes);
+    const T = TRUCKS[size];
+    const b = this.buildTruck(size);
+    const cols = Math.max(1, Math.floor(b.bedL / 1.1));
+    const bed = new Stack(b.bedG, T.want, (i, o) => {
+      const per = cols * 3, r = i % per;
+      return o.set(-b.bedL / 2 + 0.6 + Math.floor(r / 3) * 1.1, 0.03 + Math.floor(i / per) * 0.07, ((r % 3) - 1) * 0.6);
+    });
+    b.g.position.set(54, 0, LANE_Z);
+    this.scene.add(b.g);
+    const max = T.pat * lerp(0.85, 1.15, this.sat);
+    this.trucks.push({ g: b.g, size, want: T.want, len: T.len, bedX: b.bedX, bed, state: 'in', patience: max, max, tag: new Tag(this.scene, 2.0), wheels: b.wheels, honked: false });
+  }
+
+  private updateTrucks(dt: number) {
+    if (!this.truckOn) return;
+    this.truckT -= dt;
+    if (this.truckT <= 0) {
+      this.truckT = rand(25, 45) * lerp(1.8, 0.7, this.sat);
+      if (this.trucks.filter((t) => t.state !== 'out').length < 3) this.spawnTruck();
+    }
+    let ahead: Truck | null = null;
+    for (const t of [...this.trucks]) {
+      const g = t.g;
+      let target: number;
+      const first = t.state !== 'out' && !ahead;
+      if (t.state === 'out') target = 60;
+      else if (!ahead) target = this.bayPos.x - t.bedX;
+      else target = ahead.g.position.x + ahead.len / 2 + 1.4 + t.len / 2;
+      if (t.state !== 'out') ahead = t;
+      // back in slowly, drive off quicker
+      const dx = target - g.position.x;
+      const sp = t.state === 'out' ? 6 : Math.min(4.5, Math.abs(dx) * 1.5 + 0.2);
+      const step = Math.sign(dx) * Math.min(Math.abs(dx), sp * dt);
+      g.position.x += step;
+      for (const w of t.wheels) w.rotation.z -= step / 0.42;
+      if (t.state !== 'out') {
+        if (first && Math.abs(dx) < 0.05 && t.state === 'in') {
+          t.state = 'load';
+          if (!t.honked) this.fort.sfx.horn();
+          t.honked = true;
+        }
+        // waiting further back wears patience more slowly
+        t.patience -= dt * (t.state === 'load' ? 1 : 0.6);
+        if (t.state === 'load' && t.bed.count >= t.want && !t.bed.items.some((e) => e.fly)) this.truckDone(t, true);
+        else if (t.patience <= 0) this.truckDone(t, false);
+      }
+      const T = TRUCKS[t.size];
+      t.tag.sprite.position.set(g.position.x + t.len / 2 - 0.85, 3.1, LANE_Z);
+      t.tag.sprite.visible = t.state !== 'out' || g.position.x < 30;
+      if (t.state === 'out') t.tag.draw(t.bed.count >= t.want ? 'THANKS!' : 'ANGRY', null, t.bed.count >= t.want ? '#8fe07a' : '#ff6a5a');
+      else t.tag.draw(`${T.name} ${t.bed.count}/${t.want}`, t.patience / t.max);
+      if (t.state === 'out' && g.position.x > 58) {
+        this.scene.remove(g);
+        t.tag.dispose();
+        this.trucks.splice(this.trucks.indexOf(t), 1);
+      }
+    }
+  }
+
+  /** A truck leaves: full ones pay well; ones that gave up pay for what they got, and the camp pays a penalty. */
+  private truckDone(t: Truck, full: boolean) {
+    t.state = 'out';
+    const per = this.price + 1;
+    const at = t.g.position.clone().setZ(LANE_Z);
+    if (full) {
+      const tip = this.sat > 0.8 ? Math.ceil(t.want / 2) : 0;
+      this.payCoins(t.want * per + tip, at);
+      this.stats.sold += t.want;
+      this.sat = clamp(this.sat + 0.05, 0, 1);
+      this.fort.sfx.horn();
+      if (tip) this.float(`+${t.want * per + tip} TIP`, '#ffd25a', at);
+    } else {
+      const got = t.bed.count;
+      if (got) this.payCoins(got * per, at);
+      this.stats.sold += got;
+      this.sat = clamp(this.sat - 0.12, 0, 1);
+      this.lose(Math.ceil((t.want - got) * this.price * 0.5), at);
+    }
     this.save();
+  }
+
+  /* ---------------------------------------------------------------- forklift */
+
+  private buyForklift(instant: boolean) {
+    const g = new THREE.Group();
+    const yellow = mat(0xf0b419, 0.5, 0.2), dark = mat(0x26282c, 0.7, 0.4), black = mat(0x151617, 0.85), steel = mat(0x6a7078, 0.4, 0.7);
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => {
+      const o = new THREE.Mesh(geo, m);
+      o.position.set(x, y, z);
+      o.castShadow = true;
+      parent.add(o);
+      return o;
+    };
+    add(rbox(1.15, 0.6, 1.7, 0.1), yellow, 0, 0.58, -0.1);
+    add(rbox(1.15, 0.6, 0.38, 0.1), dark, 0, 0.78, -0.98);
+    add(rbox(0.5, 0.12, 0.45, 0.03), black, 0, 0.93, -0.35);
+    add(rbox(0.5, 0.45, 0.1, 0.03), black, 0, 1.16, -0.6);
+    for (const x of [-0.52, 0.52]) for (const z of [0.45, -0.75]) add(rbox(0.06, 1.25, 0.06, 0.01), dark, x, 1.5, z);
+    add(rbox(1.15, 0.06, 1.3, 0.02), dark, 0, 2.12, -0.15);
+    add(new THREE.CylinderGeometry(0.07, 0.07, 0.1, 10), mat(0xff8a1a, 0.4, 0, 0xff6a00, 0.8), 0, 2.2, -0.6);
+    const wheel = add(new THREE.TorusGeometry(0.14, 0.02, 6, 16), black, 0, 1.18, 0.12);
+    wheel.rotation.x = -0.9;
+    // the mast and the fork carriage that lifts
+    for (const x of [-0.3, 0.3]) add(rbox(0.08, 2.0, 0.1, 0.01), steel, x, 1.1, 0.82);
+    add(rbox(0.7, 0.08, 0.1, 0.01), steel, 0, 2.08, 0.82);
+    const carriage = new THREE.Group();
+    carriage.position.set(0, 0.14, 0.9);
+    g.add(carriage);
+    add(rbox(0.75, 0.45, 0.05, 0.01), dark, 0, 0.24, 0, carriage);
+    for (const x of [-0.22, 0.22]) add(rbox(0.1, 0.05, 1.0, 0.01), steel, x, 0, 0.5, carriage);
+    const wheels: THREE.Object3D[] = [];
+    for (const [z, r] of [[0.45, 0.32], [-0.8, 0.26]])
+      for (const x of [-0.5, 0.5]) {
+        const w = new THREE.Group();
+        w.position.set(x, r, z);
+        const tyre = add(new THREE.CylinderGeometry(r, r, 0.22, 16), black, 0, 0, 0, w);
+        tyre.rotation.z = Math.PI / 2;
+        g.add(w);
+        wheels.push(w);
+      }
+    // the driver
+    const rig = buildWorker(HELPER);
+    rig.root.position.set(0, 0.18, -0.35);
+    g.add(rig.root);
+    g.traverse((o) => ((o as THREE.Mesh).castShadow = true));
+    const pos = V(2.6, 4.7);
+    g.position.copy(pos);
+    this.scene.add(g);
+    const load = new Stack(carriage, 16, (i, o) => o.set(0, 0.06 + Math.floor(i / 2) * 0.07, 0.5 + ((i % 2) - 0.5) * 0.32));
+    this.fork = { g, pos, yaw: Math.PI, carriage, load, phase: 'fetch', dest: 'saw', path: [], t: 0, rig, st: { walk: 0 }, wheels };
+    this.route(this.fork, 'saw');
+    if (!instant) this.vfx.sparks(pos.clone().setY(1.2), 12, 3, 0xffd25a);
+  }
+
+  /** where the forklift parks, and what it faces, at each stop */
+  private stop(dest: 'saw' | 'stall' | 'bay') {
+    if (dest === 'saw') return { at: V(2.6, 4.7), face: this.sawOutPos };
+    if (dest === 'stall') return { at: V(5.0, 8.9), face: this.stallPadPos };
+    return { at: V(this.bayPos.x, 14.2), face: V(this.bayPos.x, LANE_Z) };
+  }
+
+  /** plan a way round the stall and the trucks */
+  private route(f: Fork, dest: 'saw' | 'stall' | 'bay') {
+    f.dest = dest;
+    const s = this.stop(dest);
+    const east = (p: THREE.Vector3) => p.x > 9;
+    f.path = [];
+    if (east(f.pos) !== east(s.at)) f.path.push(...(east(s.at) ? [V(6.4, 10.8), V(12, 14.2)] : [V(12, 14.2), V(6.4, 10.8)]));
+    f.path.push(s.at);
+  }
+
+  /** drive along the path; true once parked and facing the stop */
+  private drive(f: Fork, dt: number) {
+    const to = f.path[0];
+    if (!to) {
+      const face = this.stop(f.dest).face;
+      const want = Math.atan2(face.x - f.pos.x, face.z - f.pos.z);
+      f.yaw = dampAngle(f.yaw, want, 6, dt);
+      const diff = Math.atan2(Math.sin(want - f.yaw), Math.cos(want - f.yaw));
+      return Math.abs(diff) < 0.2;
+    }
+    const d = to.clone().sub(f.pos).setY(0), len = d.length();
+    if (len < 0.15) {
+      f.path.shift();
+      return false;
+    }
+    const want = Math.atan2(d.x, d.z);
+    f.yaw = dampAngle(f.yaw, want, 5, dt);
+    const diff = Math.abs(Math.atan2(Math.sin(want - f.yaw), Math.cos(want - f.yaw)));
+    const sp = (diff > 1.0 ? 0.8 : 4.2) * Math.min(1, len / 1.5 + 0.35);
+    const step = Math.min(len, sp * dt);
+    f.pos.add(d.multiplyScalar(step / len));
+    for (const w of f.wheels) w.rotation.x += step / 0.3;
+    return false;
+  }
+
+  private updateFork(dt: number) {
+    const f = this.fork;
+    if (!f) return;
+    f.t += dt;
+    const parked = this.drive(f, dt);
+    if (parked && f.t > 0.08) {
+      f.t = 0;
+      if (f.phase === 'fetch') {
+        const e = f.load.room > 0 ? this.sawOut.pop() : null;
+        if (e) this.hop(e.m, f.load, 'plank', 0.2, 0.5);
+        const sawIdle = !this.sawLog && !this.sawIn.count;
+        if (!e && (f.load.room <= 0 || f.load.count >= 6 || (f.load.count > 0 && sawIdle))) {
+          f.phase = 'deliver';
+          const bt = this.bayTruck();
+          this.route(f, bt && bt.bed.room > 0 ? 'bay' : 'stall');
+        }
+      } else {
+        let target: Stack | null = null;
+        if (f.dest === 'bay') {
+          const bt = this.bayTruck();
+          if (bt && bt.bed.room > 0) target = bt.bed;
+          else if (this.stock.room > 0) this.route(f, 'stall');
+        } else if (this.stock.room > 0) target = this.stock;
+        else {
+          const bt = this.bayTruck();
+          if (bt && bt.bed.room > 0) this.route(f, 'bay');
+        }
+        const e = target ? f.load.pop() : null;
+        if (e && target) this.hop(e.m, target, 'plank', 0.3, 0.9);
+        if (!f.load.count) {
+          f.phase = 'fetch';
+          this.route(f, 'saw');
+        }
+      }
+    }
+    f.carriage.position.y = damp(f.carriage.position.y, f.load.count && !parked ? 0.5 : 0.14, 6, dt);
+    f.g.position.copy(f.pos);
+    f.g.rotation.y = f.yaw;
+    animateRig(f.rig, f.st, 0, 1, false, dt);
   }
 
   /* ---------------------------------------------------------------- workers */
@@ -1067,12 +1645,12 @@ export class Forest {
           const t = w.tree;
           if (!t) w.phase = 'go';
           else if (t.state === 'stand') {
-            w.rig.work = 1.1;
+            w.rig.work = this.crewSaws ? 2 : 1.1;
             w.yaw = dampAngle(w.yaw, Math.atan2(t.x - w.pos.x, t.z - w.pos.z), 10, dt);
             w.hitT += dt;
-            if (w.hitT > 0.9) {
+            if (w.hitT > (this.crewSaws ? 0.38 : 0.9)) {
               w.hitT = 0;
-              this.hit(t, 1, w.pos);
+              this.hit(t, 1, w.pos, this.crewSaws);
             }
           } else if (t.state === 'stump') {
             t.claimed = false;
@@ -1175,6 +1753,13 @@ export class Forest {
     if (q.cost && q.pad) prog = q.pad.paid / q.cost;
     if (q.id === 'cash') prog = Math.min(1, this.stats.sold / 12);
     h.setQuest(this.qi + 1, q.text, prog);
+    if (this.moodEl && this.moodFill && this.moodN) {
+      const pct = Math.round(this.sat * 100);
+      this.moodFill.style.width = `${pct}%`;
+      this.moodFill.style.background = `hsl(${this.sat * 115}, 70%, 50%)`;
+      this.moodN.textContent = `${pct}%`;
+      this.moodEl.classList.toggle('low', this.sat < 0.35);
+    }
     const g = this.goal();
     const mk = this.marker;
     mk.arrow.visible = mk.ring.visible = !!g;
@@ -1203,14 +1788,14 @@ export class Forest {
 
   save() {
     try {
-      localStorage.setItem(SAVE, JSON.stringify({ v: 1, t: Date.now(), done: [...this.done], wallet: Math.floor(this.wallet), sold: this.stats.sold }));
+      localStorage.setItem(SAVE, JSON.stringify({ v: 1, t: Date.now(), done: [...this.done], wallet: Math.floor(this.wallet), sold: this.stats.sold, sat: Math.round(this.sat * 100) / 100 }));
     } catch {
       /* no storage: progress lasts this visit */
     }
   }
 
   private load() {
-    let s: { done?: string[]; wallet?: number; sold?: number } | null = null;
+    let s: { done?: string[]; wallet?: number; sold?: number; sat?: number } | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
     } catch {
@@ -1221,6 +1806,7 @@ export class Forest {
     for (const q of this.quests) if (done.has(q.id)) this.complete(q, true);
     this.wallet = s.wallet ?? 0;
     this.stats.sold = s.sold ?? 0;
+    this.sat = s.sat ?? 0.7;
     if (done.has('chop')) this.stats.logs = 1;
     if (done.has('saw')) this.stats.sawn = 1;
     if (done.has('sell')) this.stats.stocked = 1;

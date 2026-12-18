@@ -130,6 +130,22 @@ export class Sfx {
   chip() {
     if (this.gate('chip', 0.12)) this.tone(900 + Math.random() * 300, 0.06, 'square', 0.025, 500);
   }
+  /** the saw biting into a log */
+  saw() {
+    if (!this.gate('saw', 0.45)) return;
+    this.tone(1500, 0.42, 'sawtooth', 0.012, 1150);
+    this.noise(0.4, 0.05, 3200);
+  }
+  chainsaw() {
+    if (!this.gate('chainsaw', 0.22)) return;
+    this.tone(110, 0.25, 'sawtooth', 0.035, 140);
+    this.noise(0.22, 0.08, 2600);
+  }
+  horn() {
+    if (!this.gate('horn', 1)) return;
+    this.tone(330, 0.32, 'square', 0.04);
+    this.tone(415, 0.32, 'square', 0.03);
+  }
   ouch() {
     if (this.gate('ouch', 0.4)) this.tone(260, 0.25, 'square', 0.07, 120);
   }

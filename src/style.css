@@ -759,3 +759,46 @@ body.forest #upgrade,
 body.forest #fence {
   display: none !important;
 }
+
+/* how happy the timber camp's customers are */
+#mood {
+  display: none;
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 62px);
+  left: 50%;
+  transform: translateX(-50%);
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font: 700 12px/1 var(--head);
+  letter-spacing: 0.1em;
+  color: var(--mute);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+body.forest #mood {
+  display: flex;
+}
+#mood div {
+  width: 150px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+#mood-fill {
+  display: block;
+  height: 100%;
+  transition: width 0.3s, background 0.3s;
+}
+#mood b {
+  min-width: 4ch;
+  color: #fff;
+  text-align: right;
+}
+#mood.low {
+  animation: throb 0.6s infinite alternate;
+}
