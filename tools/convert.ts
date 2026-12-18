@@ -316,3 +316,32 @@ async function run() {
   log('done');
 }
 if (location.search.includes('run')) run().catch((e) => log('ERROR ' + (e?.stack ?? e)));
+
+// ---------------------------------------------------------------------------------------------
+// Effects sheet: 16 Kenney particle pictures (CC0) in a 4x4 grid. The order is the cell number
+// used by src/game/vfx.ts.
+// ---------------------------------------------------------------------------------------------
+export const FX_CELLS = [
+  'smoke_01', 'smoke_04', 'smoke_07', 'fire_01',
+  'flame_03', 'flame_05', 'spark_01', 'spark_04',
+  'flare_01', 'light_01', 'circle_05', 'dirt_01',
+  'dirt_03', 'scorch_01', 'scorch_03', 'magic_01',
+];
+async function fxSheet() {
+  const cell = 256, cv = document.createElement('canvas');
+  cv.width = cv.height = cell * 4;
+  const cx = cv.getContext('2d')!;
+  for (let i = 0; i < FX_CELLS.length; i++) {
+    const im = new Image();
+    im.src = `/raw/fx/${FX_CELLS[i]}.png`;
+    await im.decode();
+    cx.drawImage(im, (i % 4) * cell, Math.floor(i / 4) * cell, cell, cell);
+  }
+  cv.style.width = '512px';
+  cv.style.background = '#345';
+  document.body.appendChild(cv);
+  const blob = await new Promise<Blob>((r) => cv.toBlob((b) => r(b!), 'image/webp', 0.9));
+  await save('fx/sheet.webp', blob);
+  log('done');
+}
+if (location.search.includes('fx')) fxSheet().catch((e) => log('ERROR ' + e));

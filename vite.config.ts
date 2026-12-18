@@ -35,7 +35,7 @@ function saveAsset(): Plugin {
     configureServer(server) {
       server.middlewares.use('/__save', (req, res) => {
         const f = new URL(req.url ?? '', 'http://x').searchParams.get('f') ?? '';
-        if (req.method !== 'POST' || !/^(models|fx)\/[a-z0-9_]+\.(glb|png|jpg)$/.test(f)) {
+        if (req.method !== 'POST' || !/^(models|fx)\/[a-z0-9_]+\.(glb|png|jpg|webp)$/.test(f)) {
           res.statusCode = 400;
           res.end('bad');
           return;

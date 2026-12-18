@@ -307,6 +307,8 @@ function groundPlane(scene: THREE.Scene, kind: Ground, w: number, d: number, x: 
 /** Ground, fences, forest, rocks, pond: everything that does not move. */
 export class World {
   fence: Fence;
+  /** the pond's surface (its material is swapped for moving water by the game) */
+  pond!: THREE.Mesh;
   yards: THREE.Mesh[] = [];
   /** how many yards are open */
   open = 1;
@@ -338,6 +340,7 @@ export class World {
     pond.scale.set(1, 1.35, 1);
     pond.position.set(-19.5, 0.02, -3);
     scene.add(pond);
+    this.pond = pond;
     const shore = new THREE.Mesh(new THREE.RingGeometry(8, 8.9, 40), mat(0xe3c58f, 0.95));
     shore.rotation.x = -Math.PI / 2;
     shore.scale.set(1, 1.35, 1);

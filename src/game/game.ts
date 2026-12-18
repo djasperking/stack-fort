@@ -4,6 +4,7 @@ import { World, YARDS, YARD_NAMES, MINER_X, minerZ, type Section } from './world
 import { Horde, ZKind, WEST_X, type Zed } from './horde';
 import { Input } from './input';
 import { Sfx } from './audio';
+import { Vfx, waterMaterial } from './vfx';
 import { Hud } from './hud';
 import { Cloud } from './cloud';
 import { Stack, itemMesh, pileLayout, coinLayout, type Kind } from './items';
@@ -545,6 +546,16 @@ export class Game {
   /** player account and cloud saves (does nothing when no project is configured or nobody is signed in) */
   cloud = new Cloud();
   fx: Fx;
+  /** picture effects: smoke, fire, blood, rain */
+  vfx: Vfx;
+  private water: ReturnType<typeof waterMaterial>;
+  /** 0 clear .. 1 storm, easing toward stormTo */
+  private storm = 0;
+  private stormTo = 0;
+  private flash = 0;
+  private hemi!: THREE.HemisphereLight;
+  private skyClear = new THREE.Color(0x8fd0f2);
+  private skyStorm = new THREE.Color(0x56626c);
   time = 0;
   running = false;
 
@@ -641,7 +652,8 @@ export class Game {
     const s = this.scene;
     s.background = new THREE.Color(0x8fd0f2);
     s.fog = new THREE.Fog(0x8fd0f2, 55, 120);
-    s.add(new THREE.HemisphereLight(0xe8f6ff, 0x8a7a55, 1.55));
+    this.hemi = new THREE.HemisphereLight(0xe8f6ff, 0x8a7a55, 1.55);
+    s.add(this.hemi);
     const sun = new THREE.DirectionalLight(0xfff1d6, 2.5);
     sun.position.set(-9, 20, 8);
     sun.castShadow = true;
@@ -658,6 +670,9 @@ export class Game {
     this.world = new World(s);
     this.horde = new Horde(s);
     this.fx = new Fx(s);
+    this.vfx = new Vfx(s);
+    this.water = waterMaterial(r);
+    this.world.pond.material = this.water.m;
     this.hud.onUpgrade = () => this.tryUpgrade();
     this.input = new Input(canvas, document.getElementById('joy')!, document.getElementById('knob')!);
 
@@ -1355,8 +1370,7 @@ export class Game {
         r = fire ? 3.2 : 2.5;
         this.sfx.boom();
         this.shake = Math.max(this.shake, 0.18);
-        this.fx.emit(from, 0xdedede, 10, 2, 0.9, 2.4, 1.5, 1.5);
-        this.fx.emit(from, 0xffb03a, 6, 3, 0.25, 1.6, 0, 1);
+        this.vfx.muzzle(from);
       }
       this.scene.add(proj);
     }
@@ -1381,18 +1395,22 @@ export class Game {
       const dx = s.to.x - s.th.pos.x, dz = s.to.z - s.th.pos.z, d = Math.hypot(dx, dz) || 1;
       dead = this.horde.hitLine(s.th.pos.x, s.th.pos.z, s.to.x + (dx / d) * 3.5, s.to.z + (dz / d) * 3.5, 0.4, s.dmg, this.vs(s.w, s.k, false));
       this.fx.emit(s.to, 0x9b6b3d, 5, 2.5, 0.5, 0.8, -14, 3);
+      this.vfx.dust(s.to, 3, 0.8);
     } else {
       dead = this.horde.hitAt(s.to.x, s.to.z, s.r, s.dmg, this.vs(s.w, s.k, !!s.spear));
       if (s.w === 'cannon') {
-        this.fx.emit(s.to, 0xffa21a, 16, 6, 0.35, 1.8, -4, 4);
-        this.fx.emit(s.to, 0x8a6b4a, 22, 5, 0.9, 1.4, -14, 7);
-        this.fx.emit(s.to, 0x6f6f6f, 10, 2, 1.2, 2.6, 2, 2);
+        this.fx.emit(s.to, 0x8a6b4a, 14, 5, 0.9, 1.1, -14, 7);
+        this.vfx.explosion(s.to, fire ? 1.25 : 1);
         this.shake = Math.max(this.shake, 0.12);
       } else if (s.w === 'archer') {
-        this.fx.emit(s.to, 0x8a1f1a, 3, 2, 0.4, 0.7, -14, 2);
+        this.vfx.blood(s.to.clone().setY(1), 3, 0.6);
       } else {
-        this.fx.emit(s.to, fire ? 0xff8a1a : 0xd9452e, fire ? 14 : 6, fire ? 5 : 3.5, 0.6, 1, -16, 4);
-        this.fx.emit(s.to, 0xcbb38c, 4, 2, 0.5, 1.6, -4, 1.5);
+        this.fx.emit(s.to, 0xd9452e, fire ? 4 : 6, 3.5, 0.6, 0.8, -16, 4);
+        if (fire) {
+          this.vfx.fire(s.to, 10, 1.1);
+          this.vfx.smoke(s.to.clone().setY(0.5), 3, 1.2, 0.3);
+          this.vfx.burn(s.to.x, s.to.z, 1.6);
+        } else this.vfx.dust(s.to, 5, 1.1);
       }
     }
     s.m.removeFromParent();
@@ -1425,12 +1443,14 @@ export class Game {
     for (const z of dead) this.dropCoins(z);
     th.model.group.updateWorldMatrix(true, true);
     const from = th.model.group.localToWorld(th.model.muzzle.clone());
-    this.fx.spray(from, fx, fz, 3, 11);
+    this.vfx.flame(from, fx, fz, 11);
     this.sfx.flame();
   }
 
   private dropCoins(z: Zed) {
     this.stats.kills++;
+    if (z.kind !== ZKind.Bear) this.vfx.blood(tmp3.set(z.x, 1.1 * z.scale, z.z), z.boss ? 18 : 6, z.boss ? 2 : 1);
+    if (z.boss) this.vfx.explosion(tmp3.set(z.x, 0.3, z.z), 1.4);
     // a boss pays out big, and more each wave
     const value = z.boss ? 150 + this.wave * 25 : z.kind === ZKind.Giant ? 60 : z.kind === ZKind.Bear ? 15 : z.kind === ZKind.Brute ? 8 : z.kind === ZKind.Wolf ? 5 : z.kind === ZKind.Dog ? 3 : 2;
     // the coins fly straight to you
@@ -2005,6 +2025,30 @@ export class Game {
     }
   }
 
+  /** Storm light: dark sky, rain, lightning and thunder; and the water's ripples. */
+  private updateWeather(dt: number) {
+    this.storm += (this.stormTo - this.storm) * Math.min(1, dt * 0.35);
+    const k = this.storm;
+    if (k > 0.6 && Math.random() < dt * 0.12) {
+      this.flash = 1;
+      setTimeout(() => this.sfx.thunder(), 300 + Math.random() * 1500);
+    }
+    this.flash = Math.max(0, this.flash - dt * 5);
+    const f = this.flash > 0.5 || (this.flash > 0.2 && this.flash < 0.35) ? this.flash : 0;
+    this.light.intensity = 2.5 * (1 - 0.72 * k) + f * 3;
+    this.hemi.intensity = 1.55 * (1 - 0.42 * k) + f * 2;
+    this.renderer.toneMappingExposure = 1.05 - 0.17 * k;
+    const sky = this.scene.background as THREE.Color;
+    sky.copy(this.skyClear).lerp(this.skyStorm, k);
+    if (f) sky.lerp(new THREE.Color(0xdfe8f5), f * 0.6);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.copy(sky);
+    fog.near = 55 - 30 * k;
+    fog.far = 120 - 45 * k;
+    this.vfx.rain = k;
+    this.water.tick(this.time, k);
+  }
+
   private startWave() {
     this.wave++;
     this.inWave = true;
@@ -2036,6 +2080,8 @@ export class Game {
       this.waveSize += boss + bears;
       this.hud.showBanner(`WAVE ${this.wave}`, `From ${this.sideNames()}!`, 2.4);
     }
+    // every third wave comes in with a storm
+    this.stormTo = this.wave >= 3 && this.wave % 3 === 0 ? 1 : 0;
     this.sfx.alarm();
   }
 
@@ -2111,6 +2157,8 @@ export class Game {
       }
     }
     this.fx.update(dt);
+    this.updateWeather(dt);
+    this.vfx.update(dt, this.time, this.camera, this.camTarget);
     this.updateHorde(dt);
     this.updateFence(dt);
     this.updateQuest();
@@ -2136,7 +2184,7 @@ export class Game {
         s.m.rotation.x += dt * 9;
         s.m.rotation.z += dt * 5;
       }
-      if (s.k === 'fire' && s.w !== 'ballista' && s.w !== 'archer' && Math.random() < 0.5) this.fx.emit(s.m.position, 0xffa21a, 1, 0.4, 0.3, 0.8, 1, 0.4);
+      if (s.k === 'fire' && s.w !== 'ballista' && s.w !== 'archer' && Math.random() < 0.8) this.vfx.ember(s.m.position);
       if (s.t >= 1) {
         this.shots.splice(i, 1);
         this.impact(s);

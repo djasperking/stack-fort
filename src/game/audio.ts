@@ -117,6 +117,10 @@ export class Sfx {
     this.noise(0.5, 0.35, 420);
     this.tone(90, 0.4, 'sine', 0.2, 38);
   }
+  /** distant thunder: a long low rumble */
+  thunder() {
+    if (this.gate('thunder', 2)) this.noise(2.2, 0.5, 110);
+  }
   twang() {
     if (this.gate('twang', 0.08)) this.tone(320, 0.14, 'triangle', 0.06, 160);
   }
