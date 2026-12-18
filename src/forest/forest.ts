@@ -44,6 +44,7 @@ const MILL_Z = 23.2;
 /** the warehouse's four truck docks, on its east side */
 const DOCK_Z = (i: number) => 22 + 4 * i;
 const LOG_DROP = V(-11.2, 1.2);
+const SPARE = V(-7.9, 3.4);
 const STORE_OUT = V(31, 17.0);
 const BUS_STOP = V(38, 13.4);
 /** the roadside loading bay's lane */
@@ -306,6 +307,10 @@ export class Forest {
 
   // the starter saw
   private sawIn: Stack;
+  /** logs waiting on the ground beside the starter saw when its stack is full */
+  private spare = 0;
+  private spareMeshes: THREE.Mesh[] = [];
+  private spareT = 0;
   private sawOut: Stack;
   private sawInPos = V(-4.6, 3);
   private sawOutPos = V(2.6, 3);
@@ -417,7 +422,19 @@ export class Forest {
     const outPad = buildPad('out');
     outPad.position.copy(this.sawOutPos);
     s.add(inPad, outPad);
-    this.sawIn = new Stack(inPad, 24, (i, o) => o.set(0, 0.2 + Math.floor(i / 3) * 0.3, ((i % 3) - 1) * 0.33));
+    this.sawIn = new Stack(inPad, 16, (i, o) => o.set(0, 0.2 + Math.floor(i / 4) * 0.3, ((i % 4) - 1.5) * 0.33));
+    for (let layer = 0, k = 0; layer < 5; layer++)
+      for (let i = 0; i < 6 - layer; i++)
+        for (const x of [-0.6, 0.6]) {
+          const m = itemMesh('log');
+          m.position.set(SPARE.x + x, 0.16 + layer * 0.28, SPARE.z + (i - (5 - layer) / 2) * 0.33);
+          m.visible = false;
+          m.userData.k = k++;
+          s.add(m);
+          this.spareMeshes.push(m);
+        }
+    // fill the pile from the bottom layer up
+    this.spareMeshes.sort((a, b) => a.position.y - b.position.y || a.userData.k - b.userData.k);
     this.sawOut = new Stack(outPad, 40, (i, o) => o.set(0, 0.1 + Math.floor(i / 2) * 0.07, ((i % 2) - 0.5) * 0.3));
 
     // the stall
@@ -462,7 +479,9 @@ export class Forest {
     this.rig.workMove = 'chop';
     this.giveAxe(this.rig);
     s.add(this.rig.root);
-    this.carry = new Stack(this.rig.carry, 6, (i, o) => o.set(0, 0.12 + i * (this.carry?.items[0]?.k === 'plank' ? 0.075 : 0.3), 0));
+    this.carry = new Stack(this.rig.carry, 6, (i, o) =>
+      this.carry?.items[0]?.k === 'plank' ? o.set(0, 0.12 + i * 0.075, 0) : o.set(((i % 3) - 1) * 0.32, 0.12 + Math.floor(i / 3) * 0.28, 0),
+    );
 
     this.marker.arrow.renderOrder = 5;
     s.add(this.marker.arrow, this.marker.ring);
@@ -771,7 +790,9 @@ export class Forest {
     const big = job === 'jack' || job === 'hauler';
     const w: Worker = {
       id: this.nextId++, rig, pos: home.clone(), yaw: face, st: { walk: 0, amt: 0 }, job, tree: null, phase: '', hitT: 0, home, face, riding: !instant, arriving: false, slot,
-      carry: new Stack(rig.carry, big ? 6 : 10, (i, o) => o.set(0, 0.12 + i * (w.carry.items[0]?.k === 'log' ? 0.3 : 0.075), 0)),
+      carry: new Stack(rig.carry, big ? 6 : 10, (i, o) =>
+        w.carry.items[0]?.k === 'log' ? o.set(((i % 2) - 0.5) * 0.32, 0.12 + Math.floor(i / 2) * 0.28, 0) : o.set(0, 0.12 + i * 0.075, 0),
+      ),
     };
     w.phase = job === 'jack' ? 'go' : job === 'porter' ? 'fetch' : job === 'hauler' ? 'collect' : job === 'staff' ? 'wait' : 'post';
     rig.root.position.copy(w.pos);
@@ -1260,6 +1281,17 @@ export class Forest {
 
   private updateSaw(dt: number) {
     const C = this.cut;
+    this.spareT += dt;
+    if (this.spare > 0 && this.sawIn.room > 0 && this.spareT > 0.45) {
+      this.spareT = 0;
+      this.spare--;
+      const m = itemMesh('log');
+      m.position.set(SPARE.x, 1.0, SPARE.z);
+      this.scene.add(m);
+      this.hop(m, this.sawIn, 'log', 0.4, 0.8);
+    }
+    const shown = Math.min(this.spareMeshes.length, this.spare);
+    this.spareMeshes.forEach((m, i) => (m.visible = i < shown));
     this.blade.rotation.z -= dt * (this.sawLog ? 30 : this.sawIn.count ? 14 : 3);
     if (this.sawLog) {
       this.sawT += dt;
@@ -2032,22 +2064,38 @@ export class Forest {
   /** drop carried logs at the saw or the log pile, one at a time */
   private dropLogs(w: Worker, dt: number) {
     const goal = this.logGoal(w.pos);
-    const at = goal === 'saw' ? this.sawInPos : LOG_DROP;
-    const sp = this.walk(w, at, 3.3, dt);
-    if (near(w.pos, at, 1.0)) {
+    const k = (w.id % 4) - 1.5, row = Math.floor(w.id / 4) % 3;
+    // stand beside the stack (on its forest side), not on it; each worker has their own spot
+    const spot = goal === 'saw' ? V(this.sawInPos.x - 0.9 + k * 0.66, this.sawInPos.z - 1.25 - row * 0.66) : V(LOG_DROP.x + 0.6 + k * 0.66, LOG_DROP.z - 1.3 - row * 0.66);
+    const sp = this.walk(w, spot, 3.3, dt);
+    if (!sp) {
+      const pad = goal === 'saw' ? this.sawInPos : LOG_DROP;
+      w.yaw = dampAngle(w.yaw, Math.atan2(pad.x - w.pos.x, pad.z - w.pos.z), 10, dt);
       w.hitT += dt;
-      if (w.hitT > 0.1) {
+      if (w.hitT > 0.12) {
         w.hitT = 0;
-        if (goal === 'saw') {
-          const e = this.sawIn.room > 0 ? w.carry.pop() : null;
-          if (e) this.hop(e.m, this.sawIn, 'log');
-        } else {
+        if (goal === 'pile') {
           const e = w.carry.pop();
           if (e) this.toPile(e.m);
+        } else if (this.sawIn.room > 0) {
+          const e = w.carry.pop();
+          if (e) this.hop(e.m, this.sawIn, 'log');
+        } else if (this.spare < this.spareMeshes.length) {
+          const e = w.carry.pop();
+          if (e) this.toSpare(e.m);
         }
       }
     }
     return sp;
+  }
+
+  /** a log flies onto the spare pile beside the starter saw */
+  private toSpare(m: THREE.Mesh) {
+    const from = new THREE.Vector3();
+    m.getWorldPosition(from);
+    this.scene.attach(m);
+    this.spare++;
+    this.flyers.push({ m, from, to: () => SPARE.clone().setY(0.5), t: 0, dur: 0.35, h: 1.0, done: () => m.removeFromParent() });
   }
 
   /** the nearest felled log no one else is fetching */
@@ -2089,6 +2137,27 @@ export class Forest {
       w.rig.root.position.copy(w.pos);
       w.rig.root.rotation.y = w.yaw;
     }
+    this.spread();
+  }
+
+  /** nudge workers who stand too close apart, so they never stand inside each other */
+  private spread() {
+    const ws = this.workers.filter((w) => !w.riding);
+    for (let i = 0; i < ws.length; i++)
+      for (let j = i + 1; j < ws.length; j++) {
+        const a = ws[i].pos, b = ws[j].pos;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        if (Math.abs(dx) > 0.6 || Math.abs(dz) > 0.6) continue;
+        const d = Math.hypot(dx, dz);
+        if (d >= 0.6) continue;
+        const push = (0.6 - d) / 2, nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
+        a.x -= nx * push;
+        a.z -= nz * push;
+        b.x += nx * push;
+        b.z += nz * push;
+        ws[i].rig.root.position.copy(a);
+        ws[j].rig.root.position.copy(b);
+      }
   }
 
   /** take a felled log lying nearby into a worker's arms */
@@ -2298,7 +2367,7 @@ export class Forest {
         SAVE,
         JSON.stringify({
           v: 2, t: Date.now(), lv, tut: this.tut, wallet: Math.floor(this.wallet), sold: this.stats.sold, sat: Math.round(this.sat * 100) / 100,
-          store: [this.store.planks, this.store.goods], logs: this.logPile,
+          store: [this.store.planks, this.store.goods], logs: this.logPile, spare: this.spare,
         }),
       );
     } catch {
@@ -2307,7 +2376,7 @@ export class Forest {
   }
 
   private load() {
-    type Save = { done?: string[]; lv?: Record<string, number>; tut?: number; wallet?: number; sold?: number; sat?: number; store?: number[]; logs?: number };
+    type Save = { done?: string[]; lv?: Record<string, number>; tut?: number; wallet?: number; sold?: number; sat?: number; store?: number[]; logs?: number; spare?: number };
     let s: Save | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
@@ -2340,6 +2409,7 @@ export class Forest {
       this.store.goods = Math.min(this.store.cap - this.store.planks, s.store[1] ?? 0);
     }
     if (this.yard) this.logPile = s.logs ?? 0;
+    this.spare = Math.min(this.spareMeshes.length, s.spare ?? 0);
   }
 
   static get hasSave() {
