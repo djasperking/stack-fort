@@ -2,6 +2,7 @@ import './style.css';
 import { Game } from './game/game';
 import { loadKit } from './game/kit';
 import { dressScene } from './game/surfaces';
+import { Forest } from './forest/forest';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const playBtn = document.getElementById('play') as HTMLButtonElement;
@@ -20,29 +21,70 @@ document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: fal
 
 void document.fonts?.ready.then(() => game.redrawPads());
 
+const $ = (id: string) => document.getElementById(id)!;
 const home = document.getElementById('home')!;
 const play = document.getElementById('play')!;
 const playLabel = document.getElementById('play-label')!;
 const restart = document.getElementById('restart')!;
-if (game.hasSave) {
-  playLabel.textContent = 'Continue';
-  restart.classList.remove('hidden');
-}
+/* ---------------------------------------------------------------- choosing a game */
+type Pick = 'fort' | 'forest';
+const GAMES = {
+  fort: { kicker: 'Survival defence', title: ['STACK', 'FORT'], tag: 'The dead are at the fence. Quarry stone, arm the walls and hold the line, wave after wave.' },
+  forest: { kicker: 'Woodland trade', title: ['TIMBER', 'CAMP'], tag: 'Fell the old pines, run them through the saw and sell planks to the travellers on the road.' },
+};
+let forest: Forest | null = null;
+let chosen: Pick = localStorage.getItem('sf.pick') === 'forest' ? 'forest' : 'fort';
+let playing = false;
+const choose = (g: Pick) => {
+  chosen = g;
+  try {
+    localStorage.setItem('sf.pick', g);
+  } catch {
+    /* no storage */
+  }
+  if (g === 'forest' && !forest) {
+    forest = new Forest(game);
+    dressScene(forest.scene);
+  }
+  const info = GAMES[g];
+  $('g-kicker').textContent = info.kicker;
+  const spans = $('g-title').querySelectorAll('span');
+  spans[0].textContent = info.title[0];
+  spans[1].textContent = info.title[1];
+  $('g-tag').textContent = info.tag;
+  const saved = g === 'fort' ? game.hasSave : Forest.hasSave;
+  playLabel.textContent = saved ? 'Continue' : 'Play';
+  restart.classList.toggle('hidden', !saved);
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#pick button')) b.setAttribute('aria-selected', String(b.dataset.g === g));
+};
+for (const b of document.querySelectorAll<HTMLButtonElement>('#pick button')) b.addEventListener('click', () => choose(b.dataset.g as Pick));
 
 play.addEventListener('click', () => {
   home.classList.add('gone');
   document.body.classList.add('playing');
-  game.start();
+  document.body.classList.toggle('forest', chosen === 'forest');
+  playing = true;
+  if (chosen === 'forest') forest!.start();
+  else game.start();
   if (matchMedia('(pointer: coarse)').matches) void document.documentElement.requestFullscreen?.().catch(() => undefined);
 });
 restart.addEventListener('click', () => {
-  Game.reset();
+  if (chosen === 'forest') Forest.reset();
+  else Game.reset();
+  location.reload();
+});
+// back to the game list: save and reload to the start screen
+document.getElementById('games')!.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (chosen === 'forest') forest?.save();
+  else game.save();
+  cloud.flush();
   location.reload();
 });
 
 /* ---------------------------------------------------------------- account */
 const cloud = game.cloud;
-const $ = (id: string) => document.getElementById(id)!;
+choose(chosen);
 const acct = $('account'), form = $('acct-form') as HTMLFormElement, open = $('acct-open'), who = $('acct-who'), msg = $('acct-msg');
 const email = $('acct-email') as HTMLInputElement, pass = $('acct-pass') as HTMLInputElement;
 const drawAccount = () => {
@@ -146,8 +188,14 @@ let last = performance.now();
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  game.update(dt);
-  game.render();
+  if (chosen === 'forest' && forest) {
+    forest.update(dt);
+    forest.render();
+  } else {
+    game.update(dt);
+    game.render();
+  }
+  void playing;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

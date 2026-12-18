@@ -266,7 +266,7 @@ export class Fence {
 
 /* ------------------------------------------------------------------ painted ground */
 
-type Ground = 'grass' | 'dirt' | 'sand' | 'gravel' | 'red';
+export type Ground = 'grass' | 'dirt' | 'sand' | 'gravel' | 'red';
 const groundCache = new Map<Ground, THREE.CanvasTexture>();
 
 /** A tiling 512 px texture: soft patches, then grass blades, cracks, pebbles or grit on top. */
@@ -366,7 +366,7 @@ function groundTex(kind: Ground) {
 }
 
 /** A flat textured patch of ground, the pattern about 7 m across. */
-function groundPlane(scene: THREE.Scene, kind: Ground, w: number, d: number, x: number, z: number, y: number, tint = 0xffffff, tile = 7) {
+export function groundPlane(scene: THREE.Scene, kind: Ground, w: number, d: number, x: number, z: number, y: number, tint = 0xffffff, tile = 7) {
   const tex = groundTex(kind).clone();
   tex.needsUpdate = true;
   tex.repeat.set(w / tile, d / tile);

@@ -44,6 +44,10 @@ export interface Rig {
   handY: number;
   /** height of the top of the head above the head group */
   headTop: number;
+  /** use the carrying walk and idle when holding something (the real model only) */
+  carryMoves?: boolean;
+  /** which work move to swing: 'work' (overhead) or 'chop' (side swing at a trunk) */
+  workMove?: 'work' | 'chop';
   /** the real model's bones by name ending (e.g. 'LeftForeArm') */
   bone?: (...names: string[]) => THREE.Object3D;
 }
@@ -103,7 +107,7 @@ function buildModelWorker(look: Look): Rig {
   const top = (box.max.y - box.min.y) * k.fit - hp.y;
   const mix = new THREE.AnimationMixer(model);
   const acts: Record<string, THREE.AnimationAction> = {};
-  for (const [key, name] of [['idle', 'Idle'], ['walk', 'Walk'], ['run', 'Run'], ['work', 'Work']] as const) {
+  for (const [key, name] of [['idle', 'Idle'], ['walk', 'Walk'], ['run', 'Run'], ['work', 'Work'], ['chop', 'Chop'], ['cidle', 'CarryIdle'], ['cwalk', 'CarryWalk']] as const) {
     const c = clipNamed(k.gltf, name);
     if (c) acts[key] = mix.clipAction(c);
   }
@@ -223,8 +227,10 @@ export function animateRig(rig: Rig, st: { walk: number; amt?: number }, speed: 
   const amt = st.amt;
   if (rig.mix && rig.acts) {
     // the model's own animations, blended as the pace changes
-    const want = speed > 3.4 ? 'run' : speed > 0.15 ? 'walk' : rig.work ? 'work' : 'idle';
     const A = rig.acts;
+    const carry = holding && rig.carryMoves && A.cwalk;
+    const workKey = rig.workMove === 'chop' && A.chop ? 'chop' : 'work';
+    const want = speed > 3.4 && !carry ? 'run' : speed > 0.15 ? (carry ? 'cwalk' : 'walk') : rig.work ? workKey : carry ? 'cidle' : 'idle';
     if (want !== rig.cur && A[want]) {
       const from = rig.cur ? A[rig.cur] : undefined;
       A[want].reset().setEffectiveWeight(1).play();
@@ -234,6 +240,8 @@ export function animateRig(rig: Rig, st: { walk: number; amt?: number }, speed: 
     if (A.walk) A.walk.timeScale = Math.min(1.7, Math.max(0.6, speed / 1.5));
     if (A.run) A.run.timeScale = Math.min(1.4, Math.max(0.75, speed / 5));
     if (A.work && rig.work) A.work.timeScale = A.work.getClip().duration * rig.work;
+    if (A.chop && rig.work) A.chop.timeScale = A.chop.getClip().duration * rig.work;
+    if (A.cwalk) A.cwalk.timeScale = Math.min(1.6, Math.max(0.6, speed / 1.4));
     rig.mix.update(dt);
     return;
   }

@@ -24,6 +24,7 @@
       </div>
       <div id="coins"><i class="coin"></i><b id="coin-n">0</b></div>
       <button id="sound" aria-label="Sound on or off"></button>
+      <button id="games" aria-label="Back to the game list"></button>
       <div id="level"></div>
       <div id="wave"><b id="wave-t"></b><small id="wave-s"></small><div><i id="wave-fill"></i></div></div>
       <div id="boss" class="hidden"><span>BOSS</span><div><i id="boss-fill"></i></div></div>
@@ -41,9 +42,13 @@
 
     <section id="home">
       <div class="home-card">
-        <p class="kicker">Survival defence</p>
-        <h1><span>STACK</span><span>FORT</span></h1>
-        <p class="tag">The dead are at the fence. Quarry stone, arm the walls and hold the line, wave after wave.</p>
+        <div id="pick" role="tablist" aria-label="Choose a game">
+          <button type="button" role="tab" data-g="fort" aria-selected="true"><b>Stack Fort</b><small>Hold the line</small></button>
+          <button type="button" role="tab" data-g="forest" aria-selected="false"><b>Timber Camp</b><small>Fell, saw, sell</small></button>
+        </div>
+        <p class="kicker" id="g-kicker">Survival defence</p>
+        <h1 id="g-title"><span>STACK</span><span>FORT</span></h1>
+        <p class="tag" id="g-tag">The dead are at the fence. Quarry stone, arm the walls and hold the line, wave after wave.</p>
         <button id="play"><span id="play-label">Play</span></button>
         <button id="restart" class="hidden">Start over</button>
         <div id="account" class="hidden">

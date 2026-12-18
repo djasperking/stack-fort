@@ -696,3 +696,66 @@ body.playing #hud {
   color: var(--mute);
   opacity: 0.7;
 }
+
+/* ---------------------------------------------------------------- game picker */
+#pick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+#pick button {
+  display: grid;
+  gap: 4px;
+  padding: 11px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(14, 16, 20, 0.55);
+  color: #c9ced4;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+#pick b {
+  font: 700 17px/1 var(--head);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+#pick small {
+  font: 400 13px/1.2 var(--body);
+  color: #8d949c;
+}
+#pick button[aria-selected='true'] {
+  border-color: var(--amber);
+  background: rgba(232, 163, 61, 0.14);
+  color: #fff;
+}
+#pick button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+body:not(.playing) #games {
+  display: none;
+}
+#games {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: 62px;
+  width: 42px;
+  height: 42px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%23e8eaed'%3E%3Crect x='2' y='2' width='7' height='7' rx='1.5'/%3E%3Crect x='11' y='2' width='7' height='7' rx='1.5'/%3E%3Crect x='2' y='11' width='7' height='7' rx='1.5'/%3E%3Crect x='11' y='11' width='7' height='7' rx='1.5'/%3E%3C/svg%3E") center/18px no-repeat;
+  cursor: pointer;
+  pointer-events: auto;
+}
+/* fort-only panels are hidden in the forest */
+body.forest #level,
+body.forest #wave,
+body.forest #boss,
+body.forest #stone,
+body.forest #stock,
+body.forest #upgrade,
+body.forest #fence {
+  display: none !important;
+}

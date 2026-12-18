@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { rbox, mat } from './util';
-import { brickMaterial, stoneMaterial } from './surfaces';
+import { brickMaterial, stoneMaterial, surface } from './surfaces';
 
-export type Kind = 'brick' | 'fire' | 'coin' | 'stone' | 'iron';
+export type Kind = 'brick' | 'fire' | 'coin' | 'stone' | 'iron' | 'log' | 'plank';
 
 const coinGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.07, 18);
 const MATS: Record<Kind, THREE.Material> = {
@@ -12,9 +12,21 @@ const MATS: Record<Kind, THREE.Material> = {
   coin: mat(0xffc83a, 0.28, 0.65, 0x6a4200, 0.35),
   stone: stoneMaterial(),
   iron: mat(0x6a4a3e, 0.45, 0.7),
+  log: surface(new THREE.MeshStandardMaterial({ color: 0xd8bfa0, roughness: 0.95 }), 'bark'),
+  plank: surface(new THREE.MeshStandardMaterial({ color: 0xf0d6b0, roughness: 0.8 }), 'plank'),
 };
+// sawn ends of a log: pale wood
+const endGrain = new THREE.MeshStandardMaterial({ color: 0xd9b27a, roughness: 0.85 });
+// logs lie along X so they stack crosswise in the arms and on piles
+const logGeo = new THREE.CylinderGeometry(0.15, 0.16, 0.95, 12).rotateZ(Math.PI / 2);
+const plankGeo = rbox(1.05, 0.065, 0.24, 0.015);
 
 export function itemMesh(k: Kind) {
+  if (k === 'log' || k === 'plank') {
+    const m = new THREE.Mesh(k === 'log' ? logGeo : plankGeo, k === 'log' ? [MATS.log, endGrain, endGrain] : MATS.plank);
+    m.castShadow = m.receiveShadow = true;
+    return m;
+  }
   const m = new THREE.Mesh(k === 'coin' ? coinGeo : k === 'stone' ? rbox(0.42, 0.32, 0.38, 0.09) : k === 'iron' ? rbox(0.3, 0.24, 0.28, 0.08) : rbox(0.5, 0.24, 0.32, 0.05), MATS[k]);
   m.castShadow = true;
   m.receiveShadow = true;
