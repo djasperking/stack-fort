@@ -802,3 +802,35 @@ body.forest #mood {
 #mood.low {
   animation: throb 0.6s infinite alternate;
 }
+
+/* Timber Camp: the industry panel under the coins */
+#works {
+  display: none;
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 52px);
+  right: 12px;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 132px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font: 700 10px/1.2 var(--head);
+  letter-spacing: 0.08em;
+  color: var(--mute);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+body.forest.playing #works {
+  display: flex;
+}
+#works div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+#works b {
+  color: #fff;
+}

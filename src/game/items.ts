@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { rbox, mat } from './util';
 import { brickMaterial, stoneMaterial, surface } from './surfaces';
 
-export type Kind = 'brick' | 'fire' | 'coin' | 'stone' | 'iron' | 'log' | 'plank';
+export type Kind = 'brick' | 'fire' | 'coin' | 'stone' | 'iron' | 'log' | 'plank' | 'crate';
 
 const coinGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.07, 18);
 const MATS: Record<Kind, THREE.Material> = {
@@ -14,6 +14,7 @@ const MATS: Record<Kind, THREE.Material> = {
   iron: mat(0x6a4a3e, 0.45, 0.7),
   log: surface(new THREE.MeshStandardMaterial({ color: 0xd8bfa0, roughness: 0.95 }), 'bark'),
   plank: surface(new THREE.MeshStandardMaterial({ color: 0xf0d6b0, roughness: 0.8 }), 'plank'),
+  crate: mat(0xb07a45, 0.85),
 };
 // sawn ends of a log: pale wood
 const endGrain = new THREE.MeshStandardMaterial({ color: 0xd9b27a, roughness: 0.85 });
@@ -27,7 +28,7 @@ export function itemMesh(k: Kind) {
     m.castShadow = m.receiveShadow = true;
     return m;
   }
-  const m = new THREE.Mesh(k === 'coin' ? coinGeo : k === 'stone' ? rbox(0.42, 0.32, 0.38, 0.09) : k === 'iron' ? rbox(0.3, 0.24, 0.28, 0.08) : rbox(0.5, 0.24, 0.32, 0.05), MATS[k]);
+  const m = new THREE.Mesh(k === 'coin' ? coinGeo : k === 'stone' ? rbox(0.42, 0.32, 0.38, 0.09) : k === 'iron' ? rbox(0.3, 0.24, 0.28, 0.08) : k === 'crate' ? rbox(0.7, 0.5, 0.55, 0.03) : rbox(0.5, 0.24, 0.32, 0.05), MATS[k]);
   m.castShadow = true;
   m.receiveShadow = true;
   return m;
