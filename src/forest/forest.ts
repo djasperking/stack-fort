@@ -56,6 +56,8 @@ const SAW_SITES: { c: THREE.Vector3; axis: 'x' | 'z' }[] = [
 /** the market in the field east of the camp: fourteen more stalls, three to a row */
 const MARKET = (j: number) => V(37 + 9 * (j % 3), 0 - 5 * Math.floor(j / 3));
 const MAX_STALLS = 15;
+/** the raised conveyor from the saws, snaking over every market stall's drop pad */
+const CONVEYOR = [V(1.6, 3.7), V(34.4, 3.7), V(34.4, -21.6), V(43.4, -21.6), V(43.4, 2.4), V(52.4, 2.4), V(52.4, -21.6)];
 const SPARE = V(-7.9, 3.4);
 const STORE_OUT = V(31, 17.0);
 const BUS_STOP = V(38, 13.4);
@@ -146,6 +148,8 @@ interface Stall {
   node: number;
   spawnX: number;
   exitX: number;
+  /** where the conveyor passes over its drop pad (-1: it does not) */
+  beltS: number;
 }
 
 interface Customer {
@@ -409,6 +413,8 @@ export class Forest {
   private logBelt: Belt | null = null;
   private plankBelt: Belt | null = null;
   private goodsBelt: Belt | null = null;
+  private marketBelt: Belt | null = null;
+  private loadT = 0;
   private mills: Mill[] = [];
   private store = { planks: 0, goods: 0, cap: 200 };
   private resv = { plank: 0, good: 0, log: 0 };
@@ -757,6 +763,7 @@ export class Forest {
       }),
       many('bench', 'SAW BENCH', 4, 260, 1.55, (n) => SAW_SITES[n + 1].c, 'Another saw by the stall: more logs become planks', () => has('jack'), (n, i) => this.addSaw(n + 1, i)),
       many('stall', 'MARKET STALL', MAX_STALLS - 1, 380, 1.32, (n) => MARKET(n), 'Another stall in the market, with a stall hand to stock it: more customers', () => has('queue'), (n, i) => this.addStall(n, i)),
+      one('conveyor', 'MARKET CONVEYOR', 600, V(27, 4.8), 'A raised belt carries planks from every saw to the market stalls', () => this.lvl('stall') > 0, (_, i) => this.buildConveyor(i)),
       one('saw2', 'FAST SAWS', 160, V(1.5, 6.2), 'Faster blades on every saw', () => has('jack'), () => (this.sawEvery = 1.3)),
       one('queue', 'BIGGER STALL', 140, V(4.6, 10.2), 'Crowds of 12. Serve them fast or they leave angry', tut, () => (this.queueMax = 12)),
       one('porter', 'PORTER', 180, V(1.8, 9.6), 'Carries planks from the saw to the stall', () => has('saw2'), (n, i) => this.hire('porter', i, n)),
@@ -876,6 +883,53 @@ export class Forest {
     }
   }
 
+  /** The raised belt from the saws to the market. */
+  private buildConveyor(instant: boolean) {
+    if (this.marketBelt) return;
+    this.marketBelt = new Belt(this.scene, CONVEYOR.map((p) => p.clone()), 2.8, 0.55, 2.7);
+    for (const st of this.stalls) if (st.i > 0) st.beltS = this.marketBelt.sAt(st.padPos);
+    if (!instant) for (const p of CONVEYOR) this.vfx.dust(p.clone().setY(0.5), 8, 1.5);
+  }
+
+  /** Saws load spare planks onto the conveyor; each market stall takes what it needs as they pass over. */
+  private updateConveyor(dt: number) {
+    const b = this.marketBelt;
+    if (!b) return;
+    this.loadT += dt;
+    if (this.loadT > 0.2) {
+      this.loadT = 0;
+      // the saw with the most spare planks (a few stay for the porter and the forklifts)
+      let best: Saw | null = null;
+      for (const sw of this.saws) {
+        const spare = sw.out.count - sw.resv - (sw.i === 0 ? 6 : 2);
+        if (spare > 0 && b.canInsert(b.sAt(sw.outPos)) && (!best || spare > best.out.count - best.resv)) best = sw;
+      }
+      if (best) {
+        const e = best.out.pop();
+        if (e) {
+          this.scene.attach(e.m);
+          b.insert(e.m, 'plank', b.sAt(best.outPos));
+        }
+      }
+    }
+    const want = (st: Stall) => st.stock.room > 0 && st.stock.count + st.incoming < 24;
+    for (const st of this.stalls) {
+      if (st.beltS < 0 || !want(st)) continue;
+      const it = b.items.find((x) => Math.abs(x.s - st.beltS) < 0.3);
+      if (it) {
+        b.remove(it);
+        this.hop(it.m as THREE.Mesh, st.stock, 'plank', 0.3, 0.4);
+      }
+    }
+    // the end of the line drops into the last stall that has room
+    b.update(dt, (it) => {
+      const st = [...this.stalls].reverse().find((x) => x.beltS >= 0 && x.stock.room > 0);
+      if (!st) return false;
+      this.hop(it.m as THREE.Mesh, st.stock, 'plank', 0.5, 1.2);
+      return true;
+    });
+  }
+
   /** A saw bench with its log stack (in) and plank pile (out). */
   private addSaw(i: number, instant: boolean) {
     const site = SAW_SITES[i];
@@ -914,7 +968,7 @@ export class Forest {
     counter.position.set(pos.x, 0.98, pos.z);
     this.scene.add(counter);
     this.stalls.push({
-      i: this.stalls.length, pos, padPos, incoming: 0, node: j < 0 ? 1 : 24 + j, spawnX: j < 0 ? 46 : 58, exitX: j < 0 ? 48 : 60,
+      i: this.stalls.length, pos, padPos, incoming: 0, beltS: j >= 0 && this.marketBelt ? this.marketBelt.sAt(padPos) : -1, node: j < 0 ? 1 : 24 + j, spawnX: j < 0 ? 46 : 58, exitX: j < 0 ? 48 : 60,
       stock: new Stack(counter, 30, (i, o) => o.set(0, Math.floor(i / 2) * 0.07, ((i % 2) - 0.5) * 0.3 - 0.35)),
     });
     if (j >= 0) this.hire('porter', instant, this.stalls.length - 1);
@@ -1055,6 +1109,7 @@ export class Forest {
     this.updateTrees(dt);
     this.updateSaw(dt);
     this.updateWorks(dt);
+    this.updateConveyor(dt);
     this.updateStall(dt);
     this.updateTrucks(dt);
     this.updateLifts(dt);
