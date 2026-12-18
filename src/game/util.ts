@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -96,4 +97,44 @@ export function decal(tex: THREE.Texture, size: number, y = 0.075) {
   m.position.y = y;
   m.renderOrder = 2;
   return m;
+}
+
+/**
+ * Fewer draws: in every group, plain mesh children that share a material are merged into one mesh.
+ * Groups keep their own transforms, so parts that swing as a group still swing. Meshes the game
+ * changes one by one (userData.keep), skinned or instanced meshes and lines are left alone.
+ */
+export function mergeByMaterial(root: THREE.Object3D) {
+  const groups: THREE.Object3D[] = [];
+  root.traverse((o) => groups.push(o));
+  for (const parent of groups) {
+    const by = new Map<THREE.Material, THREE.Mesh[]>();
+    for (const c of parent.children) {
+      const m = c as THREE.Mesh;
+      if (!m.isMesh || (m as THREE.SkinnedMesh).isSkinnedMesh || (m as THREE.InstancedMesh).isInstancedMesh) continue;
+      if (m.children.length || m.userData.keep || Array.isArray(m.material) || !m.visible) continue;
+      const list = by.get(m.material as THREE.Material) ?? [];
+      list.push(m);
+      by.set(m.material as THREE.Material, list);
+    }
+    for (const [material, list] of by) {
+      if (list.length < 2) continue;
+      const geos = list.map((m) => {
+        m.updateMatrix();
+        let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        g = g.applyMatrix4(m.matrix);
+        for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+        if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+        g.morphAttributes = {};
+        return g;
+      });
+      const merged = mergeGeometries(geos, false);
+      if (!merged) continue;
+      for (const m of list) parent.remove(m);
+      const one = new THREE.Mesh(merged, material);
+      one.castShadow = list.some((m) => m.castShadow);
+      one.receiveShadow = true;
+      parent.add(one);
+    }
+  }
 }

@@ -809,6 +809,15 @@ export class Game {
     this.waveSize = 30;
     this.waveLeft = 4;
 
+    // metal reflects the sky (the pond's painted sky), or iron looks like flat paint
+    const sky = (this.water.m as THREE.MeshStandardMaterial).envMap;
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (m?.isMeshStandardMaterial && !m.envMap && (m.metalness > 0.3 || m.metalnessMap)) {
+        m.envMap = sky;
+        if (m.name !== 'iron') m.envMapIntensity = 0.7;
+      }
+    });
     this.load();
     this.resize();
     addEventListener('resize', () => this.resize());

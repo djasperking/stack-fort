@@ -345,3 +345,57 @@ async function fxSheet() {
   log('done');
 }
 if (location.search.includes('fx')) fxSheet().catch((e) => log('ERROR ' + e));
+
+// ---------------------------------------------------------------------------------------------
+// Poly Haven models (CC0): the cannon, the stone fort wall kit and the castle gate, from
+// raw/polyhaven/<name>/<name>_1k.gltf into one small .glb each with smaller pictures.
+// The cannon's rig is dropped (its parts are kept as plain meshes, the barrel on its own);
+// each wall piece is moved to the origin so the game can place it.
+// ---------------------------------------------------------------------------------------------
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+async function polyHaven() {
+  const gl = new GLTFLoader();
+  const jobs: [string, string, number][] = [['cannon_01', 'cannon', 512], ['modular_fort_01', 'fort', 512], ['large_castle_door', 'gate', 512]];
+  for (const [src, out, size] of jobs) {
+    log(src);
+    const g = await gl.loadAsync(`/raw/polyhaven/${src}/${src}_1k.gltf`);
+    g.scene.updateMatrixWorld(true);
+    const root = new THREE.Group();
+    const meshes: THREE.Mesh[] = [];
+    g.scene.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
+    });
+    // each piece is a node holding one or more meshes (one per material): keep them together by name
+    const pieceOf = (m: THREE.Object3D) => {
+      let o = m;
+      while (o.parent && o.parent !== g.scene && !o.parent.name.startsWith('rig_')) o = o.parent;
+      return o;
+    };
+    const pieces = new Map<string, THREE.Group>();
+    for (const m of meshes) {
+      const top = src === 'cannon_01' ? m : pieceOf(m);
+      const name = top.name.replace(src + '_', '');
+      let grp = pieces.get(name);
+      if (!grp) {
+        grp = new THREE.Group();
+        grp.name = name;
+        // the gate's doors keep their hinge places (the game sets each wall piece's place itself)
+        if (src !== 'cannon_01') grp.position.copy(top.position), grp.quaternion.copy(top.quaternion);
+        pieces.set(name, grp);
+        root.add(grp);
+      }
+      const geo = m.geometry.clone();
+      geo.deleteAttribute('skinIndex');
+      geo.deleteAttribute('skinWeight');
+      // the cannon's parts keep their places; wall pieces and gate parts sit at their own origin
+      if (src === 'cannon_01') geo.applyMatrix4(m.matrixWorld);
+      else if (m !== top) geo.applyMatrix4(m.matrix);
+      grp.add(new THREE.Mesh(geo, m.material));
+    }
+    for (const [n, grp] of pieces) log(`  ${n}: ${grp.children.length} parts`);
+    const glb = (await new GLTFExporter().parseAsync(root, { binary: true, maxTextureSize: size })) as ArrayBuffer;
+    await save(`models/${out}.glb`, glb);
+  }
+  log('done');
+}
+if (location.search.includes('ph')) polyHaven().catch((e) => log('ERROR ' + (e?.stack ?? e)));

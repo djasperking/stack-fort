@@ -2,6 +2,7 @@ import { surface, setSurface } from './surfaces';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { pineGeometries, buildCrate } from './models';
+import { props } from './kit';
 import { mat, seeded, canvasTex, rbox, part } from './util';
 
 /** The four yards, west to east. Each one opens up as a new level begins, joined onto the last. */
@@ -64,6 +65,9 @@ export class Fence {
   private s = new THREE.Vector3();
   private c = new THREE.Color();
   private dark = new THREE.Color(0x3b2a1e);
+  /** the stone wall (fence level 3): one castle wall piece per front section, from the Poly Haven fort kit */
+  private stones: { sec: Section; g: THREE.Object3D; mats: THREE.MeshStandardMaterial[]; base: THREE.Color[] }[] = [];
+  private stoneGroup: THREE.Group | null = null;
 
   constructor(scene: THREE.Scene) {
     const r = seeded(7);
@@ -121,7 +125,38 @@ export class Fence {
     this.spikes = new THREE.InstancedMesh(sg, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.2 }), this.spikePts.length);
     this.spikes.castShadow = true;
     scene.add(this.spikes);
+    this.buildStones(scene);
     this.refresh();
+  }
+
+  private buildStones(scene: THREE.Scene) {
+    const src = props.fort?.get('wall_thin_straight_01');
+    if (!src) return;
+    const box = new THREE.Box3().setFromObject(src);
+    const size = box.getSize(new THREE.Vector3());
+    const H = 1.75, k = H / size.y;
+    this.stoneGroup = new THREE.Group();
+    this.stoneGroup.visible = false;
+    scene.add(this.stoneGroup);
+    for (const sec of this.sections) {
+      const g = src.clone(true);
+      g.position.set(0, 0, 0);
+      g.quaternion.identity();
+      // the piece's length runs along its Z: turn it to run along the fence (X), centred on the fence line
+      g.rotation.y = Math.PI / 2;
+      g.scale.set(k, k, (sec.x1 - sec.x0 + 0.02) / size.z);
+      g.position.set(sec.x0 - 0.01, 0, -12 + (size.x * k) / 2);
+      const mats: THREE.MeshStandardMaterial[] = [];
+      g.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.material = (m.material as THREE.MeshStandardMaterial).clone();
+        mats.push(m.material as THREE.MeshStandardMaterial);
+        m.castShadow = m.receiveShadow = true;
+      });
+      this.stones.push({ sec, g, mats, base: mats.map((m) => m.color.clone()) });
+      this.stoneGroup.add(g);
+    }
   }
 
   setLevel(level: number) {
@@ -139,7 +174,19 @@ export class Fence {
   refresh() {
     const thick = this.level >= 3 ? 1.4 : this.level >= 1 ? 1.22 : 1;
     const stone = this.level >= 3;
-    setSurface(this.mesh.material as THREE.Material, stone ? 'stone' : 'bark');
+    // with the fort kit, the front becomes real stone wall pieces and the logs elsewhere stay wood
+    const walls = stone && !!this.stoneGroup;
+    setSurface(this.mesh.material as THREE.Material, stone && !walls ? 'stone' : 'bark');
+    if (this.stoneGroup) this.stoneGroup.visible = walls;
+    if (walls)
+      for (const st of this.stones) {
+        const s = st.sec;
+        st.g.visible = this.shown.has(s.tag);
+        const dmg = 1 - s.hp / s.max;
+        // a breached stretch is knocked down to a low stump; damage darkens and soots the stone
+        st.g.scale.y = st.g.scale.x * (s === this.broken ? 0.3 : 1);
+        st.mats.forEach((m, i) => m.color.copy(st.base[i]).lerp(this.dark, Math.min(0.6, dmg * 0.7)));
+      }
     this.logs.forEach((l, i) => {
       const vis = this.shown.has(l.tag);
       const sec = l.sec >= 0 ? this.sections[l.sec] : null;
@@ -147,7 +194,7 @@ export class Fence {
       const down = sec && sec === this.broken;
       // pushed in toward the yard as it weakens, each log a bit differently
       const push = down ? 1.35 + l.lean * 4 : dmg * (0.25 + Math.abs(l.lean) * 5);
-      const sc = vis ? (l.sec >= 0 ? thick : 1) : 0.0001;
+      const sc = vis && !(walls && l.sec >= 0) ? (l.sec >= 0 ? thick : 1) : 0.0001;
       this.e.set(l.lean + push, 0, l.lean * 0.5 + (down ? l.lean * 6 : dmg * l.lean * 3));
       this.q.setFromEuler(this.e);
       this.v.set(l.x, -0.12, l.z + (down ? 0.2 : 0));
@@ -181,9 +228,10 @@ export class Fence {
     s.bg.visible = s.fill.visible = show;
     if (!show) return;
     const cx = (s.x0 + s.x1) / 2, w = (s.x1 - s.x0) * 0.7, k = Math.max(0, s.hp / s.max);
-    s.bg.position.set(cx, 1.65, -12);
+    const y = this.level >= 3 && this.stoneGroup ? 2.1 : 1.65;
+    s.bg.position.set(cx, y, -12);
     s.bg.scale.set(w + 0.12, 0.26, 1);
-    s.fill.position.set(cx - w / 2, 1.65, -12);
+    s.fill.position.set(cx - w / 2, y, -12);
     s.fill.scale.set(Math.max(0.001, w * k), 0.16, 1);
     (s.fill.material as THREE.SpriteMaterial).color.setHex(k > 0.6 ? 0x5bd16b : k > 0.3 ? 0xffc23a : 0xff4a3a);
   }

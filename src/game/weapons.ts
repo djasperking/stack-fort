@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { rbox, mat, part } from './util';
+import { rbox, mat, part, mergeByMaterial } from './util';
 import { buildWorker, ARCHER, type Rig } from './characters';
+import { props } from './kit';
+import { surface } from './surfaces';
 
 /** The four weapon types. Every model faces -Z (toward the horde) when its group has no rotation. */
 export type WType = 'catapult' | 'ballista' | 'cannon' | 'flamer' | 'archer';
@@ -17,17 +19,95 @@ export interface WeaponModel {
 
 const WOOD = () => mat(0xa8713f, 0.78);
 const WOOD_DARK = () => mat(0x6e4626, 0.85);
-const IRON = () => mat(0x41464e, 0.45, 0.75);
-const ROPE = () => mat(0xc9b07a, 0.95);
+const IRON = () => {
+  const m = mat(0x3a3836, 0.72, 0.65);
+  m.name = 'iron';
+  m.envMapIntensity = 0.35;
+  return m;
+};
+const LEATHER = () => {
+  const m = mat(0x5b3a22, 0.65);
+  m.name = 'leather'; // named, so the scene dresser leaves it as leather, not wood
+  return m;
+};
+
+/** Twisted hemp rope: strands wound at an angle, drawn once on a canvas. */
+let ropeTex: THREE.CanvasTexture | null = null;
+function ropeTexture() {
+  if (ropeTex) return ropeTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d')!;
+  x.fillStyle = '#8a6e45';
+  x.fillRect(0, 0, 128, 128);
+  // each strand a band at 45 degrees, light in the middle and dark at its edges
+  for (let i = -128; i < 256; i += 16) {
+    const g = x.createLinearGradient(i, 0, i + 16, 0);
+    g.addColorStop(0, '#4f3c22');
+    g.addColorStop(0.45, '#d8bf8c');
+    g.addColorStop(0.6, '#c2a571');
+    g.addColorStop(1, '#4f3c22');
+    x.save();
+    x.translate(64, 64);
+    x.rotate(Math.PI / 4);
+    x.translate(-64, -64);
+    x.fillStyle = g;
+    x.fillRect(i, -64, 16, 256);
+    x.restore();
+  }
+  // fibres
+  for (let i = 0; i < 500; i++) {
+    x.strokeStyle = `rgba(${Math.random() < 0.5 ? '255,240,200' : '40,28,14'},0.25)`;
+    const px = Math.random() * 128, py = Math.random() * 128;
+    x.beginPath();
+    x.moveTo(px, py);
+    x.lineTo(px + 4, py + 4);
+    x.stroke();
+  }
+  ropeTex = new THREE.CanvasTexture(c);
+  ropeTex.colorSpace = THREE.SRGBColorSpace;
+  ropeTex.wrapS = ropeTex.wrapT = THREE.RepeatWrapping;
+  ropeTex.anisotropy = 4;
+  return ropeTex;
+}
+/** rope wound around a cylinder: `turns` strands around, `along` repeats down its length */
+const ROPE = (turns = 4, along = 3) => {
+  const t = ropeTexture().clone();
+  t.repeat.set(turns, along);
+  t.needsUpdate = true;
+  const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.95, bumpMap: t, bumpScale: 2 });
+  m.name = 'rope';
+  return m;
+};
+
+/** a round-headed iron bolt or rivet */
+function rivet(parent: THREE.Object3D, x: number, y: number, z: number, r = 0.035) {
+  return part(new THREE.SphereGeometry(r, 8, 6), IRON(), x, y, z, parent);
+}
+/** an iron strap wrapped round a square beam of thickness t at a point along it */
+function strap(parent: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, t: number, k: number) {
+  const p = a.clone().lerp(b, k);
+  const o = part(rbox(t + 0.03, 0.05, t + 0.03, 0.01), IRON(), 0, 0, 0, parent);
+  o.position.copy(p);
+  o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+  return o;
+}
 
 /** Spoked wooden wheel with an iron tyre, axle along X. */
 function wheel(r: number, w: number, parent: THREE.Object3D, x: number, y: number, z: number) {
   const g = new THREE.Group();
   g.position.set(x, y, z);
-  const tyre = part(new THREE.TorusGeometry(r, 0.05, 8, 24), IRON(), 0, 0, 0, g);
-  tyre.rotation.y = Math.PI / 2;
-  const rim = part(new THREE.TorusGeometry(r - 0.06, 0.045, 6, 24), WOOD_DARK(), 0, 0, 0, g);
+  // a flat forged iron band shrunk onto the wooden rim, with nail heads
+  const tyre = part(new THREE.CylinderGeometry(r + 0.012, r + 0.012, w * 0.85, 28, 1, true), IRON(), 0, 0, 0, g);
+  (tyre.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
+  tyre.rotation.z = Math.PI / 2;
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    part(new THREE.SphereGeometry(0.016, 6, 4), IRON(), 0, Math.cos(a) * (r + 0.012), Math.sin(a) * (r + 0.012), g);
+  }
+  const rim = part(new THREE.TorusGeometry(r - 0.045, 0.05, 6, 24), WOOD_DARK(), 0, 0, 0, g);
   rim.rotation.y = Math.PI / 2;
+  rim.scale.z = 1.5;
   const hub = part(new THREE.CylinderGeometry(0.1, 0.1, w, 10), IRON(), 0, 0, 0, g);
   hub.rotation.z = Math.PI / 2;
   for (let i = 0; i < 8; i++) {
@@ -62,26 +142,52 @@ function catapult(): WeaponModel {
   }
   // uprights and braces
   for (const x of [-0.5, 0.5]) {
-    beam(V(x, 0.45, 0.55), V(x, 1.75, -0.25), 0.13, wood, g);
-    beam(V(x, 0.45, -0.85), V(x, 1.75, -0.25), 0.13, wood, g);
+    for (const [a, b] of [[V(x, 0.45, 0.55), V(x, 1.75, -0.25)], [V(x, 0.45, -0.85), V(x, 1.75, -0.25)]]) {
+      beam(a, b, 0.13, wood, g);
+      strap(g, a, b, 0.13, 0.12);
+      strap(g, a, b, 0.13, 0.88);
+    }
+    // iron plates and bolts where the beams meet the frame
+    for (const z of [-0.85, 0, 0.85]) {
+      part(rbox(0.2, 0.2, 0.02, 0.005), iron, x, 0.42, z + 0.08, g);
+      rivet(g, x, 0.42, z + 0.1);
+    }
   }
-  // stop beam with a rope pad
+  // stop beam with a leather pad stuffed with straw, lashed on with rope
   part(rbox(1.15, 0.16, 0.16, 0.04), wood, 0, 1.72, -0.25, g);
-  part(new THREE.CylinderGeometry(0.13, 0.13, 0.42, 10), ROPE(), 0, 1.72, -0.12, g).rotation.z = Math.PI / 2;
-  // twisted rope bundle the arm pivots in
-  const bundle = part(new THREE.CylinderGeometry(0.17, 0.17, 1.0, 12), ROPE(), 0, 0.62, 0.35, g);
+  part(new THREE.CylinderGeometry(0.13, 0.13, 0.46, 12), LEATHER(), 0, 1.72, -0.12, g).rotation.z = Math.PI / 2;
+  for (const x of [-0.2, 0.2]) part(new THREE.TorusGeometry(0.135, 0.022, 6, 14), ROPE(6, 1), x, 1.72, -0.12, g).rotation.y = Math.PI / 2;
+  // twisted rope skein the arm is wedged in, between iron-bound winches
+  const bundle = part(new THREE.CylinderGeometry(0.17, 0.17, 1.0, 16), ROPE(5, 6), 0, 0.62, 0.35, g);
   bundle.rotation.z = Math.PI / 2;
-  for (const x of [-0.42, 0.42]) part(new THREE.CylinderGeometry(0.2, 0.2, 0.08, 12), iron, x, 0.62, 0.35, g).rotation.z = Math.PI / 2;
+  for (const x of [-0.42, 0.42]) {
+    part(new THREE.CylinderGeometry(0.21, 0.21, 0.08, 16), iron, x, 0.62, 0.35, g).rotation.z = Math.PI / 2;
+    // winch handle bars through the hub
+    const bar = part(rbox(0.05, 0.62, 0.05, 0.01), wood, x * 1.18, 0.62, 0.35, g);
+    bar.rotation.x = 0.6;
+  }
   // arm: rests pointing back (+Z), whips up and over toward -Z
   const arm = new THREE.Group();
   arm.position.set(0, 0.62, 0.35);
   g.add(arm);
   part(rbox(0.15, 0.15, 1.7, 0.04), wood, 0, 0, 0.78, arm);
-  for (const z of [0.3, 0.9, 1.4]) part(rbox(0.18, 0.18, 0.06, 0.02), iron, 0, 0, z, arm);
+  for (const z of [0.3, 0.9, 1.4]) {
+    part(rbox(0.18, 0.18, 0.06, 0.02), iron, 0, 0, z, arm);
+    rivet(arm, 0.09, 0, z, 0.025);
+    rivet(arm, -0.09, 0, z, 0.025);
+  }
+  // the bucket: a wooden bowl on an iron ring, held by four straps
   const cup = new THREE.Group();
   cup.position.set(0, 0.1, 1.6);
   arm.add(cup);
-  part(new THREE.SphereGeometry(0.27, 14, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), dark, 0, 0.17, 0, cup).scale.set(1, 0.7, 1);
+  const bowl = part(new THREE.CylinderGeometry(0.3, 0.2, 0.18, 14, 1, true), dark, 0, 0.12, 0, cup);
+  (bowl.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
+  part(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 14), dark, 0, 0.03, 0, cup);
+  part(new THREE.TorusGeometry(0.3, 0.02, 6, 20), iron, 0, 0.21, 0, cup).rotation.x = Math.PI / 2;
+  for (let i = 0; i < 4; i++) {
+    const s = part(rbox(0.04, 0.2, 0.012, 0.004), iron, Math.cos((i * Math.PI) / 2) * 0.26, 0.11, Math.sin((i * Math.PI) / 2) * 0.26, cup);
+    s.rotation.y = -(i * Math.PI) / 2 + Math.PI / 2;
+  }
   arm.rotation.x = 0.12;
   return {
     group: g,
@@ -96,9 +202,18 @@ function catapult(): WeaponModel {
 function ballista(): WeaponModel {
   const g = new THREE.Group();
   const wood = WOOD(), dark = WOOD_DARK(), iron = IRON();
-  part(new THREE.CylinderGeometry(0.75, 0.85, 0.22, 18), dark, 0, 0.11, 0, g);
-  part(new THREE.CylinderGeometry(0.22, 0.3, 0.75, 12), wood, 0, 0.55, 0, g);
-  part(new THREE.CylinderGeometry(0.35, 0.35, 0.08, 16), iron, 0, 0.92, 0, g);
+  // a tripod of heavy timbers with cross braces, an iron turntable on top
+  const top0 = V(0, 0.92, 0);
+  const feet = [0, 1, 2].map((i) => V(Math.sin((i / 3) * Math.PI * 2) * 0.85, 0, Math.cos((i / 3) * Math.PI * 2) * 0.85));
+  for (const f of feet) {
+    beam(f, top0, 0.13, dark, g);
+    strap(g, f, top0, 0.13, 0.8);
+    part(rbox(0.22, 0.06, 0.22, 0.01), dark, f.x, 0.03, f.z, g);
+  }
+  for (let i = 0; i < 3; i++) beam(feet[i].clone().lerp(top0, 0.45), feet[(i + 1) % 3].clone().lerp(top0, 0.45), 0.07, wood, g);
+  part(new THREE.CylinderGeometry(0.2, 0.24, 0.18, 12), dark, 0, 0.86, 0, g);
+  part(new THREE.CylinderGeometry(0.33, 0.33, 0.06, 18), iron, 0, 0.95, 0, g);
+  for (let i = 0; i < 8; i++) rivet(g, Math.cos((i / 8) * Math.PI * 2) * 0.28, 0.985, Math.sin((i / 8) * Math.PI * 2) * 0.28, 0.025);
   const top = new THREE.Group();
   top.position.y = 1.05;
   top.rotation.x = -0.08;
@@ -107,12 +222,19 @@ function ballista(): WeaponModel {
   part(rbox(0.22, 0.16, 2.1, 0.04), wood, 0, 0, 0.1, top);
   part(rbox(0.06, 0.04, 2.0, 0.01), iron, 0, 0.09, 0.1, top);
   // bow frame and arms
-  part(rbox(0.5, 0.36, 0.26, 0.05), dark, 0, 0.02, -0.72, top);
+  // the spring frame: two upright rope skeins (the torsion springs) in an iron-bound box
+  part(rbox(0.62, 0.08, 0.3, 0.02), dark, 0, 0.24, -0.72, top);
+  part(rbox(0.62, 0.08, 0.3, 0.02), dark, 0, -0.2, -0.72, top);
   for (const s of [-1, 1]) {
-    const a = part(new THREE.CylinderGeometry(0.035, 0.07, 1.05, 8), wood, s * 0.5, 0.05, -0.62, top);
-    a.rotation.z = (s * Math.PI) / 2;
-    a.rotation.y = s * 0.38;
-    part(new THREE.CylinderGeometry(0.1, 0.1, 0.4, 10), ROPE(), s * 0.2, 0.02, -0.72, top);
+    part(new THREE.CylinderGeometry(0.085, 0.085, 0.38, 14), ROPE(4, 3), s * 0.2, 0.02, -0.72, top);
+    part(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 14), iron, s * 0.2, 0.29, -0.72, top);
+    part(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 14), iron, s * 0.2, -0.25, -0.72, top);
+    part(rbox(0.06, 0.5, 0.32, 0.01), wood, s * 0.33, 0.02, -0.72, top);
+    // bow arm comes out of the skein and curves back, tapering to the tip
+    const c = new THREE.CatmullRomCurve3([V(s * 0.2, 0.05, -0.72), V(s * 0.55, 0.05, -0.64), V(s * 0.82, 0.05, -0.5), V(s * 0.96, 0.05, -0.43)]);
+    const arm = part(new THREE.TubeGeometry(c, 10, 0.045, 7), wood, 0, 0, 0, top);
+    arm.castShadow = true;
+    part(new THREE.SphereGeometry(0.04, 8, 6), iron, s * 0.96, 0.05, -0.43, top);
   }
   // string and bolt ride on the slider (pulled back = loaded)
   const slide = new THREE.Group();
@@ -121,16 +243,26 @@ function ballista(): WeaponModel {
   const tipL = V(-0.96, 0.05, -0.43), tipR = V(0.96, 0.05, -0.43), nock = V(0, 0.1, 0.45);
   const sl = beam(tipL, nock, 0.025, sMat, slide);
   const sr = beam(tipR, nock, 0.025, sMat, slide);
+  sl.userData.keep = sr.userData.keep = true;
   const bolt = new THREE.Group();
   bolt.position.set(0, 0.14, -0.1);
   slide.add(bolt);
   part(new THREE.CylinderGeometry(0.035, 0.035, 1.3, 8), mat(0x8c5f35, 0.7), 0, 0, 0, bolt).rotation.x = Math.PI / 2;
   const tip = part(new THREE.ConeGeometry(0.07, 0.24, 8), iron, 0, 0, -0.74, bolt);
   tip.rotation.x = -Math.PI / 2;
-  for (const s of [-1, 1]) part(rbox(0.16, 0.02, 0.2, 0.005), mat(0xd9483a, 0.8), s * 0.06, 0, 0.55, bolt).rotation.z = s * 0.6;
+  // three wooden flights, like a real bolt's
+  for (let i = 0; i < 3; i++) part(rbox(0.1, 0.012, 0.22, 0.003), mat(0xcbb48a, 0.85), 0, 0, 0.5, bolt).rotation.z = (i * Math.PI) / 3;
   // crank at the back
-  const crank = part(new THREE.TorusGeometry(0.16, 0.03, 6, 14), iron, 0, 0, 1.12, top);
-  crank.rotation.y = Math.PI / 2;
+  // winch at the back: an axle with spoked handles on both sides
+  const crank = new THREE.Group();
+  crank.position.set(0, 0, 1.08);
+  top.add(crank);
+  part(new THREE.CylinderGeometry(0.05, 0.05, 0.42, 10), dark, 0, 0, 0, crank).rotation.z = Math.PI / 2;
+  for (const x of [-0.22, 0.22])
+    for (let i = 0; i < 4; i++) {
+      const sp = part(rbox(0.035, 0.36, 0.035, 0.008), wood, x, 0, 0, crank);
+      sp.rotation.x = (i * Math.PI) / 4;
+    }
   return {
     group: g,
     muzzle: V(0, 1.2, -1.0),
@@ -147,7 +279,46 @@ function ballista(): WeaponModel {
 }
 
 /** Bronze-and-iron field cannon on a two-wheel carriage. */
+/**
+ * The photo-scanned cast-iron cannon on its four-wheeled wooden carriage, up on a plank gun deck so
+ * it fires over the fence. It rolls back on its wheels when it fires.
+ */
+function realCannon(src: THREE.Group): WeaponModel {
+  const g = new THREE.Group();
+  const deckH = 0.42;
+  // the deck: heavy planks on posts, with a ramp at the back for the loaders
+  const planks = surface(new THREE.MeshStandardMaterial({ color: 0xc9a27a, roughness: 0.9 }), 'plank');
+  const post = WOOD_DARK();
+  part(rbox(2.3, 0.12, 2.9, 0.02), planks, 0, deckH - 0.06, 0.15, g).receiveShadow = true;
+  for (const [x, z] of [[-1.05, -1.2], [1.05, -1.2], [-1.05, 1.5], [1.05, 1.5]]) part(rbox(0.16, deckH, 0.16, 0.02), post, x, deckH / 2 - 0.06, z, g);
+  part(rbox(2.32, 0.14, 0.1, 0.02), post, 0, deckH - 0.1, -1.36, g);
+  const ramp = part(rbox(1.1, 0.07, 1.0, 0.02), planks, 0, deckH / 2 - 0.02, 2.0, g);
+  ramp.rotation.x = -0.42;
+  const turret = new THREE.Group();
+  turret.position.y = deckH;
+  g.add(turret);
+  const gun = src.clone(true);
+  // the model's barrel points along +Z; the game aims along -Z
+  gun.rotation.y = Math.PI;
+  const S = 1.3;
+  gun.scale.setScalar(S);
+  gun.position.z = 0.55;
+  turret.add(gun);
+  return {
+    group: g,
+    turret,
+    muzzle: V(0, deckH + 0.62 * S, 0.55 - 1.62 * S),
+    pose: (s) => {
+      // the shot throws the carriage back; the crew runs it forward again
+      const k = s > 0.85 ? (1 - s) / 0.15 : s / 0.85;
+      gun.position.z = 0.55 + k * 0.42;
+      gun.rotation.x = -k * 0.03;
+    },
+  };
+}
+
 function cannon(): WeaponModel {
+  if (props.cannon) return realCannon(props.cannon);
   const g = new THREE.Group();
   const dark = WOOD_DARK(), iron = mat(0x2f3338, 0.38, 0.85), brass = mat(0xb8893a, 0.35, 0.8);
   // carriage cheeks, angled trail resting on the ground behind
@@ -216,6 +387,7 @@ function flamer(): WeaponModel {
   nz.rotation.x = Math.PI / 2;
   const pilot = part(new THREE.ConeGeometry(0.06, 0.2, 8), mat(0x6fb6ff, 0.3, 0, 0x2a7aff, 2.5), 0, -0.02, -1.08, head);
   pilot.rotation.x = -Math.PI / 2;
+  pilot.userData.keep = true;
   pilot.castShadow = false;
   const glow = new THREE.PointLight(0xff7a1a, 0, 6, 2);
   glow.position.set(0, -0.1, -1.6);
@@ -385,8 +557,9 @@ export function arrowMesh() {
 }
 
 export function buildWeapon(type: WType): WeaponModel {
-  if (type === 'archer') return archer();
-  return type === 'catapult' ? catapult() : type === 'ballista' ? ballista() : type === 'cannon' ? cannon() : flamer();
+  const w = type === 'archer' ? archer() : type === 'catapult' ? catapult() : type === 'ballista' ? ballista() : type === 'cannon' ? cannon() : flamer();
+  mergeByMaterial(w.group);
+  return w;
 }
 
 /** Ballista bolt in flight (points along -Z). */
@@ -395,7 +568,7 @@ export function boltMesh() {
   part(new THREE.CylinderGeometry(0.035, 0.035, 1.3, 8), mat(0x8c5f35, 0.7), 0, 0, 0, g).rotation.x = Math.PI / 2;
   const tip = part(new THREE.ConeGeometry(0.07, 0.24, 8), IRON(), 0, 0, -0.74, g);
   tip.rotation.x = -Math.PI / 2;
-  for (const s of [-1, 1]) part(rbox(0.16, 0.02, 0.2, 0.005), mat(0xd9483a, 0.8), s * 0.06, 0, 0.55, g).rotation.z = s * 0.6;
+  for (let i = 0; i < 3; i++) part(rbox(0.1, 0.012, 0.22, 0.003), mat(0xcbb48a, 0.85), 0, 0, 0.5, g).rotation.z = (i * Math.PI) / 3;
   return g;
 }
 

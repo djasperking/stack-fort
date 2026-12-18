@@ -9,3 +9,8 @@ warzombie.glb   "Warzombie"       same moves
 parasite.glb    "Parasite"        same moves (the wave boss)
 
 dog.glb  "Dog" by Quaternius (https://quaternius.com), from poly.pizza  https://poly.pizza/m/2kUk0QqpCg  CC0 1.0
+
+cannon.glb  "Cannon 01" by Poly Haven (https://polyhaven.com/a/cannon_01), CC0.
+fort.glb    "Modular Fort 01" by Poly Haven (https://polyhaven.com/a/modular_fort_01), CC0.
+gate.glb    "Large Castle Door" by Poly Haven (https://polyhaven.com/a/large_castle_door), CC0.
+            All three converted by tools/convert.ts (?ph): rig dropped, pictures shrunk.

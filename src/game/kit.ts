@@ -31,6 +31,14 @@ export interface WorkerKit {
 /** Filled in by loadKit(); empty when the models could not be loaded (the game then draws its own figures). */
 export const kit: { worker?: WorkerKit; walker?: Baked; walker2?: Baked; brute?: Baked; boss?: Baked; dog?: Baked } = {};
 
+/**
+ * Photo-scanned props from Poly Haven (CC0; see tools/convert.ts ?ph): the cannon on its carriage,
+ * the stone fort wall pieces by name (e.g. 'wall_thin_straight_01') and the castle gate.
+ * Each is missing when its file could not be loaded (the game then builds its own).
+ */
+export const props: { cannon?: THREE.Group; fort?: Map<string, THREE.Object3D>; gate?: THREE.Group } = {};
+
+
 const TEX_W = 1024;
 export const HUMAN_H = 1.72;
 
@@ -213,6 +221,24 @@ export async function loadKit() {
       }
     }
   };
+  const shade = (o: THREE.Object3D) =>
+    o.traverse((c) => {
+      if ((c as THREE.Mesh).isMesh) c.castShadow = c.receiveShadow = true;
+    });
+  const propsLoad = Promise.all(
+    (['cannon', 'fort', 'gate'] as const).map(async (n) => {
+      try {
+        const g = await get(n + '.glb');
+        shade(g.scene);
+        // the pieces sit inside the converter's one wrapper group
+        const top = g.scene.children.length === 1 ? g.scene.children[0] : g.scene;
+        if (n === 'fort') props.fort = new Map(top.children.map((c) => [c.name, c]));
+        else props[n] = g.scene;
+      } catch (e) {
+        console.warn(`${n} model not loaded`, e);
+      }
+    }),
+  );
   try {
     const [worker, cop, girl, war, para, dog] = await Promise.all(
       ['worker.glb', 'copzombie.glb', 'zombiegirl.glb', 'warzombie.glb', 'parasite.glb', 'dog.glb'].map(get),
@@ -238,4 +264,5 @@ export async function loadKit() {
     console.warn('3D models not loaded; using built-in figures', e);
     for (const k of Object.keys(kit) as (keyof typeof kit)[]) delete kit[k];
   }
+  await propsLoad;
 }
