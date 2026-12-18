@@ -185,7 +185,8 @@ export function dressScene(root: THREE.Object3D) {
       if (m.metalness > 0.3 || m.emissiveIntensity > 0.05 && m.emissive.getHex() !== 0) continue;
       m.color.getHSL(hsl, THREE.SRGBColorSpace);
       const deg = hsl.h * 360;
-      if (deg >= 12 && deg <= 45 && hsl.s > 0.2 && hsl.l > 0.1 && hsl.l < 0.62) {
+      // (bright paint, like the press's yellow, is left as paint)
+      if (deg >= 12 && deg <= 45 && hsl.s > 0.2 && hsl.s < 0.7 && hsl.l > 0.1 && hsl.l < 0.62) {
         // wood: keep a lighter version of its colour as a tint so painted parts still differ
         const bark = hsl.l < 0.4;
         m.color.setHSL(hsl.h, hsl.s * 0.35, Math.min(0.95, 0.55 + hsl.l * 0.9), THREE.SRGBColorSpace);
