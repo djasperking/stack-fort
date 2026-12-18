@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 
-export type ClipKey = 'idle' | 'walk' | 'run' | 'attack' | 'death';
+export type ClipKey = 'idle' | 'walk' | 'run' | 'attack' | 'death' | 'climb' | 'hit';
 export interface VatClip {
   start: number;
   n: number;
@@ -207,10 +207,12 @@ export async function loadKit() {
       run: ['Run', 12, true],
       attack: ['Punch', 12, true],
       death: ['Death', 14, false],
+      climb: ['Jump', 10, false],
+      hit: ['HitReact', 8, false],
     };
     kit.walker = bake(za, human, HUMAN_H);
     kit.brute = bake(zc, human, HUMAN_H * 1.05);
-    kit.dog = bake(dog, { idle: ['Idle', 10, true], walk: ['Walk', 14, true], run: ['Run', 10, true], attack: ['Headbutt', 10, true], death: ['Death', 12, false] }, 0.72);
+    kit.dog = bake(dog, { idle: ['Idle', 10, true], walk: ['Walk', 14, true], run: ['Run', 10, true], attack: ['Headbutt', 10, true], death: ['Death', 12, false], climb: ['Jump_Start', 6, false], hit: ['Idle', 4, false] }, 0.72);
     const box = new THREE.Box3().setFromObject(worker.scene, true);
     kit.worker = { gltf: worker, fit: HUMAN_H / (box.max.y - box.min.y) };
   } catch (e) {

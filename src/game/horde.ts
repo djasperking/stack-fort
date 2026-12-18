@@ -87,6 +87,31 @@ export interface Zed {
   atFence: boolean;
   /** which of the zombie models an ordinary walker wears */
   look: number;
+  /** which wall it attacks: 0 north, 1 west (out of the pond), 2 east */
+  side: number;
+  /** metres still to go to its wall */
+  gap: number;
+  /** running the last stretch at the wall */
+  sprint: boolean;
+  /** will try to climb a wall that is not stone */
+  climber: boolean;
+  climbT: number;
+  /** 0..1 while going up and over the wall */
+  climbing: number;
+  /** >0 while reeling from a hit */
+  stagger: number;
+  /** 0..1 rising out of the pond */
+  rise: number;
+}
+
+/** The west wall, and the way into the fort from each side. */
+export const WEST_X = -9;
+const INWARD = [[0, 1], [1, 0], [-1, 0]];
+
+/** How deep the pond is at (x, z): zombies wade through it waist-deep, shallower near the bank. */
+function wade(x: number, z: number) {
+  const e = ((x + 19.5) / 8) ** 2 + ((z + 3) / 10.8) ** 2;
+  return e < 1 ? Math.min(0.85, (1 - e) * 3) : 0;
 }
 
 const SHIRTS = [0x5b84e8, 0xd95454, 0x4fae66, 0xdca43b, 0x9566cc, 0x6f7c8c, 0xd7dde4, 0x3c9ea0, 0xe07fb0, 0x8c6a4a];
@@ -118,6 +143,10 @@ export class Horde {
   pressX = 0;
   /** tar pits: anything walking through moves at a crawl */
   slow: { x0: number; x1: number; z0: number; z1: number }[] = [];
+  /** the east wall line (moves as yards open) */
+  eastX = 9;
+  /** false once the walls are stone: nothing can climb them */
+  climbable = true;
 
   private m4 = new THREE.Matrix4();
   private q = new THREE.Quaternion();
@@ -194,7 +223,7 @@ export class Horde {
     return n;
   }
 
-  spawn(kind: ZKind = ZKind.Walker, surge = false, near = false) {
+  spawn(kind: ZKind = ZKind.Walker, surge = false, near = false, side = 0) {
     if (this.list.length >= MAX) return null;
     const beast = BEAST[kind];
     if ((kind === ZKind.Dog || kind === ZKind.Wolf) && this.list.filter((q) => q.kind === ZKind.Dog || q.kind === ZKind.Wolf).length >= MAXD) return null;
@@ -202,8 +231,8 @@ export class Horde {
     const scale = beast ? beast[0]() : kind === ZKind.Giant ? 2.4 : kind === ZKind.Brute ? 1.4 : rand(1.0, 1.15);
     const hp = beast ? beast[1] : kind === ZKind.Giant ? 160 : kind === ZKind.Brute ? 12 : 3;
     const z: Zed = {
-      x: rand(this.minX + 0.5, this.maxX - 0.5),
-      z: near ? rand(this.fenceZ - 14, this.fenceZ - 1) : rand(this.backZ + 6, this.backZ + 10),
+      x: side === 1 ? rand(-21, -15) : side === 2 ? this.eastX + rand(11, 15) : rand(this.minX + 0.5, this.maxX - 0.5),
+      z: side ? rand(-9.5, 3.5) : near ? rand(this.fenceZ - 14, this.fenceZ - 1) : rand(this.backZ + 6, this.backZ + 10),
       yaw: 0,
       speed: beast ? beast[2]() : kind === ZKind.Giant ? 0.75 : kind === ZKind.Brute ? rand(0.8, 0.95) : rand(0.85, 1.35) * (surge ? 1.1 : 1),
       hp,
@@ -215,7 +244,7 @@ export class Horde {
       scale,
       dying: 0,
       phase: rand(0, 10),
-      tx: rand(this.minX + 0.6, this.maxX - 0.6),
+      tx: side ? rand(-10.8, 4.8) : rand(this.minX + 0.6, this.maxX - 0.6),
       inside: false,
       incoming: 0,
       surge,
@@ -223,6 +252,15 @@ export class Horde {
       moving: true,
       atFence: false,
       look: Math.random() < 0.68 ? 0 : 1,
+      side,
+      gap: 99,
+      sprint: false,
+      climber: kind === ZKind.Walker && Math.random() < 0.3,
+      climbT: 0,
+      climbing: 0,
+      stagger: 0,
+      // the west ones wade up out of the pond
+      rise: side === 1 ? 0 : 1,
     };
     this.list.push(z);
     return z;
@@ -238,6 +276,7 @@ export class Horde {
       if (dx * dx + dz * dz > rr * rr) continue;
       q.hp -= dmg * (mult ? mult(q) : 1);
       q.hitFlash = 0.15;
+      if (q.hp > 0) this.knock(q, dmg);
       if (q.hp <= 0) {
         q.dying = 0.001;
         dead.push(q);
@@ -261,12 +300,29 @@ export class Horde {
       if (dx * dx + dz * dz > rr * rr) continue;
       q.hp -= dmg * (mult ? mult(q) : 1);
       q.hitFlash = 0.15;
+      if (q.hp > 0) this.knock(q, dmg);
       if (q.hp <= 0) {
         q.dying = 0.001;
         dead.push(q);
       }
     }
     return dead;
+  }
+
+  /** A hit that does not kill: it reels and is shoved back from the wall (big ones barely move). */
+  private knock(q: Zed, dmg: number) {
+    if (q.climbing) return;
+    const heavy = q.boss || q.kind === ZKind.Giant || q.kind === ZKind.Bear;
+    const push = Math.min(heavy ? 0.15 : 0.9, dmg * (heavy ? 0.01 : 0.12));
+    q.stagger = Math.max(q.stagger, heavy ? 0.12 : 0.38);
+    if (q.inside) {
+      q.x -= Math.sin(q.yaw) * push;
+      q.z -= Math.cos(q.yaw) * push;
+    } else {
+      const [nx, nz] = INWARD[q.side];
+      q.x -= nx * push;
+      q.z -= nz * push;
+    }
   }
 
   /** Damage everything inside a cone (flamethrower). */
@@ -293,7 +349,7 @@ export class Horde {
       if (q.dying || q.incoming >= q.hp) continue;
       const d = Math.hypot(q.x - x, q.z - z);
       if (d > range) continue;
-      const score = q.inside ? 1000 - d : q.z * 2 - d * 0.25 + (q.kind === ZKind.Giant ? 6 : 0);
+      const score = q.inside ? 1000 - d : -q.gap * 2 - d * 0.25 + (q.kind === ZKind.Giant ? 6 : 0);
       if (score > bestScore) {
         bestScore = score;
         best = q;
@@ -313,54 +369,118 @@ export class Horde {
     this.t += dt;
     let px = 0;
 
+    const eastX = this.eastX;
+    let insideNow = 0;
+    for (const q of this.list) if (q.inside && !q.dying) insideNow++;
+
     for (const q of this.list) {
       if (q.dying) {
         q.dying += dt;
         continue;
       }
       q.hitFlash = Math.max(0, q.hitFlash - dt);
-      let tx: number, tz: number, sp = q.speed;
-      const throughGap = br && Math.abs(q.x - br.x) < br.w + 1.5 && q.z > fz - 4;
-      if (q.inside) {
-        tx = player.pos.x;
-        tz = player.pos.z;
-        sp = q.speed * 1.55;
-      } else if (throughGap) {
-        tx = br!.x;
-        tz = fz + 3;
-      } else {
-        tx = q.tx;
-        tz = fz - 0.45;
+      if (q.rise < 1) q.rise = Math.min(1, q.rise + dt * 0.6);
+      if (q.stagger > 0) {
+        q.stagger -= dt;
+        q.moving = false;
+        continue;
       }
-      const dx = tx - q.x, dz = tz - q.z, d = Math.hypot(dx, dz);
-      // heavy, lurching steps: a surge forward on every other stride (dogs just run)
-      if (q.kind < ZKind.Dog) sp *= 0.65 + 0.7 * Math.max(0, Math.sin(q.phase * 0.5));
-      if (!q.inside) for (const s of this.slow) if (q.x > s.x0 && q.x < s.x1 && q.z > s.z0 && q.z < s.z1) sp *= 0.3;
+      const [nx, nz] = INWARD[q.side];
+      if (q.climbing > 0) {
+        // up and over the wall, dropping down on the inside
+        q.climbing += dt / 1.4;
+        q.x += nx * dt * 1.6;
+        q.z += nz * dt * 1.6;
+        q.moving = true;
+        if (q.climbing >= 1) {
+          q.climbing = 0;
+          q.inside = true;
+          q.atFence = false;
+          insideNow++;
+        }
+        continue;
+      }
+      let sp = q.speed;
+      if (q.inside) {
+        // in the fort: run you down
+        const dx = player.pos.x - q.x, dz = player.pos.z - q.z, d = Math.hypot(dx, dz);
+        sp *= 1.55;
+        q.sprint = true;
+        q.moving = d > 0.05;
+        if (q.moving) {
+          const step = Math.min(d, sp * dt);
+          q.x += (dx / d) * step;
+          q.z += (dz / d) * step;
+          q.yaw = dampAngle(q.yaw, Math.atan2(dx, dz), 6, dt);
+          q.phase += dt * sp * (q.kind >= ZKind.Dog ? 5.5 : 4.2);
+        }
+        q.x = Math.max(-8.5, Math.min(yard.maxX - 0.3, q.x));
+        q.z = Math.max(fz + 0.3, Math.min(5.4, q.z));
+        if (Math.hypot(player.pos.x - q.x, player.pos.z - q.z) < 0.75 + q.scale * 0.15) onTouch(q);
+        continue;
+      }
+      // outside: work along its own wall. u runs along the wall, w towards it; the wall is at W
+      const s = q.side;
+      let u = s === 0 ? q.x : q.z;
+      let w = s === 0 ? q.z : s === 1 ? q.x : -q.x;
+      const W = s === 0 ? fz : s === 1 ? WEST_X : -eastX;
+      const lo = s === 0 ? this.minX : -11.4, hi = s === 0 ? this.maxX : 5.4;
+      const gapOpen = s === 0 ? br : null;
+      let tu: number, tw: number;
+      if (gapOpen && Math.abs(u - gapOpen.x) < gapOpen.w + 1.5 && w > W - 4) {
+        tu = gapOpen.x;
+        tw = W + 3;
+      } else {
+        tu = q.tx;
+        tw = W - 0.45;
+      }
+      const du = tu - u, dw = tw - w, d = Math.hypot(du, dw);
+      q.gap = Math.max(0, W - w);
+      // the last few metres they break into a run at the wall; before that, heavy lurching steps
+      q.sprint = q.kind < ZKind.Dog && q.gap < 6 && q.gap > 0.9 && q.rise >= 1;
+      if (q.kind < ZKind.Dog) sp *= q.sprint ? 1.75 : 0.65 + 0.7 * Math.max(0, Math.sin(q.phase * 0.5));
+      if (q.rise < 1) sp *= 0.35;
+      for (const sl of this.slow) if (q.x > sl.x0 && q.x < sl.x1 && q.z > sl.z0 && q.z < sl.z1) sp *= 0.3;
       q.moving = d > 0.05;
-      if (d > 0.05) {
+      if (q.moving) {
         const step = Math.min(d, sp * dt);
-        q.x += (dx / d) * step;
-        q.z += (dz / d) * step;
-        q.yaw = dampAngle(q.yaw, Math.atan2(dx, dz), 5, dt);
+        u += (du / d) * step;
+        w += (dw / d) * step;
         q.phase += dt * sp * (q.kind === ZKind.Bear ? 3.2 : q.kind >= ZKind.Dog ? 5.5 : 4.2);
       } else {
         q.phase += dt * 1.5;
       }
-      if (!q.inside) {
-        const canPass = br && Math.abs(q.x - br.x) < br.w;
-        if (!canPass && q.z > fz - 0.42 * q.scale) q.z = fz - 0.42 * q.scale;
-        if (canPass && q.z > fz + 0.4) q.inside = true;
-        q.atFence = q.z > fz - 0.5 * q.scale - 0.15 && !canPass;
-        if (q.z > fz - 1.1 && !canPass) {
-          this.pressing += q.kind === ZKind.Giant ? 8 : q.kind === ZKind.Brute ? 2 : 1;
-          px += q.x;
-        }
-        q.x = Math.max(this.minX + 0.3, Math.min(this.maxX - 0.3, q.x));
-      } else {
-        q.x = Math.max(-8.5, Math.min(yard.maxX - 0.3, q.x));
-        q.z = Math.max(fz + 0.3, Math.min(5.4, q.z));
-        if (Math.hypot(player.pos.x - q.x, player.pos.z - q.z) < 0.75 + q.scale * 0.15) onTouch(q);
+      const canPass = !!gapOpen && Math.abs(u - gapOpen.x) < gapOpen.w;
+      if (!canPass && w > W - 0.42 * q.scale) w = W - 0.42 * q.scale;
+      if (canPass && w > W + 0.4) q.inside = true;
+      q.atFence = w > W - 0.5 * q.scale - 0.15 && !canPass;
+      if (s === 0 && w > W - 1.1 && !canPass) {
+        this.pressing += q.kind === ZKind.Giant ? 8 : q.kind === ZKind.Brute ? 2 : 1;
+        px += u;
       }
+      u = Math.max(lo + 0.3, Math.min(hi - 0.3, u));
+      // climbers haul themselves over a wall that is not stone
+      if (q.atFence && q.climber && this.climbable) {
+        q.climbT += dt;
+        if (q.climbT > 3.5 && insideNow < 8) {
+          q.climbing = 0.001;
+          insideNow++;
+        }
+      }
+      if (s === 0) {
+        q.x = u;
+        q.z = w;
+      } else if (s === 1) {
+        q.x = w;
+        q.z = u;
+      } else {
+        q.x = -w;
+        q.z = u;
+      }
+      // face where it is going, or the wall it is beating on
+      const wx = s === 0 ? du : s === 1 ? dw : -dw, wz = s === 0 ? dw : du;
+      const face = q.atFence || !q.moving ? Math.atan2(nx, nz) : Math.atan2(wx, wz);
+      q.yaw = dampAngle(q.yaw, face, 5, dt);
     }
     this.pressX = this.pressing ? px / Math.max(1, this.pressing) : 0;
     this.separate();
@@ -425,17 +545,24 @@ export class Horde {
       if (cr && z.kind !== ZKind.Bear) {
         // a real model: upright, its own animation does the walking, punching and falling
         const crowd = dog ? cr[2] : z.kind === ZKind.Walker ? cr[z.look] : cr[1];
-        let sc = z.scale, clip: ClipKey, u: number;
+        let sc = z.scale, clip: ClipKey, u: number, y = -(1 - z.rise) * 1.9 - (z.side === 1 && !z.inside ? wade(z.x, z.z) : 0);
         if (z.dying) {
           clip = 'death';
           u = z.dying / 0.5;
           if (z.dying > 0.5) sc *= Math.max(0.01, 1 - (z.dying - 0.5) / 0.25);
+        } else if (z.climbing > 0) {
+          clip = 'climb';
+          u = z.climbing;
+          y = Math.sin(Math.min(1, z.climbing) * Math.PI) * 1.5;
+        } else if (z.stagger > 0) {
+          clip = 'hit';
+          u = 1 - z.stagger / 0.38;
         } else if (z.atFence) {
           clip = 'attack';
           u = this.t * (dog ? 1.6 : 0.9) + z.phase * 0.17;
         } else if (z.moving) {
-          clip = dog ? 'run' : 'walk';
-          u = z.phase / (Math.PI * 2);
+          clip = dog || z.sprint ? 'run' : 'walk';
+          u = z.phase / (Math.PI * 2) * (z.sprint && !dog ? 0.6 : 1);
         } else {
           clip = 'idle';
           u = this.t * 0.4 + z.phase * 0.1;
@@ -443,7 +570,7 @@ export class Horde {
         if (z.hitFlash > 0) sc *= 1.06;
         e.set(0, z.yaw, 0);
         q.setFromEuler(e);
-        p.set(z.x, 0, z.z);
+        p.set(z.x, y, z.z);
         s.set(sc, sc, sc);
         m4.compose(p, q, s);
         // each one a slightly different shade of rot
@@ -467,7 +594,7 @@ export class Horde {
       if (z.hitFlash > 0) sc *= 1.06;
       e.set(tilt, z.yaw + (dog ? 0 : sw * 0.06), z.dying && !dog ? 0 : roll);
       q.setFromEuler(e);
-      p.set(z.x, y, z.z);
+      p.set(z.x, y - (1 - z.rise) * 2.2 - (z.side === 1 && !z.inside ? wade(z.x, z.z) : 0), z.z);
       s.set(sc, sc, sc);
       m4.compose(p, q, s);
       const flash = z.hitFlash > 0 ? 0.55 : 0;

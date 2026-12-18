@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { World, YARDS, YARD_NAMES, MINER_X, minerZ, type Section } from './world';
-import { Horde, ZKind, type Zed } from './horde';
+import { Horde, ZKind, WEST_X, type Zed } from './horde';
 import { Input } from './input';
 import { Sfx } from './audio';
 import { Hud } from './hud';
@@ -584,6 +584,9 @@ export class Game {
   dig: BuyPad;
   /** attack waves */
   wave = 0;
+  /** which walls this wave attacks: 0 north, 1 west, 2 east */
+  waveSides = [0];
+  eastTower!: Thrower;
   waveLeft = 0;
   inWave = false;
   calm = 10;
@@ -689,7 +692,11 @@ export class Game {
     const t1 = W('t1', 'catapult', -4.5), t2 = W('t2', 'catapult', 4.5), t3 = W('t3', 'catapult', 13.5), t4 = W('t4', 'ballista', 20.2);
     const t5 = W('t5', 'cannon', 29.5), t6 = W('t6', 'ballista', 36.5), t7 = W('t7', 'flamer', 45.5), t8 = W('t8', 'cannon', 52.5);
     const A = (id: string, x: number) => new Thrower(id, 'archer', V(x, -11.0), V(x, -9), s);
-    this.throwers = [t1, t2, t3, t4, t5, t6, t7, t8, A('a1', -7.6), A('a2', 0), A('a3', 11), A('a4', 23.6), A('a5', 33), A('a6', 49)];
+    // towers on the side walls, for the attacks from the pond and from the east
+    const tw = new Thrower('tw', 'archer', V(-7.9, -3.4), V(-7.9, -5.6), s);
+    const te = new Thrower('te', 'archer', V(23.9, -3.4), V(23.9, -5.6), s);
+    this.throwers = [t1, t2, t3, t4, t5, t6, t7, t8, A('a1', -7.6), A('a2', 0), A('a3', 11), A('a4', 23.6), A('a5', 33), A('a6', 49), tw, te];
+    this.eastTower = te;
     for (const t of this.throwers) {
       const at = t.type === 'archer' ? V(t.pos.x, -6.9) : V(t.pos.x + 2, -8.3);
       t.up = new BuyPad('up-' + t.id, 'UPGRADE', 1, at, s);
@@ -796,7 +803,7 @@ export class Game {
   /* ---------------------------------------------------------------- quests */
 
   private makeQuests(): Quest[] {
-    const [t1, t2, t3, t4, t5, t6, t7, t8, a1, a2, a3, a4, a5, a6] = this.throwers;
+    const [t1, t2, t3, t4, t5, t6, t7, t8, a1, a2, a3, a4, a5, a6, tw, te] = this.throwers;
     const [b1, b2, b3, b4, b5, b6, b7, b8] = this.belts;
     const [, press2, press3] = this.presses;
     const reveal = (o: Thrower | Belt | Furnace | Press) => (instant: boolean) => this.reveal(o, instant);
@@ -821,6 +828,7 @@ export class Game {
       { id: 'b1', title: 'CONVEYOR', cost: 20, at: V(-3.4, -4.2), text: 'Buy a conveyor to feed the catapult', unlock: reveal(b1) },
       miner('miner2', 1, 40, -3.3, 10.2),
       { id: 't2', title: 'CATAPULT', cost: 40, at: t2.padPos, text: 'Build a second catapult', unlock: reveal(t2) },
+      { id: 'tw', title: 'WEST TOWER', cost: 45, at: tw.padPos, text: 'Scouts saw the dead crawl out of the pond: build a west tower', unlock: reveal(tw) },
       archer('archer1', a1, 50, 'Build an archer tower: arrows, no bricks needed'),
       {
         id: 'lumber', title: 'LUMBER CAMP', cost: 60, at: V(7.9, 8.6), text: 'Buy the lumber camp: spears for the archers',
@@ -838,6 +846,7 @@ export class Game {
     ];
     const L2: Quest[] = [
       { id: 'expand', title: 'NEW YARD', cost: 150, at: V(7.3, 1.5), text: 'Open the East Yard', unlock: (i) => this.openYard(1, i) },
+      { id: 'te', title: 'EAST TOWER', cost: 120, at: te.padPos, text: 'The east is open now: build a tower on the east wall', unlock: reveal(te) },
       { id: 'furnace', title: 'FURNACE', cost: 80, at: V(16.75, 2.6), text: 'Build a furnace for fire bricks', unlock: reveal(this.furnace) },
       { id: 'bake', text: 'Carry bricks into the furnace', target: () => this.furnace.inPos, done: () => this.stats.baked > 0 },
       { id: 't3', title: 'CATAPULT', cost: 100, at: t3.padPos, text: 'Build a catapult in the new yard', unlock: reveal(t3) },
@@ -984,6 +993,14 @@ export class Game {
   private openYard(k: number, instant: boolean) {
     this.world.openYard(k);
     this.horde.maxX = YARDS[k][1] - 0.4;
+    // the east tower moves out to the new east wall
+    if (k >= 1) {
+      const t = this.eastTower, x = YARDS[k][1] - 1.1;
+      t.pos.x = t.padPos.x = x;
+      t.model.group.position.x = x;
+      t.pad.position.x = x;
+      t.up.group.position.x = x + 2;
+    }
     this.coinPads[k].active = true;
     if (!instant) {
       this.hud.showBanner(`LEVEL ${k + 1}: ${YARD_NAMES[k]}`, 'A new area joins the fort', 3);
@@ -1346,7 +1363,10 @@ export class Game {
     // lead the target a little
     const lead = t.inside ? 0.4 : 1;
     const to = V(t.x + Math.sin(t.yaw) * t.speed * dur * lead * 0.6, t.z + Math.cos(t.yaw) * t.speed * dur * lead * 0.6, 0.2);
-    to.z = Math.min(to.z, t.inside ? 9 : this.horde.fenceZ - 0.3);
+    if (t.inside) to.z = Math.min(to.z, 9);
+    else if (t.side === 0) to.z = Math.min(to.z, this.horde.fenceZ - 0.3);
+    else if (t.side === 1) to.x = Math.min(to.x, WEST_X - 0.3);
+    else to.x = Math.max(to.x, this.horde.eastX + 0.3);
     proj.position.copy(from);
     t.incoming += dmg;
     this.shots.push({ m: proj, from, to, t: 0, dur, h, k, target: t, w: th.type, th, dmg, r, spear });
@@ -1840,7 +1860,7 @@ export class Game {
     const secs = f.sections.filter((q) => f.shown.has(q.tag));
     const press = new Map<Section, number>();
     for (const z of h.list) {
-      if (z.dying || z.inside || z.z < h.fenceZ - 1.2) continue;
+      if (z.dying || z.inside || z.side !== 0 || z.z < h.fenceZ - 1.2) continue;
       const sec = secs.find((q) => z.x >= q.x0 && z.x < q.x1);
       if (sec) press.set(sec, (press.get(sec) ?? 0) + (z.kind === ZKind.Giant ? 12 : z.kind === ZKind.Brute ? 3 : z.kind === ZKind.Bear ? 4 : z.kind === ZKind.Wolf ? 1.2 : z.kind === ZKind.Dog ? 0.8 : 1.3 * z.scale));
     }
@@ -1924,11 +1944,13 @@ export class Game {
   private updateHorde(dt: number) {
     const h = this.horde;
     if (this.running) this.updateWaves(dt);
+    h.eastX = this.yardMaxX() + 0.45;
+    h.climbable = this.world.fence.level < 3;
     h.update(dt, { pos: this.pos }, { maxX: this.yardMaxX() }, (z) => this.hitPlayer(z));
     // spikes stab anything leaning on the fence
     if (this.spikeDps > 0) {
       for (const z of h.list) {
-        if (z.dying || !z.atFence) continue;
+        if (z.dying || !z.atFence || z.side !== 0) continue;
         z.hp -= this.spikeDps * dt;
         if (z.hp <= 0) {
           z.dying = 0.001;
@@ -1964,7 +1986,9 @@ export class Game {
           for (let k = 0; k < 2 && lead; k++) {
             const m = this.spawnFoe(ZKind.Wolf);
             if (m) {
-              m.x = clamp(lead.x + rand(-1.2, 1.2), h.minX + 0.5, h.maxX - 0.5);
+              m.side = lead.side;
+              m.rise = lead.rise;
+              m.x = lead.side ? lead.x + rand(-1, 1) : clamp(lead.x + rand(-1.2, 1.2), h.minX + 0.5, h.maxX - 0.5);
               m.z = lead.z + rand(-1, 1);
               m.tx = lead.tx + rand(-1, 1);
             }
@@ -1984,6 +2008,9 @@ export class Game {
   private startWave() {
     this.wave++;
     this.inWave = true;
+    this.waveSides = [0];
+    if (this.doneIds.has('tw')) this.waveSides.push(1);
+    if (this.doneIds.has('te')) this.waveSides.push(2);
     this.waveT = 0;
     const lvl = this.quest.boss;
     if (lvl) {
@@ -2007,14 +2034,21 @@ export class Game {
       const bears = this.wave >= 4 ? Math.min(10, Math.floor((this.wave - 2) / 2)) : 0;
       for (let i = 0; i < bears; i++) this.spawnFoe(ZKind.Bear);
       this.waveSize += boss + bears;
-      this.hud.showBanner(`WAVE ${this.wave}`, 'Here they come!', 2);
+      this.hud.showBanner(`WAVE ${this.wave}`, `From ${this.sideNames()}!`, 2.4);
     }
     this.sfx.alarm();
   }
 
   /** One member of a wave: every wave they are a little tougher and faster. */
+  /** Which wall the next zombie goes for: the north always, the flanks once their towers stand. */
+  private pickSide() {
+    const s = this.waveSides;
+    if (s.length === 1 || Math.random() < 0.5) return 0;
+    return s[1 + Math.floor(Math.random() * (s.length - 1))];
+  }
+
   private spawnFoe(kind: ZKind) {
-    const z = this.horde.spawn(kind, true);
+    const z = this.horde.spawn(kind, true, false, this.pickSide());
     if (!z) return null;
     const w = Math.max(0, this.wave - 1);
     z.hp = z.maxHp = Math.ceil(z.hp * (1 + w * 0.1));
@@ -2029,6 +2063,11 @@ export class Game {
     z.boss = true;
     z.hp = z.maxHp = hp;
     if (announce) this.bossZ = z;
+  }
+
+  private sideNames() {
+    const n = this.waveSides.map((k) => ['the north', 'the pond', 'the east'][k]);
+    return n.length === 1 ? n[0] : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1];
   }
 
   private endWave() {
@@ -2190,7 +2229,7 @@ export class Game {
     if (q.id === 'end') h.setWave('ALL WAVES BEATEN', '', null, false);
     else if (this.inWave) {
       const left = this.horde.list.filter((z) => z.surge && !z.dying).length + this.waveLeft;
-      h.setWave(q.boss && this.bossLive ? `LEVEL ${q.boss} HORDE` : `WAVE ${this.wave}`, `${left} zombies left`, clamp(1 - left / Math.max(1, this.waveSize), 0, 1), false);
+      h.setWave(q.boss && this.bossLive ? `LEVEL ${q.boss} HORDE` : `WAVE ${this.wave}`, `${left} left · ${this.waveSides.map((k) => ['north', 'west', 'east'][k]).join(' · ')}`, clamp(1 - left / Math.max(1, this.waveSize), 0, 1), false);
     } else {
       const sec = Math.ceil(this.calm);
       h.setWave(`WAVE ${this.wave + 1} IN ${sec}`, q.boss ? 'The level horde is next!' : 'Get the weapons loaded', 1 - this.calm / 30, sec <= 5);
