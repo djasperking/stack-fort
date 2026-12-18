@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { World, YARDS, YARD_NAMES, MINER_X, minerZ, type Section } from './world';
+import { World, YARDS, YARD_NAMES, MINER_X, minerZ, buildGatehouse, type Section } from './world';
+import { CHAPTERS, NAMES } from './story';
 import { Horde, ZKind, WEST_X, type Zed } from './horde';
 import { Input } from './input';
 import { Sfx } from './audio';
@@ -546,6 +547,15 @@ export class Game {
   /** player account and cloud saves (does nothing when no project is configured or nobody is signed in) */
   cloud = new Cloud();
   fx: Fx;
+  /** survivors brought in: they live in the yard and earn coins */
+  villagers = 0;
+  private folk: { rig: Rig; pos: THREE.Vector3; to: THREE.Vector3; st: { walk: number; amt?: number }; wait: number; yaw: number }[] = [];
+  /** a survivor out by the quarry, waiting to be fetched, then following you in */
+  private survivor: { rig: Rig; pos: THREE.Vector3; name: string; follow: boolean; st: { walk: number; amt?: number }; yaw: number; beacon: THREE.Mesh } | null = null;
+  private rescues = 0;
+  private folkPay = 0;
+  private scoutPost: THREE.Group | null = null;
+  private scoutSaid = false;
   /** picture effects: smoke, fire, blood, rain */
   vfx: Vfx;
   private water: ReturnType<typeof waterMaterial>;
@@ -871,6 +881,7 @@ export class Game {
     const L2: Quest[] = [
       { id: 'expand', title: 'NEW YARD', cost: 150, at: V(7.3, 1.5), text: 'Open the East Yard', unlock: (i) => this.openYard(1, i) },
       { id: 'te', title: 'EAST TOWER', cost: 120, at: te.padPos, text: 'The east is open now: build a tower on the east wall', unlock: reveal(te) },
+      { id: 'scout', title: 'SCOUT POST', cost: 100, at: V(5.6, 3.6), text: 'Build a scout post: see what is coming, spot survivors', unlock: (i) => this.buildScout(i) },
       { id: 'furnace', title: 'FURNACE', cost: 80, at: V(16.75, 2.6), text: 'Build a furnace for fire bricks', unlock: reveal(this.furnace) },
       { id: 'bake', text: 'Carry bricks into the furnace', target: () => this.furnace.inPos, done: () => this.stats.baked > 0 },
       { id: 't3', title: 'CATAPULT', cost: 100, at: t3.padPos, text: 'Build a catapult in the new yard', unlock: reveal(t3) },
@@ -914,6 +925,7 @@ export class Game {
       { id: 'helper3', title: 'HIRE HELPER', cost: 200, at: V(32.2, 3.8), text: 'Hire a helper for the Stone Yard', unlock: (i) => this.hire(2, i) },
       archer('archer5', a5, 220),
       { id: 'wood3', title: 'STONE WALL', cost: 320, at: V(34.5, 1.0), text: 'Rebuild the fence in stone', unlock: (i) => this.upgradeWood(3, i) },
+      { id: 'gatehouse', title: 'GATEHOUSE', cost: 280, at: V(2.6, 4.4), text: 'Build a stone gatehouse: villagers earn half as much again', unlock: (i) => this.buildGate(i) },
       { id: 'tar3', title: 'TAR PIT', cost: 200, at: V(38.6, -5.0), text: 'Tar pit in front of the Stone Yard', unlock: (i) => this.pourTar(2, i) },
       {
         id: 'power', title: 'HEAVY AMMO', cost: 300, at: V(31.8, 0.4), text: 'Every weapon hits 50% harder',
@@ -935,6 +947,7 @@ export class Game {
       { id: 'b8', title: 'CONVEYOR', cost: 240, at: V(49, -4.2), text: 'Conveyor to the cannon', unlock: reveal(b8) },
       archer('archer6', a6, 280),
       { id: 'spikes2', title: 'STEEL SPIKES', cost: 380, at: V(54.6, -5.2), text: 'Steel spikes: deadlier stakes', unlock: (i) => this.setSpikes(2, i) },
+      { id: 'towers', title: 'CASTLE TOWERS', cost: 420, at: V(51.6, 1.0), text: 'Stone towers on the wall corners: the wall holds a quarter more', unlock: (i) => this.buildTowers(i) },
       {
         id: 'reload', title: 'FAST RELOAD', cost: 420, at: V(47.8, 0.4), text: 'Every weapon fires faster',
         unlock: (i) => {
@@ -948,6 +961,7 @@ export class Game {
         id: 'end', text: 'You won! The fort is safe',
         start: () => {
           this.hud.showBanner('YOU WON!', 'All four levels held. The horde is beaten', 5);
+          setTimeout(() => this.tellChapter(4), 4500);
           this.sfx.build();
           for (let i = 0; i < 6; i++) this.fx.emit(this.pos.clone().setY(1.5), [0xffd34a, 0x5bbcf0, 0xff7417][i % 3], 20, 6, 1.2, 1.3, -10, 8);
         },
@@ -1057,6 +1071,7 @@ export class Game {
     this.bossCleared = false;
     if (instant || lvl >= 4) return;
     this.hud.showBanner(`LEVEL ${lvl} COMPLETE!`, `Next: ${YARD_NAMES[lvl]}`, 3.4);
+    setTimeout(() => this.tellChapter(lvl), 3600);
     for (let i = 0; i < 5; i++) this.fx.emit(this.pos.clone().setY(1.5), [0xffd34a, 0x5bbcf0, 0x59d36b][i % 3], 18, 6, 1.2, 1.3, -10, 8);
   }
 
@@ -1547,6 +1562,8 @@ export class Game {
     for (const pr of this.presses) if (pr.active) solids.push([pr.pos, 1.45]);
     if (this.furnace.active) solids.push([this.furnace.pos, 1.5]);
     if (this.lumberOn) solids.push([this.world.lumber.position, 1.5]);
+    if (this.scoutPost) solids.push([this.scoutPost.position, 1.0]);
+    if (this.world.gatehouse) for (const t of GATE_TOWERS) solids.push([t, 1.5]);
     for (const t of this.throwers) if (t.active) solids.push([t.pos, t.type === 'archer' ? 0.85 : 1.1]);
     for (const [c, r] of solids) {
       const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz);
@@ -1577,6 +1594,222 @@ export class Game {
   }
 
   /* ---------------------------------------------------------------- helpers */
+
+  /* ---------------------------------------------------------------- castle, scouts and people */
+
+  private tellChapter(i: number) {
+    const c = CHAPTERS[i];
+    if (c) this.hud.showStory(c.tag, c.title, c.text);
+  }
+
+  /** A tall lookout of poles with a thatched roof and a flag, in the first yard. */
+  private buildScout(instant: boolean) {
+    if (this.scoutPost) return;
+    const g = new THREE.Group();
+    const wood = mat(0x7a4f2c, 0.85), dark = mat(0x5a3a22, 0.9);
+    for (const [x, z] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4.2, 8), dark);
+      p.position.set(x * 0.85, 2.1, z * 0.85);
+      p.rotation.set(z * 0.05, 0, -x * 0.05);
+      p.castShadow = true;
+      g.add(p);
+    }
+    for (const y of [1.2, 2.4]) {
+      for (const [x, z, ry] of [[0, -0.52, 0], [0, 0.52, 0], [-0.52, 0, Math.PI / 2], [0.52, 0, Math.PI / 2]] as const) {
+        const b = new THREE.Mesh(rbox(1.1, 0.08, 0.08, 0.02), wood);
+        b.position.set(x, y, z);
+        b.rotation.y = ry;
+        g.add(b);
+      }
+    }
+    const deck = new THREE.Mesh(rbox(1.5, 0.12, 1.5, 0.03), wood);
+    deck.position.y = 3.5;
+    deck.castShadow = true;
+    g.add(deck);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.25, 0.9, 4), mat(0xb59a5a, 0.95));
+    roof.position.y = 4.65;
+    roof.rotation.y = Math.PI / 4;
+    roof.castShadow = true;
+    g.add(roof);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.4, 6), dark);
+    pole.position.y = 5.6;
+    g.add(pole);
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.42), new THREE.MeshStandardMaterial({ color: 0xd9452e, roughness: 0.8, side: THREE.DoubleSide }));
+    flag.position.set(0.36, 6.05, 0);
+    flag.name = 'flag';
+    g.add(flag);
+    // the lookout, watching the valley
+    const rig = buildWorker(HELPER);
+    rig.root.position.y = 3.56;
+    rig.root.rotation.y = Math.PI;
+    g.add(rig.root);
+    g.userData.rig = rig;
+    g.userData.walk = 0;
+    g.position.set(7.2, 0, 4.4);
+    this.scene.add(g);
+    this.scoutPost = g;
+    if (!instant) {
+      this.popIn(g);
+      this.hud.showBanner('SCOUT POST BUILT!', 'The scout reports each wave and spots survivors', 3);
+    }
+  }
+
+  private buildGate(instant: boolean) {
+    const g = buildGatehouse(this.world, this.scene);
+    if (g && !instant) {
+      this.popIn(g);
+      this.shake = 0.3;
+      this.vfx.dust(V(0, 6, 0.4), 12, 1.6);
+      this.hud.showBanner('GATEHOUSE BUILT!', 'Villagers feel safe: they earn half as much again', 3);
+    }
+  }
+
+  private buildTowers(instant: boolean) {
+    this.world.fence.setTowers(true);
+    if (!instant) {
+      this.shake = 0.3;
+      this.hud.showBanner('CASTLE TOWERS!', 'Every stretch of wall holds a quarter more', 3);
+    }
+  }
+
+  /** What the next wave holds, as the scout sees it. */
+  private scoutReport() {
+    this.scoutSaid = true;
+    const sides = [0];
+    if (this.doneIds.has('tw')) sides.push(1);
+    if (this.doneIds.has('te')) sides.push(2);
+    const names = sides.map((k) => ['the north', 'the pond', 'the east'][k]);
+    const from = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+    const w = this.wave + 1, lvl = this.quest.boss;
+    const n = lvl ? [70, 140, 200, 270][lvl - 1] : Math.min(220, 18 + w * 7 + (this.world.open - 1) * 22) + (w >= 4 ? Math.min(10, Math.floor((w - 2) / 2)) : 0);
+    const extra = lvl ? ', the whole horde of this valley' : w >= 10 ? ', with a giant leading them' : w >= 4 ? ', bears among them' : '';
+    const storm = w >= 3 && w % 3 === 0 ? ' A storm is coming with them.' : '';
+    this.hud.showBanner('SCOUT REPORT', `About ${n} dead from ${from}${extra}.${storm}`, 4.5);
+  }
+
+  /** A survivor turns up out by the quarry. Walk to them and they follow you in through the gate. */
+  private spawnSurvivor() {
+    if (this.survivor || this.inWave) return;
+    const spots = [V(-8.6, 11.6), V(8.6, 11.8), V(-8.5, 7.4), V(8.6, 7.3)];
+    const pos = spots[this.rescues % spots.length].clone();
+    const rig = buildWorker(HELPER);
+    this.tint(rig, this.rescues);
+    rig.root.position.copy(pos);
+    this.scene.add(rig.root);
+    // a pale shaft of light so they can be found
+    const beacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.5, 0.7, 9, 16, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+    );
+    beacon.position.set(pos.x, 4.5, pos.z);
+    this.scene.add(beacon);
+    const name = NAMES[this.rescues % NAMES.length];
+    this.rescues++;
+    this.survivor = { rig, pos, name, follow: false, st: { walk: 0 }, yaw: 0, beacon };
+    this.hud.showBanner('SURVIVOR SPOTTED!', `The scout sees ${name} hiding by the quarry. Go out the south gate and bring them in`, 4.5);
+  }
+
+  /** Each person a slightly different shade, so the builder model does not look like one man many times over. */
+  private tint(rig: Rig, i: number) {
+    const shades = [0xffffff, 0xe6ecff, 0xfff0dc, 0xe8ffe8, 0xffe6e6, 0xf0e6ff];
+    rig.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.material = (m.material as THREE.MeshStandardMaterial).clone();
+      (m.material as THREE.MeshStandardMaterial).color.setHex(shades[i % shades.length]);
+    });
+  }
+
+  private addVillager(at: THREE.Vector3, rig?: Rig) {
+    this.villagers++;
+    // only a few walk about; the rest are busy indoors
+    if (this.folk.length >= 8) {
+      if (rig) this.scene.remove(rig.root);
+      return;
+    }
+    if (!rig) {
+      rig = buildWorker(HELPER);
+      this.tint(rig, this.villagers);
+      this.scene.add(rig.root);
+    }
+    this.folk.push({ rig, pos: at.clone(), to: at.clone(), st: { walk: 0 }, wait: rand(0, 3), yaw: 0 });
+  }
+
+  private updatePeople(dt: number) {
+    // the scout's flag flaps; the lookout stands watch
+    if (this.scoutPost) {
+      const flag = this.scoutPost.getObjectByName('flag');
+      if (flag) flag.rotation.y = Math.sin(this.time * 3) * 0.35;
+      const r = this.scoutPost.userData.rig as Rig;
+      animateRig(r, this.scoutPost.userData as { walk: number }, 0, 2, false, dt);
+    }
+    // villagers earn coins
+    if (this.villagers > 0) {
+      this.folkPay += dt;
+      if (this.folkPay >= 10) {
+        this.folkPay -= 10;
+        this.wallet += this.villagers * 2 * (this.world.gatehouse ? 1.5 : 1);
+      }
+    }
+    // they wander about the open yards
+    for (const f of this.folk) {
+      const d = tmp4.subVectors(f.to, f.pos).setY(0);
+      const len = d.length();
+      let sp = 0;
+      if (len > 0.2) {
+        sp = 1.3;
+        d.multiplyScalar(Math.min(1, (sp * dt) / len));
+        f.pos.add(d);
+        f.yaw = dampAngle(f.yaw, Math.atan2(d.x, d.z), 8, dt);
+        this.collide(f.pos);
+      } else if ((f.wait -= dt) <= 0) {
+        f.wait = rand(2, 7);
+        f.to.set(rand(-7, this.yardMaxX() - 1), 0, rand(-7.5, 4.5));
+      }
+      animateRig(f.rig, f.st, sp, 2, false, dt);
+      f.rig.root.position.copy(f.pos);
+      f.rig.root.rotation.y = f.yaw;
+    }
+    const sv = this.survivor;
+    if (!sv) return;
+    (sv.beacon.material as THREE.MeshBasicMaterial).opacity = sv.follow ? 0 : 0.16 + Math.sin(this.time * 3) * 0.06;
+    let sp = 0;
+    if (!sv.follow) {
+      if (this.pos.distanceTo(sv.pos) < 2.2) {
+        sv.follow = true;
+        this.hud.showBanner(`${sv.name.toUpperCase()} IS WITH YOU`, 'Lead them in through the south gate', 2.6);
+      }
+    } else {
+      // keep a step behind you; outside, head for the gate before turning in
+      const want = tmp4.copy(this.pos);
+      if (sv.pos.z > 6 && this.pos.z < 6.4) want.set(0, 0, Math.abs(sv.pos.x) > 0.8 ? 7.4 : 4.5);
+      const d = want.sub(sv.pos).setY(0);
+      const len = d.length();
+      if (len > 1.3) {
+        sp = Math.min(6.2, 2 + len * 1.6);
+        d.multiplyScalar(Math.min(1, (sp * dt) / len));
+        sv.pos.add(d);
+        sv.yaw = dampAngle(sv.yaw, Math.atan2(d.x, d.z), 10, dt);
+        this.collide(sv.pos);
+      }
+      if (sv.pos.z < 4.8) {
+        // safe inside: they join the fort
+        const reward = 25 + 15 * this.world.open;
+        this.wallet += reward;
+        this.scene.remove(sv.beacon);
+        this.addVillager(sv.pos, sv.rig);
+        this.survivor = null;
+        this.sfx.build();
+        this.vfx.sparks(sv.pos.clone().setY(1.5), 14, 3, 0xffd34a);
+        this.hud.showBanner('SURVIVOR RESCUED!', `${sv.name} joins the fort (+${reward} coins). Villagers earn coins for you`, 3.2);
+        this.save();
+        return;
+      }
+    }
+    animateRig(sv.rig, sv.st, sp, 6, false, dt);
+    sv.rig.root.position.copy(sv.pos);
+    sv.rig.root.rotation.y = sv.yaw;
+  }
 
   private hire(i: number, instant: boolean) {
     const h = this.helpers[i];
@@ -1996,6 +2229,7 @@ export class Game {
     if (!this.inWave) {
       if (this.quest.id === 'end') return;
       this.calm -= dt;
+      if (this.scoutPost && !this.scoutSaid && this.calm < 21 && this.calm > 4) this.scoutReport();
       if (this.calm <= 0) this.startWave();
       return;
     }
@@ -2133,6 +2367,8 @@ export class Game {
       return;
     }
     this.hud.showBanner(`WAVE ${this.wave} BEATEN!`, `Next wave in ${this.calm} seconds`, 2.4);
+    this.scoutSaid = false;
+    if (this.scoutPost && this.wave % 2 === 0 && !this.survivor) setTimeout(() => this.spawnSurvivor(), 3200);
   }
 
   /* ---------------------------------------------------------------- frame */
@@ -2150,6 +2386,7 @@ export class Game {
     this.beltTex.offset.y -= dt * 5.2 * 1.4;
     for (const t of this.throwers) if (t.active) t.update(dt, this);
     this.updateHelpers(dt);
+    this.updatePeople(dt);
     this.updateMiners(dt);
     this.updateLumber(dt);
     this.updateUpPads();
@@ -2238,6 +2475,8 @@ export class Game {
   private goal(): THREE.Vector3 | null {
     if (this.repair.group.visible) return this.repair.pos;
     if (this.dig.group.visible && this.reserve <= 0) return this.dig.pos;
+    const sv = this.survivor;
+    if (sv && !this.inWave) return sv.follow ? (sv.pos.z > 5.6 ? tmp4.set(0, 0, 3) : null) : sv.pos;
     const q = this.quest;
     if (q.cost && q.pad) return q.pad.pos;
     return q.target?.() ?? null;
@@ -2296,7 +2535,7 @@ export class Game {
       }
     }
     h.setStone(this.stone, this.quarryOn ? this.reserve : null);
-    h.setStock(this.iron, this.spears);
+    h.setStock(this.iron, this.spears, this.villagers);
     const b = this.bossZ;
     if (b && (b.dying || !this.horde.list.includes(b))) this.bossZ = null;
     h.setBoss(this.bossZ ? this.bossZ.hp / this.bossZ.maxHp : null);
@@ -2350,7 +2589,10 @@ export class Game {
     this.running = true;
     this.sfx.unlock();
     this.camTarget.set(this.pos.x, 0, this.pos.z);
-    if (this.qi === 0) this.hud.showBanner('HOLD THE FORT', 'Feed the catapults, stop the horde', 2.8);
+    if (this.qi === 0) {
+      this.hud.showBanner('HOLD THE FORT', 'Feed the catapults, stop the horde', 2.8);
+      setTimeout(() => this.tellChapter(0), 3000);
+    }
     this.refreshPads();
   }
 
@@ -2360,7 +2602,7 @@ export class Game {
     const data = {
       v: 2, t: Date.now(), done: [...this.doneIds], wallet: Math.floor(this.wallet), kills: this.stats.kills,
       stone: this.stone, reserve: this.reserve, dig: this.digTier, wave: this.wave,
-      iron: this.iron, wood: this.wood, spears: this.spears, lv: this.throwers.map((t) => t.lvl),
+      iron: this.iron, wood: this.wood, spears: this.spears, lv: this.throwers.map((t) => t.lvl), folk: this.villagers,
     };
     Game.writeLocal(data);
     this.cloud.queue(data);
@@ -2384,7 +2626,7 @@ export class Game {
   }
 
   private load() {
-    let s: { v: number; qi?: number; done?: string[]; wallet: number; kills: number; stone?: number; reserve?: number; dig?: number; wave?: number; iron?: number; wood?: number; spears?: number; lv?: number[] } | null = null;
+    let s: { v: number; qi?: number; done?: string[]; wallet: number; kills: number; stone?: number; reserve?: number; dig?: number; wave?: number; iron?: number; wood?: number; spears?: number; lv?: number[]; folk?: number } | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
     } catch {
@@ -2396,6 +2638,8 @@ export class Game {
     const done = new Set(s.v === 1 ? OLD.slice(0, s.qi ?? 0) : s.v === 2 ? (s.done ?? []) : []);
     // saves from before levels: anyone already in the East Yard has beaten level 1
     if (done.has('expand')) done.add('boss1');
+    // buildings added later to a level already beaten come free, so nobody is sent back a level
+    for (const [id, after] of [['scout', 'boss'], ['gatehouse', 'boss3'], ['towers', 'boss4']]) if (done.has(after)) done.add(id);
     for (const q of this.quests) if (done.has(q.id)) this.completeQuest(true, q);
     if (done.has('load')) this.stats.delivered = 1;
     if (done.has('cash')) this.stats.collected = 1;
@@ -2410,6 +2654,7 @@ export class Game {
     this.iron = s.iron ?? 0;
     this.wood = s.wood ?? 0;
     this.spears = s.spears ?? 0;
+    for (let i = 0; i < (s.folk ?? 0); i++) this.addVillager(V(rand(-6, 6), rand(-6, 3)));
     (s.lv ?? []).forEach((n, i) => {
       const t = this.throwers[i];
       while (t && t.lvl < Math.min(5, n)) this.upgradeWeapon(t, true);
@@ -2446,6 +2691,8 @@ export class Game {
 
 const tmp2 = new THREE.Vector3();
 const tmp3 = new THREE.Vector3();
+const tmp4 = new THREE.Vector3();
+const GATE_TOWERS = [new THREE.Vector3(-2.65, 0, 6), new THREE.Vector3(2.65, 0, 6)];
 
 /* ================================================================== particles */
 

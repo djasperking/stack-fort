@@ -36,6 +36,8 @@ export class Hud {
   private shown = -1;
   private qKey = '';
   private bannerT = 0;
+  private story = $('story');
+  private storyT = 0;
 
   setCoins(n: number) {
     const v = Math.floor(n);
@@ -90,11 +92,11 @@ export class Hud {
     this.upBtn.classList.toggle('short', !ok);
   }
 
-  setStock(iron: number, spears: number) {
-    const key = `${iron}|${spears}`;
+  setStock(iron: number, spears: number, villagers = 0) {
+    const key = `${iron}|${spears}|${villagers}`;
     if (key === this.stockKey) return;
     this.stockKey = key;
-    this.stockN.textContent = `iron ${iron} \u00b7 spears ${spears}`;
+    this.stockN.textContent = `iron ${iron} \u00b7 spears ${spears}` + (villagers ? ` \u00b7 villagers ${villagers}` : '');
   }
 
   setLevel(text: string) {
@@ -128,6 +130,20 @@ export class Hud {
     }
   }
 
+  /** A story card at the bottom of the screen; it goes after a while or when tapped. */
+  showStory(tag: string, title: string, text: string) {
+    this.story.querySelector('small')!.textContent = tag;
+    this.story.querySelector('h3')!.textContent = title;
+    this.story.querySelector('p')!.textContent = text;
+    this.story.classList.add('on');
+    this.storyT = 9 + text.length / 22;
+    this.story.querySelector('button')!.onclick = () => this.hideStory();
+  }
+  hideStory() {
+    this.story.classList.remove('on');
+    this.storyT = 0;
+  }
+
   showBanner(title: string, sub = '', secs = 2.6) {
     this.banner.querySelector('h2')!.textContent = title;
     this.banner.querySelector('p')!.textContent = sub;
@@ -138,6 +154,10 @@ export class Hud {
   }
 
   tick(dt: number) {
+    if (this.storyT > 0) {
+      this.storyT -= dt;
+      if (this.storyT <= 0) this.hideStory();
+    }
     if (this.bannerT > 0) {
       this.bannerT -= dt;
       if (this.bannerT <= 0) this.banner.classList.remove('on');

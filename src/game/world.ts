@@ -68,6 +68,9 @@ export class Fence {
   /** the stone wall (fence level 3): one castle wall piece per front section, from the Poly Haven fort kit */
   private stones: { sec: Section; g: THREE.Object3D; mats: THREE.MeshStandardMaterial[]; base: THREE.Color[] }[] = [];
   private stoneGroup: THREE.Group | null = null;
+  /** round stone towers on the front corners (the CASTLE TOWERS upgrade) */
+  private towers: { x: number; g: THREE.Object3D }[] = [];
+  towersOn = false;
 
   constructor(scene: THREE.Scene) {
     const r = seeded(7);
@@ -126,7 +129,26 @@ export class Fence {
     this.spikes.castShadow = true;
     scene.add(this.spikes);
     this.buildStones(scene);
+    this.buildTowers(scene);
     this.refresh();
+  }
+
+  private buildTowers(scene: THREE.Scene) {
+    const src = props.fort?.get('tower_round');
+    if (!src) return;
+    // at the yard corners, nudged clear of the archer towers beside them
+    for (const x of [-9.5, 9, 25.6, 41, 57.5]) {
+      const g = towerAt(src, 0.17, x, -12.2, 0.225);
+      g.visible = false;
+      scene.add(g);
+      this.towers.push({ x, g });
+    }
+  }
+
+  /** the towers make every stretch of wall a quarter stronger */
+  setTowers(on: boolean) {
+    this.towersOn = on;
+    this.setLevel(this.level);
   }
 
   private buildStones(scene: THREE.Scene) {
@@ -161,7 +183,7 @@ export class Fence {
 
   setLevel(level: number) {
     this.level = level;
-    const max = [100, 180, 300, 480][level];
+    const max = [100, 180, 300, 480][level] * (this.towersOn ? 1.25 : 1);
     for (const s of this.sections) {
       const k = s.hp / s.max;
       s.max = max;
@@ -178,6 +200,11 @@ export class Fence {
     const walls = stone && !!this.stoneGroup;
     setSurface(this.mesh.material as THREE.Material, stone && !walls ? 'stone' : 'bark');
     if (this.stoneGroup) this.stoneGroup.visible = walls;
+    for (const t of this.towers) {
+      // a tower stands where an open yard's front wall ends
+      const near = YARDS.some(([a, b], k) => this.shown.has(`front${k}`) && t.x >= a - 1 && t.x <= b + 1);
+      t.g.visible = this.towersOn && near;
+    }
     if (walls)
       for (const st of this.stones) {
         const s = st.sec;
@@ -360,6 +387,16 @@ export class World {
   yards: THREE.Mesh[] = [];
   /** how many yards are open */
   open = 1;
+  /** the wooden south gate (posts and beam), replaced by the stone gatehouse */
+  private oldGate: THREE.Object3D[] = [];
+  private gateSign!: THREE.Mesh;
+  gatehouse: THREE.Group | null = null;
+  setGatehouse(g: THREE.Group) {
+    this.gatehouse = g;
+    for (const o of this.oldGate) o.visible = false;
+    this.gateSign.position.y = 3.95;
+    this.gateSign.rotation.x = -0.2;
+  }
   /** trees and rocks standing where each later yard goes; cleared when it opens */
   lockedTrees: THREE.InstancedMesh[][] = [[], [], [], []];
   lockedRocks: (THREE.InstancedMesh | null)[] = [null, null, null, null];
@@ -475,8 +512,8 @@ export class World {
     groundPlane(scene, 'gravel', 15, 7.5, 0, 17.6, 0.016, 0xc9c1b4);
     // gate: two posts, a beam and a sign
     const wood = mat(0x7a4f2c, 0.85);
-    for (const x of [-1.9, 1.9]) part(rbox(0.32, 2.9, 0.32, 0.05), wood, x, 1.45, 6, scene);
-    part(rbox(4.3, 0.3, 0.3, 0.05), wood, 0, 2.8, 6, scene);
+    for (const x of [-1.9, 1.9]) this.oldGate.push(part(rbox(0.32, 2.9, 0.32, 0.05), wood, x, 1.45, 6, scene));
+    this.oldGate.push(part(rbox(4.3, 0.3, 0.3, 0.05), wood, 0, 2.8, 6, scene));
     const gateTex = canvasTex(256, 64, (c) => {
       c.fillStyle = '#5a3a1e';
       c.fillRect(0, 0, 256, 64);
@@ -490,6 +527,7 @@ export class World {
     gs.position.set(0, 2.8, 6.17);
     gs.rotation.x = -0.35;
     scene.add(gs);
+    this.gateSign = gs;
     // rock mound: the reserve, shrinking as it is mined
     const geo = new THREE.DodecahedronGeometry(0.9, 0);
     const rockMat = new THREE.MeshStandardMaterial({ color: 0xa39a8c, roughness: 0.9, flatShading: true });
@@ -751,4 +789,51 @@ export class World {
       b.m.scale.set(k + 0.01, k * 0.8 + 0.01, k + 0.01);
     }
   }
+}
+
+/** A round stone tower from the fort kit, scaled by k, standing at (x, z). */
+function towerAt(src: THREE.Object3D, k: number, x: number, z: number, ky = k) {
+  const g = src.clone(true);
+  g.quaternion.identity();
+  g.scale.set(k, ky, k);
+  g.position.set(x, 0, z);
+  g.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
+  });
+  return g;
+}
+
+/** The stone gatehouse at the south gate: the castle gate between two squat round towers. */
+export function buildGatehouse(world: World, scene: THREE.Scene) {
+  if (world.gatehouse || !props.gate) return;
+  const g = new THREE.Group();
+  const gate = props.gate.clone(true);
+  gate.scale.setScalar(1.2);
+  // both doors swing out toward the quarry
+  gate.traverse((o) => {
+    if (o.name === 'left') o.rotation.y = -1.35;
+    if (o.name === 'right') o.rotation.y = 1.35;
+  });
+  g.add(gate);
+  const tower = props.fort?.get('tower_round');
+  if (tower) for (const s of [-1, 1]) g.add(towerAt(tower, 0.18, s * 2.65, 0, 0.33));
+  // a stone battlement across the top of the gate, between the towers
+  const wall = props.fort?.get('wall_thin_straight_01');
+  if (wall) {
+    const box = new THREE.Box3().setFromObject(wall);
+    const size = box.getSize(new THREE.Vector3());
+    const w = wall.clone(true);
+    w.position.set(-1.3, 3.35, 0.3);
+    w.quaternion.identity();
+    w.rotation.y = Math.PI / 2;
+    w.scale.set(0.6 / size.x, 0.95 / size.y, 2.6 / size.z);
+    w.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
+    });
+    g.add(w);
+  }
+  g.position.set(0, 0, 6);
+  scene.add(g);
+  world.setGatehouse(g);
+  return g;
 }
