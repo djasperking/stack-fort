@@ -1082,8 +1082,19 @@ export class Game {
 
   /** A boss quest: the next wave is the level's big horde, and it comes soon. */
   private startBoss(lvl: number) {
+    const at = BOSS_WAVE[lvl - 1];
+    if (this.wave + 1 < at) {
+      this.hud.showBanner(`HOLD OUT UNTIL WAVE ${at}`, `Then the ${lvl === 4 ? 'giant horde' : `level ${lvl} horde`} comes. Build up while you can`, 3.4);
+      return;
+    }
     if (!this.inWave) this.calm = Math.min(this.calm, 8);
     this.hud.showBanner(lvl === 4 ? 'THE GIANT HORDE IS COMING' : `LEVEL ${lvl} HORDE IS COMING`, 'Load every weapon', 3);
+  }
+
+  /** The level's big horde, if the next wave is it: each level needs enough waves held first. */
+  private hordeDue(next = this.wave) {
+    const lvl = this.quest.boss;
+    return lvl && next >= BOSS_WAVE[lvl - 1] ? lvl : 0;
   }
 
   private openQuarry(instant: boolean) {
@@ -1680,8 +1691,8 @@ export class Game {
     if (this.doneIds.has('te')) sides.push(2);
     const names = sides.map((k) => ['the north', 'the pond', 'the east'][k]);
     const from = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
-    const w = this.wave + 1, lvl = this.quest.boss;
-    const n = lvl ? [70, 140, 200, 270][lvl - 1] : Math.min(220, 18 + w * 7 + (this.world.open - 1) * 22) + (w >= 4 ? Math.min(10, Math.floor((w - 2) / 2)) : 0);
+    const w = this.wave + 1, lvl = this.hordeDue(w);
+    const n = lvl ? [90, 175, 245, 330][lvl - 1] : Math.min(260, 20 + w * 8 + (this.world.open - 1) * 20) + (w >= 4 ? Math.min(10, Math.floor((w - 2) / 2)) : 0);
     const extra = lvl ? ', the whole horde of this valley' : w >= 10 ? ', with a giant leading them' : w >= 4 ? ', bears among them' : '';
     const storm = w >= 3 && w % 3 === 0 ? ' A storm is coming with them.' : '';
     this.hud.showBanner('SCOUT REPORT', `About ${n} dead from ${from}${extra}.${storm}`, 4.5);
@@ -2132,16 +2143,16 @@ export class Game {
       if (sec === f.broken) continue;
       const p = press.get(sec) ?? 0;
       const before = sec.hp;
-      if (p > 16) {
-        sec.hp -= (p - 16) * 0.9 * armor * dt;
-        if (Math.random() < dt * (p - 16) * 0.25) {
+      if (p > 5) {
+        sec.hp -= (p - 5) * 1.1 * armor * dt;
+        if (Math.random() < dt * (p - 5) * 0.25) {
           this.fx.emit(V(rand(sec.x0, sec.x1), h.fenceZ + 0.2, 0.8), 0xb8723d, 2, 2.5, 0.6, 0.9, -12, 3);
           this.sfx.creak();
         }
-      } else if (p < 14 && sec.hp < sec.max) {
+      } else if (p < 3 && sec.hp < sec.max) {
         // stone from the quarry patches the logs; without it they barely recover
         const fast = this.stone >= 1;
-        const add = (fast ? 7 : 2.5) * dt;
+        const add = (fast ? 5 : 2) * dt;
         sec.hp += add;
         if (fast) {
           this.stoneUse += add / 12;
@@ -2299,10 +2310,10 @@ export class Game {
     if (this.doneIds.has('tw')) this.waveSides.push(1);
     if (this.doneIds.has('te')) this.waveSides.push(2);
     this.waveT = 0;
-    const lvl = this.quest.boss;
+    const lvl = this.hordeDue();
     if (lvl) {
       this.bossLive = true;
-      const [n, brutes, big] = [[60, 5, 0], [120, 16, 1], [170, 24, 2], [230, 34, 4]][lvl - 1];
+      const [n, brutes, big] = [[80, 7, 0], [150, 20, 1], [210, 30, 2], [280, 42, 4]][lvl - 1];
       // no boss before wave 10: an early level horde brings extra brutes instead
       const giants = this.wave >= 10 ? big : 0;
       for (let i = 0; i < brutes + (big - giants) * 4; i++) this.spawnFoe(ZKind.Brute);
@@ -2313,7 +2324,7 @@ export class Game {
       this.hud.showBanner(lvl === 4 ? 'THE GIANT HORDE!' : `LEVEL ${lvl} HORDE!`, 'Hold the fence', 3);
     } else {
       const open = this.world.open;
-      this.waveLeft = Math.min(220, 18 + this.wave * 7 + (open - 1) * 22);
+      this.waveLeft = Math.min(260, 20 + this.wave * 8 + (open - 1) * 20);
       this.waveSize = this.waveLeft;
       // from wave 10 every wave has its boss, and from wave 4 bears come too
       const boss = this.wave >= 10 ? 1 : 0;
@@ -2512,9 +2523,12 @@ export class Game {
     h.setCoins(this.wallet);
     const q = this.quest;
     const repairing = this.repair.group.visible;
-    const text = repairing ? 'The fence is broken: repair it!' : q.text;
+    const waitFor = q.boss && !this.bossLive ? BOSS_WAVE[q.boss - 1] : 0;
+    const early = waitFor && this.wave + 1 < waitFor;
+    const text = repairing ? 'The fence is broken: repair it!' : early ? `Hold out until wave ${waitFor}: then the ${q.boss === 4 ? 'giant horde' : `level ${q.boss} horde`} comes` : q.text;
     let prog: number | null = null;
     if (!repairing && q.cost && q.pad) prog = q.pad.paid / q.cost;
+    if (!repairing && early) prog = clamp(this.wave / (waitFor - 1), 0, 1);
     if (!repairing && q.boss && this.bossLive && this.inWave) {
       const left = this.horde.list.filter((z) => z.surge && !z.dying).length + this.waveLeft;
       prog = clamp(1 - left / this.waveSize, 0, 1);
@@ -2528,7 +2542,7 @@ export class Game {
       h.setWave(q.boss && this.bossLive ? `LEVEL ${q.boss} HORDE` : `WAVE ${this.wave}`, `${left} left · ${this.waveSides.map((k) => ['north', 'west', 'east'][k]).join(' · ')}`, clamp(1 - left / Math.max(1, this.waveSize), 0, 1), false);
     } else {
       const sec = Math.ceil(this.calm);
-      h.setWave(`WAVE ${this.wave + 1} IN ${sec}`, q.boss ? 'The level horde is next!' : 'Get the weapons loaded', 1 - this.calm / 30, sec <= 5);
+      h.setWave(`WAVE ${this.wave + 1} IN ${sec}`, this.hordeDue(this.wave + 1) ? 'The level horde is next!' : 'Get the weapons loaded', 1 - this.calm / 30, sec <= 5);
       if (sec <= 5 && sec !== this.lastTick && this.running) {
         this.lastTick = sec;
         this.sfx.tick();
@@ -2692,6 +2706,8 @@ export class Game {
 const tmp2 = new THREE.Vector3();
 const tmp3 = new THREE.Vector3();
 const tmp4 = new THREE.Vector3();
+/** each level's big horde comes no sooner than this wave */
+const BOSS_WAVE = [6, 14, 24, 36];
 const GATE_TOWERS = [new THREE.Vector3(-2.65, 0, 6), new THREE.Vector3(2.65, 0, 6)];
 
 /* ================================================================== particles */
