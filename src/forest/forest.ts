@@ -33,10 +33,11 @@ const near = (a: THREE.Vector3, b: THREE.Vector3, r = 1.15) => Math.hypot(a.x - 
 const GROVES = [
   { x0: -12, x1: 12, z0: -22, z1: -6, n: 34 },
   { x0: 15, x1: 32, z0: -22, z1: 2, n: 26 },
-  { x0: -32, x1: -15, z0: -22, z1: 2, n: 26 },
+  { x0: -32, x1: -15, z0: -22, z1: 2, n: 40 },
   { x0: -14, x1: 14, z0: -46, z1: -26, n: 40 },
   { x0: 16, x1: 40, z0: -46, z1: -26, n: 36 },
-  { x0: -40, x1: -16, z0: -46, z1: -26, n: 36 },
+  { x0: -40, x1: -16, z0: -46, z1: -26, n: 48 },
+  { x0: -48, x1: -36, z0: -46, z1: 10, n: 70 },
 ];
 /** the timber works' sawmills stand in a row south of the log belt */
 const MILL_X = (i: number) => -9 + 3.6 * i;
@@ -96,6 +97,10 @@ interface Worker {
   status: string;
   idleT: number;
   tag: Tag | null;
+  /** the felled log this worker is fetching */
+  loot: Loose | null;
+  /** stepping round something in the way */
+  detour: number;
 }
 
 interface Customer {
@@ -137,6 +142,8 @@ interface Mill {
   busy: boolean;
   t: number;
   pending: number;
+  /** seconds since the mill last had a log */
+  idle: number;
 }
 
 interface Dock {
@@ -174,7 +181,7 @@ interface Truck {
 
 type Dest = { kind: 'stall' } | { kind: 'factory' } | { kind: 'store' } | { kind: 'truck'; truck: Truck };
 interface LiftJob {
-  src: 'saw' | 'store';
+  src: 'saw' | 'store' | 'pile';
   srcNode: number;
   cargo: Cargo;
   n: number;
@@ -226,8 +233,9 @@ const NODES: { p: THREE.Vector3; face?: THREE.Vector3 }[] = [
   { p: V(24.4, 31) }, // 15 warehouse west door
   { p: V(3, 30.2), face: V(3, 31.8) }, // 16 factory intake
   { p: V(33, 39.5) }, // 17 forklift park
+  { p: V(-11.2, 4.4), face: V(-11.2, 1.2) }, // 18 the timber works' log pile
 ];
-const LINKS = [[0, 1], [0, 2], [1, 2], [2, 3], [3, 4], [3, 5], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [7, 11], [8, 12], [9, 13], [10, 14], [9, 15], [15, 16], [10, 17]];
+const LINKS = [[0, 1], [0, 2], [1, 2], [2, 3], [3, 4], [3, 5], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [7, 11], [8, 12], [9, 13], [10, 14], [9, 15], [15, 16], [10, 17], [18, 2]];
 const PARK = 17;
 
 /** next stop on the shortest way from each stop to each other stop */
@@ -306,7 +314,7 @@ export class Forest {
   private trunks: THREE.InstancedMesh;
   private leaves: THREE.InstancedMesh;
   private loose: Loose[] = [];
-  private open = [true, false, false, false, false, false];
+  private open = [true, false, false, false, false, false, false];
   private ropes: THREE.Group[] = [];
 
   // the starter saw
@@ -347,7 +355,12 @@ export class Forest {
   private goodsBelt: Belt | null = null;
   private mills: Mill[] = [];
   private store = { planks: 0, goods: 0, cap: 200 };
-  private resv = { plank: 0, good: 0 };
+  private resv = { plank: 0, good: 0, log: 0 };
+  /** logs in the pile kept back for log trucks (not yet booked by a forklift) */
+  private keep = 0;
+  private keepFlip = false;
+  /** haulers and sawyers with nothing to fetch, from the last frame */
+  private freeHands = 0;
   private sawResv = 0;
   private storeLevel = 0;
   private bundles: THREE.Object3D[] = [];
@@ -374,7 +387,7 @@ export class Forest {
   private tut = 0;
   private stats = { logs: 0, sawn: 0, stocked: 0, sold: 0 };
   private marker = buildGoalArrow();
-  private bounds = { x0: -42, x1: 56, z0: -48, z1: 14.6 };
+  private bounds = { x0: -50, x1: 56, z0: -48, z1: 14.6 };
   private moodEl = document.getElementById('mood');
   private moodFill = document.getElementById('mood-fill');
   private moodN = document.getElementById('mood-n');
@@ -539,7 +552,7 @@ export class Forest {
     const spots: [number, number, number][] = [];
     for (let i = 0; i < 9000 && spots.length < 620; i++) {
       const x = -92 + r() * 196, z = -76 + r() * 146;
-      const inside = x > -45 && x < 62 && z > -50 && z < 50;
+      const inside = x > -53 && x < 62 && z > -50 && z < 50;
       const road = z > 5.5 && z < 15 && x > 8;
       if (inside || road) continue;
       if (spots.some(([a, b]) => Math.abs(a - x) < 2.6 && Math.hypot(a - x, b - z) < 2.6)) continue;
@@ -735,6 +748,7 @@ export class Forest {
       one('grove4', 'NORTH FOREST', 1500, V(0, -24), 'A big stand of old pines', () => has('grove2') && has('grove3'), (_, i) => this.openGrove(3, i)),
       one('grove5', 'NORTH-EAST FOREST', 3000, V(22, -24), 'Even more pines', () => has('grove4'), (_, i) => this.openGrove(4, i)),
       one('grove6', 'NORTH-WEST FOREST', 3000, V(-22, -24), 'The last of the old forest', () => has('grove4'), (_, i) => this.openGrove(5, i)),
+      one('grove7', 'FAR WEST FOREST', 2000, V(-31.5, 12), 'A long belt of tall pines to the west', () => has('grove3'), (_, i) => this.openGrove(6, i)),
     ];
   }
 
@@ -793,7 +807,7 @@ export class Forest {
     const { home, face } = this.post(job, slot);
     const big = job === 'jack' || job === 'hauler';
     const w: Worker = {
-      id: this.nextId++, rig, pos: home.clone(), yaw: face, st: { walk: 0, amt: 0 }, job, tree: null, phase: '', hitT: 0, home, face, riding: !instant, arriving: false, slot, status: '', idleT: 0, tag: null,
+      id: this.nextId++, rig, pos: home.clone(), yaw: face, st: { walk: 0, amt: 0 }, job, tree: null, phase: '', hitT: 0, home, face, riding: !instant, arriving: false, slot, status: '', idleT: 0, tag: null, loot: null, detour: 0,
       carry: new Stack(rig.carry, big ? 6 : 10, (i, o) =>
         w.carry.items[0]?.k === 'log' ? o.set(((i % 2) - 0.5) * 0.32, 0.12 + Math.floor(i / 2) * 0.28, 0) : o.set(0, 0.12 + i * 0.075, 0),
       ),
@@ -891,7 +905,7 @@ export class Forest {
     this.scene.add(cp.log, cp.planks);
     this.mills.push({
       x, pickS: this.logBelt.sAt(V(x, 19)), outS: this.plankBelt.sAt(V(x, 27.6)), blade: bench.blade, rollers: bench.rollers,
-      log: cp.log, planks: cp.planks, busy: false, t: 0, pending: 0,
+      log: cp.log, planks: cp.planks, busy: false, t: 0, pending: 0, idle: 0,
     });
     this.hire('sawyer', instant, i);
     if (!instant) this.vfx.dust(V(x, MILL_Z, 0.5), 18, 2);
@@ -916,7 +930,11 @@ export class Forest {
     b.g.position.copy(pos);
     this.scene.add(b.g);
     const load: Stack = new Stack(b.carriage, 16, (i, o) =>
-      load.items[0]?.k === 'crate' ? o.set(0, 0.3 + i * 0.52, 0.5) : o.set(0, 0.06 + Math.floor(i / 2) * 0.07, 0.5 + ((i % 2) - 0.5) * 0.32),
+      load.items[0]?.k === 'crate'
+        ? o.set(0, 0.3 + i * 0.52, 0.5)
+        : load.items[0]?.k === 'log'
+          ? o.set(((i % 3) - 1) * 0.33, 0.2 + Math.floor(i / 3) * 0.3, 0.55)
+          : o.set(0, 0.06 + Math.floor(i / 2) * 0.07, 0.5 + ((i % 2) - 0.5) * 0.32),
     );
     this.lifts.push({ g: b.g, pos, yaw: Math.PI, carriage: b.carriage, wheels: b.wheels, load, node: n === 0 ? 0 : PARK, path: [], job: null, t: 0, phase: 'idle' });
     if (!instant) this.vfx.sparks(pos.clone().setY(1.2), 12, 3, 0xffd25a);
@@ -1193,13 +1211,15 @@ export class Forest {
     m.getWorldPosition(from);
     this.scene.attach(m);
     this.logPile++;
+    // while a log truck waits, every other log is kept back for it
+    if (this.keep < this.logNeed() && (this.keepFlip = !this.keepFlip)) this.keep++;
     this.flyers.push({ m, from, to: () => LOG_DROP.clone().setY(0.4), t: 0, dur: 0.3, h: 0.9, done: () => m.removeFromParent() });
   }
 
   /** where a carried log should go: the starter saw, or the log pile once the timber works are built */
   private logGoal(from: THREE.Vector3) {
     if (!this.yard) return 'saw';
-    if (this.sawIn.room > 0 && this.sawIn.count < 6 && from.distanceTo(this.sawInPos) < from.distanceTo(LOG_DROP) + 6) return 'saw';
+    if (this.sawIn.count < 3 && from.distanceTo(this.sawInPos) < from.distanceTo(LOG_DROP)) return 'saw';
     return 'pile';
   }
 
@@ -1261,10 +1281,11 @@ export class Forest {
     // planks onto a truck at a dock
     for (const d of this.docks) {
       const t = d.truck;
-      if (!t || t.state !== 'load' || t.type.cargo !== 'plank' || !near(p, d.padPos, 1.3) || t.bed.room <= t.reserved) continue;
-      const e = c.pop((k) => k === 'plank');
+      if (!t || t.state !== 'load' || t.type.cargo === 'good' || !near(p, d.padPos, 1.3) || t.bed.room <= t.reserved) continue;
+      const want: Kind = t.type.cargo === 'log' ? 'log' : 'plank';
+      const e = c.pop((k) => k === want);
       if (e) {
-        this.hop(e.m, t.bed, 'plank', 0.3, 1.0);
+        this.hop(e.m, t.bed, want, 0.3, 1.0);
         this.fort.sfx.drop(c.count);
       }
     }
@@ -1347,7 +1368,7 @@ export class Forest {
     if (!this.yard || !this.logBelt || !this.plankBelt) return;
     const lb = this.logBelt, pb = this.plankBelt;
     // logs from the pile onto the belt
-    if (this.logPile > 0 && lb.canInsert(0)) {
+    if (this.logPile - this.keep - this.resv.log > 0 && lb.canInsert(0)) {
       this.logPile--;
       const m = itemMesh('log');
       this.scene.add(m);
@@ -1365,6 +1386,7 @@ export class Forest {
     const loud = (x: number) => Math.hypot(x - this.pos.x, MILL_Z - this.pos.z) < 12;
     for (const m of this.mills) {
       m.blade.rotation.z -= dt * (m.busy ? 30 : 8);
+      m.idle = m.busy || m.pending ? 0 : m.idle + dt;
       if (m.busy) {
         m.t += dt;
         const u = Math.min(1, m.t / (this.sawEvery * 0.8));
@@ -1646,24 +1668,49 @@ export class Forest {
 
   /** which kinds of truck can come to this dock yet */
   private truckType(d: Dock) {
-    const ok: number[] = [];
-    TRUCKS.forEach((T, i) => {
-      if (T.cargo === 'good') {
-        if (!d.road && this.factory.on && (!T.want || T.want <= 6 || this.factory.level >= 2)) ok.push(i);
-      } else if (T.want <= 8 || (T.want <= 18 && this.lvl('grove2') > 0) || (T.want <= 32 && this.lvl('forklift') > 0) || (!d.road && this.lvl('dock') >= 1)) ok.push(i);
-    });
-    const goods = ok.filter((i) => TRUCKS[i].cargo === 'good'), timber = ok.filter((i) => TRUCKS[i].cargo === 'plank');
-    // goods trucks come about as often as timber trucks once the factory runs
-    const pool = goods.length && Math.random() < 0.45 ? goods : timber;
-    return TRUCKS[pool[Math.floor(Math.random() * pool.length)]];
+    const ok = (T: TruckType) => {
+      switch (T.name) {
+        case 'PICKUP':
+          return true;
+        case 'FLATBED':
+          return this.lvl('grove2') > 0;
+        case 'LORRY':
+          return this.lvl('forklift') > 0;
+        case 'TIMBER SEMI':
+          return !d.road && this.lvl('dock') >= 1;
+        case 'LOG TRUCK':
+          return !d.road && this.yard;
+        case 'BOX VAN':
+          return !d.road && this.factory.on;
+        default:
+          return !d.road && this.factory.on && this.factory.level >= 2;
+      }
+    };
+    const pick = (c: Cargo) => TRUCKS.filter((T) => T.cargo === c && ok(T));
+    const goods = pick('good'), logs = pick('log'), timber = pick('plank');
+    const r = Math.random();
+    // log trucks and furniture trucks share the docks with the timber trucks
+    const pool = logs.length && r < 0.25 ? logs : goods.length && r < 0.6 ? goods : timber;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  /** logs the waiting log trucks still need that no forklift has booked */
+  private logNeed() {
+    let n = 0;
+    for (const t of this.trucks) if (t.state === 'load' && t.type.cargo === 'log') n += Math.max(0, t.want - t.bed.count - t.reserved);
+    return n;
   }
 
   private spawnTruck(d: Dock) {
     const T = this.truckType(d);
     const b = buildTruck(T);
     const crate = T.cargo === 'good';
-    const cols = Math.max(1, Math.floor(b.bedL / (crate ? 0.8 : 1.1)));
+    const cols = Math.max(1, Math.floor(b.bedL / (crate ? 0.8 : T.cargo === 'log' ? 1.0 : 1.1)));
     const bed = new Stack(b.bedG, T.want, (i, o) => {
+      if (T.cargo === 'log') {
+        const per = cols * 5, r = i % per;
+        return o.set(-b.bedL / 2 + 0.55 + Math.floor(r / 5) * 1.0, 0.2 + Math.floor(i / per) * 0.3, ((r % 5) - 2) * 0.33);
+      }
       if (crate) {
         const per = cols * 2, r = i % per;
         return o.set(-b.bedL / 2 + 0.45 + Math.floor(r / 2) * 0.8, 0.28 + Math.floor(i / per) * 0.52, ((r % 2) - 0.5) * 0.9);
@@ -1700,6 +1747,7 @@ export class Forest {
   }
 
   private updateTrucks(dt: number) {
+    this.keep = Math.min(this.keep, this.logNeed());
     for (const d of this.docks) {
       d.pad.visible = d.on;
       if (!d.on || d.truck) continue;
@@ -1756,7 +1804,7 @@ export class Forest {
     t.path = d.road
       ? [{ p: V(72, LANE_Z), rev: false }]
       : [{ p: V(55, d.z), rev: false }, { p: V(55, 10.2), rev: false }, { p: V(74, 10.2), rev: false }];
-    const per = t.type.cargo === 'good' ? this.goodValue() + 5 : this.price + 1;
+    const per = t.type.cargo === 'good' ? this.goodValue() + 5 : t.type.cargo === 'log' ? this.price : this.price + 1;
     const at = t.pos.clone();
     if (full) {
       const tip = this.sat > 0.8 ? Math.ceil((t.want * per) / 10) : 0;
@@ -1778,16 +1826,19 @@ export class Forest {
 
   /** Find the most useful delivery for an idle forklift, and book the planks or crates for it. */
   private planJob(): LiftJob | null {
-    const avail = (c: Cargo) => (c === 'plank' ? this.store.planks - this.resv.plank : this.store.goods - this.resv.good);
+    const avail = (c: Cargo) => (c === 'plank' ? this.store.planks - this.resv.plank : c === 'good' ? this.store.goods - this.resv.good : this.keep);
     const book = (j: LiftJob) => {
       if (j.src === 'store') this.resv[j.cargo] += j.n;
-      else this.sawResv += j.n;
+      else if (j.src === 'pile') {
+        this.keep -= j.n;
+        this.resv.log += j.n;
+      } else this.sawResv += j.n;
       if (j.dst.kind === 'truck') j.dst.truck.reserved += j.n;
       if (j.dst.kind === 'stall') this.stallIncoming += j.n;
       if (j.dst.kind === 'factory') this.factory.incoming += j.n;
       return j;
     };
-    const cap = (c: Cargo) => (c === 'plank' ? 16 : 4);
+    const cap = (c: Cargo) => (c === 'plank' ? 16 : c === 'log' ? 9 : 4);
     const sawFree = () => this.sawOut.count - this.sawResv;
     // trucks waiting at the docks come first
     for (const d of this.docks) {
@@ -1795,6 +1846,10 @@ export class Forest {
       if (!t || t.state !== 'load') continue;
       const need = t.want - t.bed.count - t.reserved, c = t.type.cargo;
       if (need <= 0) continue;
+      if (c === 'log') {
+        if (avail('log') > 0) return book({ src: 'pile', srcNode: 18, cargo: c, n: Math.min(cap(c), need, avail(c)), taken: 0, dst: { kind: 'truck', truck: t } });
+        continue;
+      }
       if (this.yard && avail(c) > 0) {
         const node = d.road ? 7 : 7 + (d.i - 1);
         return book({ src: 'store', srcNode: node, cargo: c, n: Math.min(cap(c), need, avail(c)), taken: 0, dst: { kind: 'truck', truck: t } });
@@ -1821,7 +1876,10 @@ export class Forest {
   /** Give back what a job booked but could not pick up. */
   private unbook(j: LiftJob, left: number) {
     if (j.src === 'store') this.resv[j.cargo] = Math.max(0, this.resv[j.cargo] - left);
-    else this.sawResv = Math.max(0, this.sawResv - left);
+    else if (j.src === 'pile') {
+      this.resv.log = Math.max(0, this.resv.log - left);
+      this.keep += left;
+    } else this.sawResv = Math.max(0, this.sawResv - left);
     if (j.dst.kind === 'truck') j.dst.truck.reserved = Math.max(0, j.dst.truck.reserved - left);
     if (j.dst.kind === 'stall') this.stallIncoming = Math.max(0, this.stallIncoming - left);
     if (j.dst.kind === 'factory') this.factory.incoming = Math.max(0, this.factory.incoming - left);
@@ -1831,7 +1889,7 @@ export class Forest {
     const d = j.dst;
     if (d.kind === 'stall') return 1;
     if (d.kind === 'factory') return 16;
-    if (d.kind === 'store') return 6;
+    if (d.kind === 'store') return j.cargo === 'log' ? 18 : 6;
     return d.truck.dock.node;
   }
 
@@ -1913,6 +1971,15 @@ export class Forest {
           this.hop(e.m, l.load, 'plank', 0.2, 0.5);
           got = true;
         }
+      } else if (j.src === 'pile') {
+        if (this.logPile > 0) {
+          this.logPile--;
+          const m = itemMesh('log');
+          m.position.set(LOG_DROP.x + 2.4, 0.6, LOG_DROP.z);
+          this.scene.add(m);
+          this.hop(m, l.load, 'log', 0.3, 0.6);
+          got = true;
+        }
       } else if ((j.cargo === 'plank' ? this.store.planks : this.store.goods) > 0) {
         if (j.cargo === 'plank') this.store.planks--;
         else this.store.goods--;
@@ -1926,6 +1993,7 @@ export class Forest {
       if (got) {
         j.taken++;
         if (j.src === 'store') this.resv[j.cargo] = Math.max(0, this.resv[j.cargo] - 1);
+        else if (j.src === 'pile') this.resv.log = Math.max(0, this.resv.log - 1);
         else this.sawResv = Math.max(0, this.sawResv - 1);
       }
     }
@@ -1967,7 +2035,11 @@ export class Forest {
       l.phase = 'idle';
       return;
     }
-    if (d.kind === 'store') {
+    if (d.kind === 'store' && e.k === 'log') {
+      // logs a log truck did not wait for go back on the pile
+      this.logPile++;
+      e.m.removeFromParent();
+    } else if (d.kind === 'store') {
       if (this.storeRoom() > 0) {
         if (e.k === 'crate') this.store.goods++;
         else this.store.planks++;
@@ -2049,14 +2121,24 @@ export class Forest {
 
   /* ---------------------------------------------------------------- workers */
 
-  private walk(w: { pos: THREE.Vector3; yaw: number }, to: THREE.Vector3, speed: number, dt: number) {
+  private walk(w: { pos: THREE.Vector3; yaw: number; detour?: number; id?: number }, to: THREE.Vector3, speed: number, dt: number) {
     const dx = to.x - w.pos.x, dz = to.z - w.pos.z, len = Math.hypot(dx, dz);
     if (len < 0.12) return 0;
     const step = Math.min(len, speed * dt);
-    w.pos.x += (dx / len) * step;
-    w.pos.z += (dz / len) * step;
-    w.yaw = dampAngle(w.yaw, Math.atan2(dx, dz), 10, dt);
+    let ux = dx / len, uz = dz / len;
+    if (w.detour && w.detour > 0) {
+      // step round whatever is in the way, turning the same side each time
+      w.detour -= dt;
+      const a = ((w.id ?? 0) % 2 ? 1 : -1) * 1.1, c = Math.cos(a), sn = Math.sin(a);
+      [ux, uz] = [ux * c - uz * sn, ux * sn + uz * c];
+    }
+    const x0 = w.pos.x, z0 = w.pos.z;
+    w.pos.x += ux * step;
+    w.pos.z += uz * step;
     this.collide(w.pos);
+    const moved = Math.hypot(w.pos.x - x0, w.pos.z - z0);
+    if (w.detour !== undefined && moved < step * 0.35 && step > 1e-3) w.detour = 0.7;
+    w.yaw = dampAngle(w.yaw, moved > 1e-4 ? Math.atan2(w.pos.x - x0, w.pos.z - z0) : Math.atan2(ux, uz), 10, dt);
     return speed;
   }
 
@@ -2117,6 +2199,8 @@ export class Forest {
   }
 
   private updateWorkers(dt: number) {
+    this.freeHands = 0;
+    for (const w of this.workers) if ((w.job === 'hauler' || w.job === 'sawyer') && w.idleT > 0.5) this.freeHands++;
     for (const w of this.workers) {
       if (w.riding) continue;
       let sp = 0;
@@ -2125,15 +2209,16 @@ export class Forest {
       if (w.arriving) {
         sp = this.walk(w, w.home, 3.4, dt);
         if (!sp) w.arriving = false;
-      } else if (w.job === 'jack') sp = this.updateJack(w, dt);
+      } else if (w.job === 'sawyer') sp = this.updateSawyer(w, dt);
+      else if (w.job === 'jack') sp = this.updateJack(w, dt);
       else if (w.job === 'hauler') sp = this.updateHauler(w, dt);
       else if (w.job === 'porter') sp = this.updatePorter(w, dt);
       else {
         // clerks, sawyers and factory workers keep to their posts
         sp = this.walk(w, w.home, 2.5, dt);
         if (!sp) w.yaw = dampAngle(w.yaw, w.face, 8, dt);
-        if (w.job === 'sawyer') w.rig.work = this.mills[w.slot]?.busy ? 0.8 : 0;
-        if (w.job === 'clerk') w.rig.work = this.customers.some((c) => !c.leaving && c.got < c.want && near(c.pos, this.queueSpot(0), 0.5)) ? 1 : 0;
+        if (w.job === 'clerk') w.rig.work = this.customers.some((c) => !c.leaving && c.got < c.want) ? 1 : 0;
+        if (w.job === 'staff' && w.phase === 'wait') w.status = 'NO PLANKS';
       }
       const seen = this.inView(w.pos);
       w.rig.root.visible = seen;
@@ -2174,14 +2259,32 @@ export class Forest {
 
   /** take a felled log lying nearby into a worker's arms */
   private grab(w: Worker, within: number, dt: number) {
-    const l = w.carry.room > 0 ? this.nearestLoose(w.pos, within) : null;
+    let l = w.loot;
+    if (l && (!this.loose.includes(l) || w.carry.room <= 0)) {
+      l.claimed = false;
+      l = w.loot = null;
+    }
+    if (!l && w.carry.room > 0) {
+      l = this.nearestLoose(w.pos, within);
+      if (l) {
+        l.claimed = true;
+        w.loot = l;
+      }
+    }
     if (!l) return -1;
     const sp = this.walk(w, l.pos, 3.4, dt);
     if (near(w.pos, l.pos, 1.2)) {
       this.loose.splice(this.loose.indexOf(l), 1);
       this.hop(l.m, w.carry, 'log');
+      w.loot = null;
     }
     return sp;
+  }
+
+  /** let go of a felled log this worker meant to fetch */
+  private letGo(w: Worker) {
+    if (w.loot) w.loot.claimed = false;
+    w.loot = null;
   }
 
   /** can the saws take more logs right now (the starter saw's stack, its spare pile, or the timber works' log pile)? */
@@ -2193,7 +2296,7 @@ export class Forest {
     let sp = 0;
     if (w.phase === 'go') {
       // felled logs nearby come first, as long as the saws have room for them
-      if (!w.tree && w.carry.room > 0 && this.roomForLogs() && this.nearestLoose(w.pos, 12)) {
+      if (!w.tree && w.carry.room > 0 && this.roomForLogs() && !this.freeHands && this.nearestLoose(w.pos, 12)) {
         w.phase = 'collect';
         return 0;
       }
@@ -2230,12 +2333,13 @@ export class Forest {
         t.claimed = false;
         w.tree = null;
         // when the saws are backed up, leave the logs lying and fell the next pine
-        w.phase = this.roomForLogs() ? 'collect' : 'go';
+        w.phase = this.roomForLogs() && !this.freeHands ? 'collect' : 'go';
       }
     } else if (w.phase === 'collect') {
       sp = this.grab(w, 10, dt);
       if (sp < 0) {
         sp = 0;
+        this.letGo(w);
         w.phase = w.carry.count ? 'deliver' : 'go';
       }
     } else {
@@ -2250,6 +2354,7 @@ export class Forest {
     if (w.phase === 'collect') {
       sp = w.carry.count || this.roomForLogs() ? this.grab(w, 1e9, dt) : -1;
       if (sp < 0) {
+        this.letGo(w);
         if (w.carry.count) w.phase = 'deliver';
         sp = w.carry.count ? 0 : this.walk(w, w.home, 3.0, dt);
         if (!sp && !w.carry.count) w.status = this.roomForLogs() ? 'NO LOGS' : 'SAW FULL';
@@ -2257,6 +2362,38 @@ export class Forest {
     } else {
       sp = this.dropLogs(w, dt);
       if (!w.carry.count) w.phase = 'collect';
+    }
+    return sp;
+  }
+
+  /** A sawyer minds their sawmill; when it has had no logs for a while they fetch felled logs for it. */
+  private updateSawyer(w: Worker, dt: number) {
+    let sp = 0;
+    const m = this.mills[w.slot];
+    if (w.phase === 'post') {
+      sp = this.walk(w, w.home, 2.5, dt);
+      if (!sp) w.yaw = dampAngle(w.yaw, w.face, 8, dt);
+      // they tend the mill between logs too: only a mill that has stood empty a while leaves them idle
+      w.rig.work = m && m.idle < 3 ? 0.8 : 0;
+      const starving = m && m.idle >= 3 && this.logPile - this.keep - this.resv.log <= 0 && !this.logBelt?.items.length;
+      if (starving) {
+        w.hitT += dt;
+        if (!sp) w.status = 'NO LOGS';
+        if (w.hitT > 4 && this.nearestLoose(w.pos)) {
+          w.hitT = 0;
+          w.phase = 'collect';
+        }
+      } else w.hitT = 0;
+    } else if (w.phase === 'collect') {
+      sp = this.grab(w, 1e9, dt);
+      if (sp < 0 || w.carry.count >= 4) {
+        sp = Math.max(0, sp);
+        this.letGo(w);
+        w.phase = w.carry.count ? 'deliver' : 'post';
+      }
+    } else {
+      sp = this.dropLogs(w, dt);
+      if (!w.carry.count) w.phase = 'post';
     }
     return sp;
   }

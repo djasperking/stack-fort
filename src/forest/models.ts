@@ -412,7 +412,7 @@ export class Belt {
 
 /* ------------------------------------------------------------------ vehicles */
 
-export type Cargo = 'plank' | 'good';
+export type Cargo = 'plank' | 'good' | 'log';
 export interface TruckType {
   name: string;
   want: number;
@@ -424,12 +424,13 @@ export interface TruckType {
   semi?: boolean;
 }
 export const TRUCKS: TruckType[] = [
-  { name: 'PICKUP', want: 8, len: 4.4, body: 0x2f6fa5, pat: 80, cargo: 'plank' },
-  { name: 'FLATBED', want: 18, len: 6.2, body: 0xb8322a, pat: 110, cargo: 'plank' },
-  { name: 'LORRY', want: 32, len: 8.4, body: 0xd9a21f, pat: 150, cargo: 'plank' },
-  { name: 'TIMBER SEMI', want: 60, len: 11.5, body: 0x3a6b3a, pat: 200, cargo: 'plank', semi: true },
-  { name: 'BOX VAN', want: 6, len: 6.2, body: 0xe8e4dc, pat: 120, cargo: 'good', box: true },
-  { name: 'FURNITURE TRUCK', want: 14, len: 8.6, body: 0x6b4fa0, pat: 170, cargo: 'good', box: true },
+  { name: 'PICKUP', want: 12, len: 4.4, body: 0x2f6fa5, pat: 95, cargo: 'plank' },
+  { name: 'FLATBED', want: 24, len: 6.2, body: 0xb8322a, pat: 130, cargo: 'plank' },
+  { name: 'LORRY', want: 40, len: 8.4, body: 0xd9a21f, pat: 175, cargo: 'plank' },
+  { name: 'TIMBER SEMI', want: 80, len: 11.5, body: 0x3a6b3a, pat: 240, cargo: 'plank', semi: true },
+  { name: 'BOX VAN', want: 8, len: 6.2, body: 0xe8e4dc, pat: 140, cargo: 'good', box: true },
+  { name: 'FURNITURE TRUCK', want: 18, len: 8.6, body: 0x6b4fa0, pat: 200, cargo: 'good', box: true },
+  { name: 'LOG TRUCK', want: 30, len: 9.4, body: 0x5a3d24, pat: 190, cargo: 'log' },
 ];
 
 /** A truck facing +x: cab at the front, a bed (or a closed box) behind. */
