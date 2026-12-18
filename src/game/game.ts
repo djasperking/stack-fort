@@ -579,7 +579,7 @@ export class Game {
   /** quarry size: 0 = 10,000, 1 = +100,000, 2 = +1,000,000 */
   digTier = 0;
   pickK = 0.75;
-  miners: { rig: Rig; x: number; z: number; active: boolean; t: number; hits: number }[] = [];
+  miners: { rig: Rig; x: number; z: number; active: boolean; t: number; hits: number; st: { walk: number; amt?: number } }[] = [];
   qbelt!: Belt;
   dig: BuyPad;
   /** attack waves */
@@ -721,7 +721,7 @@ export class Game {
       const rig = buildWorker(MINER);
       // pickaxe in the right hand
       const pick = new THREE.Group();
-      pick.position.set(0, -0.29, 0);
+      pick.position.set(0, rig.handY, 0);
       rig.elbowR.add(pick);
       const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.85, 8), mat(0x8a5a32, 0.8));
       handle.rotation.x = Math.PI / 2;
@@ -733,20 +733,20 @@ export class Game {
       // head lamp
       const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 10), mat(0xfff3b0, 0.3, 0, 0xffe680, 2));
       lamp.rotation.x = Math.PI / 2;
-      lamp.position.set(0, 0.23, 0.12);
+      lamp.position.set(0, rig.headTop - 0.1, 0.2);
       rig.head.add(lamp);
       rig.root.traverse((o) => ((o as THREE.Mesh).castShadow = true));
       rig.root.visible = false;
       const z = minerZ(x);
       rig.root.position.set(x, 0, z);
       s.add(rig.root);
-      return { rig, x, z, active: false, t: Math.random(), hits: 0 };
+      return { rig, x, z, active: false, t: Math.random(), hits: 0, st: { walk: 0 } };
     });
     this.cutters = [V(16.6, 8), V(16.6, 9.8), V(16.6, 11.6)].map((p) => {
       const rig = buildWorker(WOODCUTTER);
       // axe in the right hand
       const axe = new THREE.Group();
-      axe.position.set(0, -0.29, 0);
+      axe.position.set(0, rig.handY, 0);
       rig.elbowR.add(axe);
       const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.8, 8), mat(0x8a5a32, 0.8));
       handle.rotation.x = Math.PI / 2;
@@ -1128,10 +1128,12 @@ export class Game {
         c.z += (dz / d) * step;
         r.root.position.set(c.x, 0, c.z);
         r.root.rotation.y = dampAngle(r.root.rotation.y, Math.atan2(dx, dz), 8, dt);
+        r.work = 0;
         animateRig(r, c.st, 1.7, 2, false, dt);
         r.armR.rotation.x = -0.4;
         continue;
       }
+      r.work = 0.6;
       animateRig(r, c.st, 0, 2, false, dt);
       r.root.rotation.y = dampAngle(r.root.rotation.y, Math.atan2(tr.x - c.x, tr.z - c.z), 8, dt);
       c.t += dt * 0.6;
@@ -1203,6 +1205,8 @@ export class Game {
       const ax = !working ? -0.2 : ph < 0.55 ? -0.3 - (ph / 0.55) * 2.5 : ph < 0.68 ? -2.8 + ((ph - 0.55) / 0.13) * 2.6 : -0.2 - (1 - ph) * 0.2;
       r.armR.rotation.x = ax;
       r.armL.rotation.x = ax * 0.9;
+      r.work = working ? this.pickK : 0;
+      if (r.mix) animateRig(r, m.st, 0, 2, false, dt);
       r.armL.rotation.z = -0.35;
       r.elbowR.rotation.x = r.elbowL.rotation.x = -0.3;
       r.body.rotation.x = ph > 0.55 && ph < 0.8 && working ? 0.28 : 0.05;
@@ -1407,10 +1411,12 @@ export class Game {
 
   private dropCoins(z: Zed) {
     this.stats.kills++;
-    const value = z.boss || z.kind === ZKind.Giant ? 60 : z.kind === ZKind.Bear ? 15 : z.kind === ZKind.Brute ? 8 : z.kind === ZKind.Wolf ? 5 : z.kind === ZKind.Dog ? 3 : 2;
+    // a boss pays out big, and more each wave
+    const value = z.boss ? 150 + this.wave * 25 : z.kind === ZKind.Giant ? 60 : z.kind === ZKind.Bear ? 15 : z.kind === ZKind.Brute ? 8 : z.kind === ZKind.Wolf ? 5 : z.kind === ZKind.Dog ? 3 : 2;
     // the coins fly straight to you
-    const n = Math.min(value, z.kind === ZKind.Walker || z.kind === ZKind.Dog ? 2 : 5);
-    const busy = this.flyers.length > 220;
+    const n = Math.min(value, z.boss ? 18 : z.kind === ZKind.Walker || z.kind === ZKind.Dog ? 2 : 5);
+    if (z.boss) this.hud.showBanner('BOSS DOWN', `+${value} coins`, 2.2);
+    const busy = this.flyers.length > 220 && !z.boss;
     const get = (v: number) => {
       this.wallet += v;
       this.stats.collected += v;

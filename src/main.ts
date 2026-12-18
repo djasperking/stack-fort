@@ -1,7 +1,12 @@
 import './style.css';
 import { Game } from './game/game';
+import { loadKit } from './game/kit';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
+const playBtn = document.getElementById('play') as HTMLButtonElement;
+playBtn.disabled = true;
+await loadKit();
+playBtn.disabled = false;
 const game = new Game(canvas);
 
 // stop phones zooming or scrolling while you play

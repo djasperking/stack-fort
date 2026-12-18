@@ -1,0 +1,6 @@
+3D models by Quaternius (https://quaternius.com), downloaded from poly.pizza.
+
+worker.glb    "Character Animated"  https://poly.pizza/m/DgOCW9ZCRJ  CC0 1.0
+zombie_a.glb  "Zombie"              https://poly.pizza/m/VlXjG0N8Eg  CC0 1.0
+zombie_c.glb  "Zombie"              https://poly.pizza/m/22K0aSZkHV  CC BY 3.0 (credit: Quaternius)
+dog.glb       "Dog"                 https://poly.pizza/m/2kUk0QqpCg  CC0 1.0

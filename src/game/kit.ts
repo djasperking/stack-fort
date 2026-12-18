@@ -1,0 +1,220 @@
+/**
+ * Real 3D characters (Quaternius, from poly.pizza; see public/models/CREDITS.txt).
+ *
+ * The player and the workers are only a handful, so they use the model as it is: a skinned mesh
+ * with its own animation mixer. The horde can be hundreds strong, so each zombie model is "baked":
+ * every vertex of every frame of its walk, run, attack, idle and death is worked out once at load
+ * and stored in a texture. One instanced mesh per model then draws the whole crowd, each zombie
+ * picking its own frame on the GPU.
+ */
+import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+
+export type ClipKey = 'idle' | 'walk' | 'run' | 'attack' | 'death';
+export interface VatClip {
+  start: number;
+  n: number;
+  loop: boolean;
+}
+export interface Baked {
+  geo: THREE.BufferGeometry;
+  mat: THREE.Material;
+  depth: THREE.Material;
+  clips: Record<ClipKey, VatClip>;
+}
+export interface WorkerKit {
+  gltf: GLTF;
+  /** scale that makes the model the game's human height */
+  fit: number;
+}
+
+/** Filled in by loadKit(); empty when the models could not be loaded (the game then draws its own figures). */
+export const kit: { worker?: WorkerKit; walker?: Baked; brute?: Baked; dog?: Baked } = {};
+
+const TEX_W = 1024;
+export const HUMAN_H = 1.72;
+
+/** A clip by its short name ("Walk"), ignoring the "Armature|" prefixes exporters add. */
+export function clipNamed(g: GLTF, name: string) {
+  return g.animations
+    .filter((a) => a.name.split('|').pop() === name)
+    .sort((a, b) => a.name.length - b.name.length)[0];
+}
+
+const VAT_GLSL = /* glsl */ `
+uniform highp sampler2D uVatPos;
+uniform highp sampler2D uVatNrm;
+uniform int uVatV;
+attribute vec4 aVat;
+vec3 vatAt(highp sampler2D t, float f) {
+  int i = int(f + 0.5) * uVatV + gl_VertexID;
+  return texelFetch(t, ivec2(i % ${TEX_W}, i / ${TEX_W}), 0).xyz;
+}
+`;
+
+function vatMaterial<M extends THREE.Material>(m: M, pos: THREE.Texture, nrm: THREE.Texture, V: number): M {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uVatPos = { value: pos };
+    sh.uniforms.uVatNrm = { value: nrm };
+    sh.uniforms.uVatV = { value: V };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\n' + VAT_GLSL)
+      .replace('#include <begin_vertex>', 'vec3 transformed = mix(vatAt(uVatPos, aVat.x), vatAt(uVatPos, aVat.y), aVat.z);')
+      .replace(
+        '#include <beginnormal_vertex>',
+        'vec3 objectNormal = normalize(mix(vatAt(uVatNrm, aVat.x), vatAt(uVatNrm, aVat.y), aVat.z));\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3( tangent.xyz );\n#endif',
+      );
+  };
+  return m;
+}
+
+/**
+ * Bake a skinned model. spec: clip key -> [clip name, frames, loops]. The result stands on y=0,
+ * HEIGHT tall in its first clip's first frame, facing +Z like everything else in the game.
+ */
+function bake(g: GLTF, spec: Record<ClipKey, [string, number, boolean]>, height: number): Baked {
+  const root = g.scene;
+  root.updateMatrixWorld(true);
+  const meshes: THREE.Mesh[] = [];
+  root.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
+  });
+  let V = 0;
+  for (const m of meshes) V += m.geometry.attributes.position.count;
+
+  // the geometry itself: uv, colour and triangles (positions come from the texture)
+  const uv = new Float32Array(V * 2), col = new Float32Array(V * 3), idx: number[] = [];
+  let map: THREE.Texture | null = null;
+  let off = 0;
+  for (const m of meshes) {
+    const ge = m.geometry, n = ge.attributes.position.count;
+    const mt = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial;
+    map ??= mt.map ?? null;
+    const u = ge.attributes.uv, c = ge.attributes.color;
+    for (let i = 0; i < n; i++) {
+      if (u) uv.set([u.getX(i), u.getY(i)], (off + i) * 2);
+      const r = mt.color.r * (c ? c.getX(i) : 1), gg = mt.color.g * (c ? c.getY(i) : 1), b = mt.color.b * (c ? c.getZ(i) : 1);
+      col.set([r, gg, b], (off + i) * 3);
+    }
+    if (ge.index) for (let i = 0; i < ge.index.count; i++) idx.push(ge.index.getX(i) + off);
+    else for (let i = 0; i < n; i++) idx.push(off + i);
+    off += n;
+  }
+
+  // sample every frame of every clip
+  const keys = Object.keys(spec) as ClipKey[];
+  const F = keys.reduce((s, k) => s + spec[k][1], 0);
+  const P = new Float32Array(F * V * 3), N = new Float32Array(F * V * 3);
+  const mixer = new THREE.AnimationMixer(root);
+  const v = new THREE.Vector3(), a = new THREE.Vector3();
+  const clips = {} as Record<ClipKey, VatClip>;
+  let f = 0;
+  for (const k of keys) {
+    const [name, n, loop] = spec[k];
+    const clip = clipNamed(g, name);
+    clips[k] = { start: f, n, loop };
+    mixer.stopAllAction();
+    const act = clip ? mixer.clipAction(clip) : null;
+    if (act) {
+      act.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+      act.clampWhenFinished = true;
+    }
+    for (let s = 0; s < n; s++, f++) {
+      if (act && clip) {
+        act.reset().play();
+        mixer.setTime((loop ? s / n : s / Math.max(1, n - 1)) * clip.duration * (loop ? 1 : 0.999));
+      }
+      root.updateMatrixWorld(true);
+      let o = 0;
+      for (const m of meshes) {
+        const ge = m.geometry, cnt = ge.attributes.position.count;
+        const sk = (m as THREE.SkinnedMesh).isSkinnedMesh ? (m as THREE.SkinnedMesh) : null;
+        for (let i = 0; i < cnt; i++) {
+          v.fromBufferAttribute(ge.attributes.position as THREE.BufferAttribute, i);
+          a.fromBufferAttribute(ge.attributes.normal as THREE.BufferAttribute, i).add(v);
+          if (sk) {
+            sk.applyBoneTransform(i, v);
+            sk.applyBoneTransform(i, a);
+          }
+          v.applyMatrix4(m.matrixWorld);
+          a.applyMatrix4(m.matrixWorld).sub(v).normalize();
+          const at = (f * V + o + i) * 3;
+          P[at] = v.x; P[at + 1] = v.y; P[at + 2] = v.z;
+          N[at] = a.x; N[at + 1] = a.y; N[at + 2] = a.z;
+        }
+        o += cnt;
+      }
+    }
+  }
+  mixer.stopAllAction();
+
+  // stand it on the ground at the right height
+  const f0 = clips[keys[0]].start;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < V; i++) {
+    const y = P[(f0 * V + i) * 3 + 1];
+    lo = Math.min(lo, y);
+    hi = Math.max(hi, y);
+  }
+  const k = height / (hi - lo);
+  const rows = Math.ceil((F * V) / TEX_W);
+  const tp = new Uint16Array(rows * TEX_W * 4), tn = new Uint16Array(rows * TEX_W * 4);
+  const h = THREE.DataUtils.toHalfFloat;
+  for (let i = 0; i < F * V; i++) {
+    tp[i * 4] = h(P[i * 3] * k);
+    tp[i * 4 + 1] = h((P[i * 3 + 1] - lo) * k);
+    tp[i * 4 + 2] = h(P[i * 3 + 2] * k);
+    tn[i * 4] = h(N[i * 3]);
+    tn[i * 4 + 1] = h(N[i * 3 + 1]);
+    tn[i * 4 + 2] = h(N[i * 3 + 2]);
+  }
+  const tex = (d: Uint16Array) => {
+    const t = new THREE.DataTexture(d, TEX_W, rows, THREE.RGBAFormat, THREE.HalfFloatType);
+    t.needsUpdate = true;
+    return t;
+  };
+  const posT = tex(tp), nrmT = tex(tn);
+
+  const geo = new THREE.BufferGeometry();
+  const p0 = new Float32Array(V * 3);
+  for (let i = 0; i < V; i++) {
+    p0[i * 3] = P[(f0 * V + i) * 3] * k;
+    p0[i * 3 + 1] = (P[(f0 * V + i) * 3 + 1] - lo) * k;
+    p0[i * 3 + 2] = P[(f0 * V + i) * 3 + 2] * k;
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(p0, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(V * 3).fill(0), 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, height / 2, 0), height * 2);
+
+  const mat = vatMaterial(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.85 }), posT, nrmT, V);
+  const depth = vatMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), posT, nrmT, V);
+  return { geo, mat, depth, clips };
+}
+
+/** Load and prepare every model. Never throws: on any failure the game keeps its own figures. */
+export async function loadKit() {
+  const base = `${import.meta.env.BASE_URL}models/`;
+  const loader = new GLTFLoader();
+  const get = (f: string) => loader.loadAsync(base + f);
+  try {
+    const [worker, za, zc, dog] = await Promise.all(['worker.glb', 'zombie_a.glb', 'zombie_c.glb', 'dog.glb'].map(get));
+    const human: Record<ClipKey, [string, number, boolean]> = {
+      idle: ['Idle', 10, true],
+      walk: ['Walk', 16, true],
+      run: ['Run', 12, true],
+      attack: ['Punch', 12, true],
+      death: ['Death', 14, false],
+    };
+    kit.walker = bake(za, human, HUMAN_H);
+    kit.brute = bake(zc, human, HUMAN_H * 1.05);
+    kit.dog = bake(dog, { idle: ['Idle', 10, true], walk: ['Walk', 14, true], run: ['Run', 10, true], attack: ['Headbutt', 10, true], death: ['Death', 12, false] }, 0.72);
+    const box = new THREE.Box3().setFromObject(worker.scene, true);
+    kit.worker = { gltf: worker, fit: HUMAN_H / (box.max.y - box.min.y) };
+  } catch (e) {
+    console.warn('3D models not loaded; using built-in figures', e);
+    for (const k of Object.keys(kit) as (keyof typeof kit)[]) delete kit[k];
+  }
+}

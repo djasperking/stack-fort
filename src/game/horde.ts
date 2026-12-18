@@ -1,6 +1,59 @@
 import * as THREE from 'three';
 import { zombieGeometries, dogGeometry, bearGeometry, patchZombieMaterial } from './characters';
 import { rand, pick, dampAngle } from './util';
+import { kit, type Baked, type ClipKey } from './kit';
+
+/** One instanced mesh drawing every zombie that uses one baked model. */
+class Crowd {
+  mesh: THREE.InstancedMesh;
+  vat: THREE.InstancedBufferAttribute;
+  n = 0;
+  constructor(readonly b: Baked, readonly max: number, scene: THREE.Scene) {
+    this.vat = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4);
+    this.vat.setUsage(THREE.DynamicDrawUsage);
+    const geo = b.geo.clone();
+    geo.setAttribute('aVat', this.vat);
+    this.mesh = new THREE.InstancedMesh(geo, b.mat, max);
+    this.mesh.customDepthMaterial = b.depth;
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+    this.mesh.count = 0;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const c = new THREE.Color(1, 1, 1);
+    for (let i = 0; i < max; i++) this.mesh.setColorAt(i, c);
+    scene.add(this.mesh);
+  }
+  /** Put one zombie in: clip, how far through it (0..1, wraps for loops), its matrix and tint. */
+  add(clip: ClipKey, u: number, m: THREE.Matrix4, c: THREE.Color) {
+    if (this.n >= this.max) return;
+    const cl = this.b.clips[clip];
+    let fa: number, fb: number, t: number;
+    if (cl.loop) {
+      const x = (((u % 1) + 1) % 1) * cl.n;
+      fa = Math.floor(x);
+      fb = (fa + 1) % cl.n;
+      t = x - fa;
+    } else {
+      const x = Math.min(1, Math.max(0, u)) * (cl.n - 1);
+      fa = Math.floor(x);
+      fb = Math.min(cl.n - 1, fa + 1);
+      t = x - fa;
+    }
+    const a = this.vat.array as Float32Array, i = this.n++;
+    a[i * 4] = cl.start + fa;
+    a[i * 4 + 1] = cl.start + fb;
+    a[i * 4 + 2] = t;
+    this.mesh.setMatrixAt(i, m);
+    this.mesh.setColorAt(i, c);
+  }
+  flush() {
+    this.mesh.count = this.n;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceColor!.needsUpdate = true;
+    this.vat.needsUpdate = true;
+    this.n = 0;
+  }
+}
 
 export const ZKind = { Walker: 0, Brute: 1, Giant: 2, Dog: 3, Wolf: 4, Bear: 5 } as const;
 export type ZKind = (typeof ZKind)[keyof typeof ZKind];
@@ -32,6 +85,8 @@ export interface Zed {
   moving: boolean;
   /** leaning on the fence (arms pound it) */
   atFence: boolean;
+  /** which of the zombie models an ordinary walker wears */
+  look: number;
 }
 
 const SHIRTS = [0x5b84e8, 0xd95454, 0x4fae66, 0xdca43b, 0x9566cc, 0x6f7c8c, 0xd7dde4, 0x3c9ea0, 0xe07fb0, 0x8c6a4a];
@@ -75,6 +130,8 @@ export class Horde {
   private dogAnim: THREE.InstancedBufferAttribute;
   private bearAnim: THREE.InstancedBufferAttribute;
   private t = 0;
+  /** the real models, when they loaded: walkers (two looks), brutes and giants, dogs and wolves */
+  private crowds: Crowd[] | null = null;
 
   constructor(scene: THREE.Scene) {
     const g = zombieGeometries();
@@ -125,6 +182,10 @@ export class Horde {
     this.bears.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(this.bears);
     for (let i = 0; i < MAXB; i++) this.bears.setColorAt(i, this.c.set(0xffffff));
+    if (kit.walker && kit.brute && kit.dog) {
+      // walkers are slim or heavy-set; brutes and giants are the heavy-set model, bigger
+      this.crowds = [new Crowd(kit.walker, MAX, scene), new Crowd(kit.brute, MAX, scene), new Crowd(kit.dog, MAXD, scene)];
+    }
   }
 
   get alive() {
@@ -161,6 +222,7 @@ export class Horde {
       hitFlash: 0,
       moving: true,
       atFence: false,
+      look: Math.random() < 0.68 ? 0 : 1,
     };
     this.list.push(z);
     return z;
@@ -357,8 +419,40 @@ export class Horde {
     const { m4, q, e, p, s, c } = this;
     const white = new THREE.Color(0xffffff);
     let hi = 0, di = 0, bi = 0;
+    const cr = this.crowds;
     for (const z of this.list) {
       const dog = z.kind >= ZKind.Dog;
+      if (cr && z.kind !== ZKind.Bear) {
+        // a real model: upright, its own animation does the walking, punching and falling
+        const crowd = dog ? cr[2] : z.kind === ZKind.Walker ? cr[z.look] : cr[1];
+        let sc = z.scale, clip: ClipKey, u: number;
+        if (z.dying) {
+          clip = 'death';
+          u = z.dying / 0.5;
+          if (z.dying > 0.5) sc *= Math.max(0.01, 1 - (z.dying - 0.5) / 0.25);
+        } else if (z.atFence) {
+          clip = 'attack';
+          u = this.t * (dog ? 1.6 : 0.9) + z.phase * 0.17;
+        } else if (z.moving) {
+          clip = dog ? 'run' : 'walk';
+          u = z.phase / (Math.PI * 2);
+        } else {
+          clip = 'idle';
+          u = this.t * 0.4 + z.phase * 0.1;
+        }
+        if (z.hitFlash > 0) sc *= 1.06;
+        e.set(0, z.yaw, 0);
+        q.setFromEuler(e);
+        p.set(z.x, 0, z.z);
+        s.set(sc, sc, sc);
+        m4.compose(p, q, s);
+        // each one a slightly different shade of rot
+        const shade = 0.78 + 0.22 * Math.abs(Math.sin(z.tx * 12.9898 + z.speed * 78.233));
+        c.set(z.kind === ZKind.Wolf ? 0xaab4c0 : z.boss ? 0xffb0a0 : 0xffffff).multiplyScalar(z.boss ? 1 : shade);
+        if (z.hitFlash > 0) c.multiplyScalar(2.6);
+        crowd.add(clip, u, m4, c);
+        continue;
+      }
       const sw = Math.sin(z.phase);
       // lumbering: hunched forward, rolling side to side, shoving when at the fence
       const shove = z.atFence ? Math.max(0, Math.sin(this.t * (dog ? 9 : 5) + z.phase)) : 0;
@@ -404,6 +498,7 @@ export class Horde {
         hi++;
       }
     }
+    if (cr) for (const k of cr) k.flush();
     this.body.count = this.shirt.count = hi;
     this.dogs.count = di;
     this.bears.count = bi;

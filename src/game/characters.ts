@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rbox, mat, part, damp } from './util';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { kit, clipNamed } from './kit';
 
 /* ================================================================== builder (player and helpers) */
 
@@ -32,6 +34,85 @@ export interface Rig {
   elbowL: THREE.Group;
   elbowR: THREE.Group;
   carry: THREE.Group;
+  /** set when the rig is the real model: its animations */
+  mix?: THREE.AnimationMixer;
+  acts?: Record<string, THREE.AnimationAction>;
+  cur?: string;
+  /** swinging a tool: swings per second (0 = not working) */
+  work?: number;
+  /** where a tool sits in the hand, relative to elbowR */
+  handY: number;
+  /** height of the top of the head above the head group */
+  headTop: number;
+}
+
+/** A group on a bone that cancels the bone's rest rotation and scale, so things attach in plain metres. */
+function attachTo(bone: THREE.Object3D) {
+  const g = new THREE.Group();
+  const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+  bone.matrixWorld.decompose(p, q, s);
+  g.quaternion.copy(q).invert();
+  g.scale.set(1 / s.x, 1 / s.y, 1 / s.z);
+  bone.add(g);
+  return g;
+}
+
+/** The worker model, dressed in a job's colours. */
+function buildModelWorker(look: Look): Rig {
+  const k = kit.worker!;
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  const model = SkeletonUtils.clone(k.gltf.scene);
+  model.scale.setScalar(k.fit);
+  const box = new THREE.Box3().setFromObject(k.gltf.scene, true);
+  model.position.y = -box.min.y * k.fit;
+  body.add(model);
+  const paint: Record<string, number> = { Shirt: look.vest, UnderShirt: look.shirt, Pants: look.pants, Skin: look.skin, Hair: look.hair, Boots: 0x3a2a1c };
+  model.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.castShadow = true;
+    const src = m.material as THREE.MeshStandardMaterial;
+    const c = paint[src.name];
+    if (c !== undefined) {
+      m.material = src.clone();
+      (m.material as THREE.MeshStandardMaterial).color.set(c);
+    }
+    m.frustumCulled = false;
+  });
+  body.updateMatrixWorld(true);
+  // the loader drops dots from names ("Fist.R" becomes "FistR")
+  const bone = (n: string) => {
+    let hit: THREE.Object3D | undefined;
+    model.traverse((o) => {
+      if (!hit && o.name.replace(/[.\s]/g, '') === n.replace(/[.\s]/g, '')) hit = o;
+    });
+    return hit ?? model;
+  };
+  const head = attachTo(bone('Head'));
+  const hand = attachTo(bone('Fist.R'));
+  // how high the head goes above its bone, for the hat
+  const hp = new THREE.Vector3();
+  bone('Head').getWorldPosition(hp);
+  const top = (box.max.y - box.min.y) * k.fit - hp.y;
+  const mix = new THREE.AnimationMixer(model);
+  const acts: Record<string, THREE.AnimationAction> = {};
+  for (const [key, name] of [['idle', 'Idle'], ['walk', 'Walk'], ['run', 'Run'], ['work', 'Dagger_Attack2']] as const) {
+    const c = clipNamed(k.gltf, name);
+    if (c) acts[key] = mix.clipAction(c);
+  }
+  acts.idle?.play();
+  const carry = new THREE.Group();
+  carry.position.set(0, 1.0, 0.42);
+  body.add(carry);
+  const dummy = () => new THREE.Group();
+  return {
+    root, body, head, carry,
+    legL: dummy(), legR: dummy(), kneeL: dummy(), kneeR: dummy(),
+    armL: dummy(), armR: dummy(), elbowL: dummy(), elbowR: hand,
+    mix, acts, cur: 'idle', work: 0, handY: 0, headTop: top,
+  };
 }
 
 const capCache = new Map<string, THREE.BufferGeometry>();
@@ -45,6 +126,7 @@ const sph = (r: number, w = 16, h = 12) => new THREE.SphereGeometry(r, w, h);
 
 /** A builder with real proportions: hips, knees, shoulders and elbows that bend. Faces +Z. */
 export function buildWorker(look: Look = PLAYER): Rig {
+  if (kit.worker) return buildModelWorker(look);
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -122,6 +204,7 @@ export function buildWorker(look: Look = PLAYER): Rig {
     root, body, head, carry,
     legL: L.hip, legR: R.hip, kneeL: L.knee, kneeR: R.knee,
     armL: AL.sh, armR: AR.sh, elbowL: AL.el, elbowR: AR.el,
+    handY: -0.29, headTop: 0.23,
   };
 }
 
@@ -133,6 +216,22 @@ export function buildWorker(look: Look = PLAYER): Rig {
 export function animateRig(rig: Rig, st: { walk: number; amt?: number }, speed: number, maxSpeed: number, holding: boolean, dt: number) {
   st.amt = damp(st.amt ?? 0, Math.min(1, speed / maxSpeed), 6, dt);
   const amt = st.amt;
+  if (rig.mix && rig.acts) {
+    // the model's own animations, blended as the pace changes
+    const want = speed > 3.4 ? 'run' : speed > 0.15 ? 'walk' : rig.work ? 'work' : 'idle';
+    const A = rig.acts;
+    if (want !== rig.cur && A[want]) {
+      const from = rig.cur ? A[rig.cur] : undefined;
+      A[want].reset().setEffectiveWeight(1).play();
+      if (from) from.crossFadeTo(A[want], 0.2, false);
+      rig.cur = want;
+    }
+    if (A.walk) A.walk.timeScale = Math.min(1.7, Math.max(0.6, speed / 1.5));
+    if (A.run) A.run.timeScale = Math.min(1.4, Math.max(0.75, speed / 5));
+    if (A.work && rig.work) A.work.timeScale = A.work.getClip().duration * rig.work;
+    rig.mix.update(dt);
+    return;
+  }
   st.walk += dt * (3.4 + speed * 1.45) * (0.35 + 0.65 * amt);
   const sw = Math.sin(st.walk), cw = Math.cos(st.walk);
   const ease = (v: number, to: number) => damp(v, to, 18, dt);
