@@ -1,3 +1,4 @@
+import { surface, setSurface } from './surfaces';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { pineGeometries, buildCrate } from './models';
@@ -38,8 +39,9 @@ interface FLog extends Log {
   shade: number;
 }
 
-const WOOD = [0xb8723d, 0xcc8a4e, 0xc27e45];
-const STONE = [0x9a9890, 0xaeaba2, 0x8c8a84];
+// tints over the bark and rock scans
+const WOOD = [0xe6c8a8, 0xf4dcc0, 0xd9b896];
+const STONE = [0xe8e6e0, 0xf6f4ee, 0xd8d6d0];
 
 export class Fence {
   logs: FLog[] = [];
@@ -93,7 +95,7 @@ export class Fence {
       }
     }
     const geo = new THREE.CapsuleGeometry(0.17, 1, 3, 8).translate(0, 0.5, 0);
-    this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }), this.logs.length);
+    this.mesh = new THREE.InstancedMesh(geo, surface(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }), 'bark'), this.logs.length);
     this.logs.forEach((l, i) => this.mesh.setColorAt(i, this.c.set(WOOD[l.shade])));
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
@@ -137,6 +139,7 @@ export class Fence {
   refresh() {
     const thick = this.level >= 3 ? 1.4 : this.level >= 1 ? 1.22 : 1;
     const stone = this.level >= 3;
+    setSurface(this.mesh.material as THREE.Material, stone ? 'stone' : 'bark');
     this.logs.forEach((l, i) => {
       const vis = this.shown.has(l.tag);
       const sec = l.sec >= 0 ? this.sections[l.sec] : null;

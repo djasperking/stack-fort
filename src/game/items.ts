@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { rbox, mat } from './util';
+import { brickMaterial, stoneMaterial } from './surfaces';
 
 export type Kind = 'brick' | 'fire' | 'coin' | 'stone' | 'iron';
 
 const coinGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.07, 18);
 const MATS: Record<Kind, THREE.Material> = {
-  brick: mat(0xd9452e, 0.55),
-  fire: mat(0xff8c1f, 0.4, 0, 0xff4a00, 0.9),
+  brick: brickMaterial(),
+  // a fire brick: the same clay, glowing hot
+  fire: brickMaterial(0xffc08a, 0xff4a00, 0.55),
   coin: mat(0xffc83a, 0.28, 0.65, 0x6a4200, 0.35),
-  stone: mat(0x9d9a92, 0.95),
+  stone: stoneMaterial(),
   iron: mat(0x6a4a3e, 0.45, 0.7),
 };
 

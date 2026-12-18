@@ -1,6 +1,7 @@
 import './style.css';
 import { Game } from './game/game';
 import { loadKit } from './game/kit';
+import { dressScene } from './game/surfaces';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const playBtn = document.getElementById('play') as HTMLButtonElement;
@@ -8,6 +9,8 @@ playBtn.disabled = true;
 await loadKit();
 playBtn.disabled = false;
 const game = new Game(canvas);
+// real wood, brick and stone on everything built from plain shapes
+dressScene(game.scene);
 
 // stop phones zooming or scrolling while you play
 for (const ev of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu']) {
