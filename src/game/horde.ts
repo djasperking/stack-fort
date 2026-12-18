@@ -211,9 +211,15 @@ export class Horde {
     this.bears.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(this.bears);
     for (let i = 0; i < MAXB; i++) this.bears.setColorAt(i, this.c.set(0xffffff));
-    if (kit.walker && kit.brute && kit.dog) {
-      // walkers are slim or heavy-set; brutes and giants are the heavy-set model, bigger
-      this.crowds = [new Crowd(kit.walker, MAX, scene), new Crowd(kit.brute, MAX, scene), new Crowd(kit.dog, MAXD, scene)];
+    if (kit.walker && kit.walker2 && kit.brute && kit.boss && kit.dog) {
+      // walkers: the cop or the girl; brutes and giants: the soldier; bosses: the parasite
+      this.crowds = [
+        new Crowd(kit.walker, MAX, scene),
+        new Crowd(kit.walker2, MAX, scene),
+        new Crowd(kit.brute, MAX, scene),
+        new Crowd(kit.dog, MAXD, scene),
+        new Crowd(kit.boss, 12, scene),
+      ];
     }
   }
 
@@ -251,7 +257,7 @@ export class Horde {
       hitFlash: 0,
       moving: true,
       atFence: false,
-      look: Math.random() < 0.68 ? 0 : 1,
+      look: Math.random() < 0.55 ? 0 : 1,
       side,
       gap: 99,
       sprint: false,
@@ -544,7 +550,7 @@ export class Horde {
       const dog = z.kind >= ZKind.Dog;
       if (cr && z.kind !== ZKind.Bear) {
         // a real model: upright, its own animation does the walking, punching and falling
-        const crowd = dog ? cr[2] : z.kind === ZKind.Walker ? cr[z.look] : cr[1];
+        const crowd = dog ? cr[3] : z.boss ? cr[4] : z.kind === ZKind.Walker ? cr[z.look] : cr[2];
         let sc = z.scale, clip: ClipKey, u: number, y = -(1 - z.rise) * 1.9 - (z.side === 1 && !z.inside ? wade(z.x, z.z) : 0);
         if (z.dying) {
           clip = 'death';

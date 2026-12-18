@@ -29,7 +29,7 @@ export interface WorkerKit {
 }
 
 /** Filled in by loadKit(); empty when the models could not be loaded (the game then draws its own figures). */
-export const kit: { worker?: WorkerKit; walker?: Baked; brute?: Baked; dog?: Baked } = {};
+export const kit: { worker?: WorkerKit; walker?: Baked; walker2?: Baked; brute?: Baked; boss?: Baked; dog?: Baked } = {};
 
 const TEX_W = 1024;
 export const HUMAN_H = 1.72;
@@ -85,11 +85,14 @@ function bake(g: GLTF, spec: Record<ClipKey, [string, number, boolean]>, height:
   // the geometry itself: uv, colour and triangles (positions come from the texture)
   const uv = new Float32Array(V * 2), col = new Float32Array(V * 3), idx: number[] = [];
   let map: THREE.Texture | null = null;
+  let alphaTest = 0, side: THREE.Side = THREE.FrontSide;
   let off = 0;
   for (const m of meshes) {
     const ge = m.geometry, n = ge.attributes.position.count;
     const mt = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial;
     map ??= mt.map ?? null;
+    alphaTest = Math.max(alphaTest, mt.alphaTest);
+    if (mt.side === THREE.DoubleSide) side = THREE.DoubleSide;
     const u = ge.attributes.uv, c = ge.attributes.color;
     for (let i = 0; i < n; i++) {
       if (u) uv.set([u.getX(i), u.getY(i)], (off + i) * 2);
@@ -189,8 +192,9 @@ function bake(g: GLTF, spec: Record<ClipKey, [string, number, boolean]>, height:
   geo.setIndex(idx);
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, height / 2, 0), height * 2);
 
-  const mat = vatMaterial(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.85 }), posT, nrmT, V);
-  const depth = vatMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), posT, nrmT, V);
+  const mat = vatMaterial(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.85, alphaTest, side }), posT, nrmT, V);
+  // cut-outs (torn cloth, hair) cast cut-out shadows too
+  const depth = vatMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: alphaTest ? map : null, alphaTest, side }), posT, nrmT, V);
   return { geo, mat, depth, clips };
 }
 
@@ -200,18 +204,23 @@ export async function loadKit() {
   const loader = new GLTFLoader();
   const get = (f: string) => loader.loadAsync(base + f);
   try {
-    const [worker, za, zc, dog] = await Promise.all(['worker.glb', 'zombie_a.glb', 'zombie_c.glb', 'dog.glb'].map(get));
-    const human: Record<ClipKey, [string, number, boolean]> = {
-      idle: ['Idle', 10, true],
-      walk: ['Walk', 16, true],
+    const [worker, cop, girl, war, para, dog] = await Promise.all(
+      ['worker.glb', 'copzombie.glb', 'zombiegirl.glb', 'warzombie.glb', 'parasite.glb', 'dog.glb'].map(get),
+    );
+    // Mixamo motion-captured moves (see tools/convert.ts)
+    const zed = (walk: string, death: string): Record<ClipKey, [string, number, boolean]> => ({
+      idle: ['Idle', 14, true],
+      walk: [walk, 18, true],
       run: ['Run', 12, true],
-      attack: ['Punch', 12, true],
-      death: ['Death', 14, false],
-      climb: ['Jump', 10, false],
-      hit: ['HitReact', 8, false],
-    };
-    kit.walker = bake(za, human, HUMAN_H);
-    kit.brute = bake(zc, human, HUMAN_H * 1.05);
+      attack: ['Attack', 22, true],
+      death: [death, 16, false],
+      climb: ['Climb', 16, false],
+      hit: ['Hit', 10, false],
+    });
+    kit.walker = bake(cop, zed('Walk', 'Death'), HUMAN_H);
+    kit.walker2 = bake(girl, zed('Shamble', 'Death2'), HUMAN_H * 0.95);
+    kit.brute = bake(war, zed('Walk', 'Death'), HUMAN_H * 1.08);
+    kit.boss = bake(para, zed('Walk', 'Death'), HUMAN_H * 1.1);
     kit.dog = bake(dog, { idle: ['Idle', 10, true], walk: ['Walk', 14, true], run: ['Run', 10, true], attack: ['Headbutt', 10, true], death: ['Death', 12, false], climb: ['Jump_Start', 6, false], hit: ['Idle', 4, false] }, 0.72);
     const box = new THREE.Box3().setFromObject(worker.scene, true);
     kit.worker = { gltf: worker, fit: HUMAN_H / (box.max.y - box.min.y) };

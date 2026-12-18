@@ -1,5 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import { networkInterfaces } from 'node:os';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
 
 /** /__lan tells the game which address a phone on the same Wi-Fi should open. */
 function lanAddress(): Plugin {
@@ -22,7 +24,36 @@ function lanAddress(): Plugin {
   };
 }
 
+/**
+ * Dev only: the asset converter (tools/convert.html) posts finished files here and they are
+ * written into public/. Only plain names under models/ and fx/ are accepted.
+ */
+function saveAsset(): Plugin {
+  return {
+    name: 'stack-fort-save',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/__save', (req, res) => {
+        const f = new URL(req.url ?? '', 'http://x').searchParams.get('f') ?? '';
+        if (req.method !== 'POST' || !/^(models|fx)\/[a-z0-9_]+\.(glb|png|jpg)$/.test(f)) {
+          res.statusCode = 400;
+          res.end('bad');
+          return;
+        }
+        const parts: Buffer[] = [];
+        req.on('data', (c: Buffer) => parts.push(c));
+        req.on('end', () => {
+          const out = resolve(server.config.publicDir, f);
+          mkdirSync(dirname(out), { recursive: true });
+          writeFileSync(out, Buffer.concat(parts));
+          res.end(String(Buffer.concat(parts).length));
+        });
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [lanAddress()],
+  plugins: [lanAddress(), saveAsset()],
   server: { port: 5273, strictPort: true, host: true },
 });

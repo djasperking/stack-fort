@@ -83,22 +83,25 @@ function buildModelWorker(look: Look): Rig {
   });
   body.updateMatrixWorld(true);
   // the loader drops dots from names ("Fist.R" becomes "FistR")
-  const bone = (n: string) => {
+  // Mixamo bones are "mixamorig1RightHand" and so on: match on the end of the name
+  const bone = (...names: string[]) => {
     let hit: THREE.Object3D | undefined;
-    model.traverse((o) => {
-      if (!hit && o.name.replace(/[.\s]/g, '') === n.replace(/[.\s]/g, '')) hit = o;
-    });
+    for (const n of names)
+      model.traverse((o) => {
+        if (!hit && (o as THREE.Bone).isBone && o.name.replace(/[.\s]/g, '').endsWith(n.replace(/[.\s]/g, ''))) hit = o;
+      });
     return hit ?? model;
   };
   const head = attachTo(bone('Head'));
-  const hand = attachTo(bone('Fist.R'));
+  const hand = attachTo(bone('RightHand', 'Fist.R'));
   // how high the head goes above its bone, for the hat
   const hp = new THREE.Vector3();
   bone('Head').getWorldPosition(hp);
+  hp.sub(body.getWorldPosition(new THREE.Vector3()));
   const top = (box.max.y - box.min.y) * k.fit - hp.y;
   const mix = new THREE.AnimationMixer(model);
   const acts: Record<string, THREE.AnimationAction> = {};
-  for (const [key, name] of [['idle', 'Idle'], ['walk', 'Walk'], ['run', 'Run'], ['work', 'Dagger_Attack2']] as const) {
+  for (const [key, name] of [['idle', 'Idle'], ['walk', 'Walk'], ['run', 'Run'], ['work', 'Work']] as const) {
     const c = clipNamed(k.gltf, name);
     if (c) acts[key] = mix.clipAction(c);
   }

@@ -1,6 +1,11 @@
-3D models by Quaternius (https://quaternius.com), downloaded from poly.pizza.
+Characters and motion-captured moves from Mixamo (https://www.mixamo.com, Adobe), used under
+Mixamo's terms for use in games. Converted and slimmed down by tools/convert.ts from the
+original downloads (kept out of the repository in raw/).
 
-worker.glb    "Character Animated"  https://poly.pizza/m/DgOCW9ZCRJ  CC0 1.0
-zombie_a.glb  "Zombie"              https://poly.pizza/m/VlXjG0N8Eg  CC0 1.0
-zombie_c.glb  "Zombie"              https://poly.pizza/m/22K0aSZkHV  CC BY 3.0 (credit: Quaternius)
-dog.glb       "Dog"                 https://poly.pizza/m/2kUk0QqpCg  CC0 1.0
+worker.glb      "Pete"            moves: Pro Melee Axe Pack, Farming Pack
+copzombie.glb   "Copzombie"       moves: Not So Scary Zombie Pack, Zombie Death, Climbing Down, Zombie Crawl
+zombiegirl.glb  "Zombiegirl"      same moves, plus Zombie Dying
+warzombie.glb   "Warzombie"       same moves
+parasite.glb    "Parasite"        same moves (the wave boss)
+
+dog.glb  "Dog" by Quaternius (https://quaternius.com), from poly.pizza  https://poly.pizza/m/2kUk0QqpCg  CC0 1.0
