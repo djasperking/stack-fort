@@ -202,7 +202,17 @@ function bake(g: GLTF, spec: Record<ClipKey, [string, number, boolean]>, height:
 export async function loadKit() {
   const base = `${import.meta.env.BASE_URL}models/`;
   const loader = new GLTFLoader();
-  const get = (f: string) => loader.loadAsync(base + f);
+  // a busy server can drop a file now and then: try each one up to three times
+  const get = async (f: string) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await loader.loadAsync(base + f);
+      } catch (e) {
+        if (i >= 2) throw e;
+        await new Promise((r) => setTimeout(r, 800 * (i + 1)));
+      }
+    }
+  };
   try {
     const [worker, cop, girl, war, para, dog] = await Promise.all(
       ['worker.glb', 'copzombie.glb', 'zombiegirl.glb', 'warzombie.glb', 'parasite.glb', 'dog.glb'].map(get),
