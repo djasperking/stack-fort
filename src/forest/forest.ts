@@ -92,6 +92,10 @@ interface Worker {
   /** walking from the bus to their post */
   arriving: boolean;
   slot: number;
+  /** why the worker is standing about, shown over their head after a moment */
+  status: string;
+  idleT: number;
+  tag: Tag | null;
 }
 
 interface Customer {
@@ -789,7 +793,7 @@ export class Forest {
     const { home, face } = this.post(job, slot);
     const big = job === 'jack' || job === 'hauler';
     const w: Worker = {
-      id: this.nextId++, rig, pos: home.clone(), yaw: face, st: { walk: 0, amt: 0 }, job, tree: null, phase: '', hitT: 0, home, face, riding: !instant, arriving: false, slot,
+      id: this.nextId++, rig, pos: home.clone(), yaw: face, st: { walk: 0, amt: 0 }, job, tree: null, phase: '', hitT: 0, home, face, riding: !instant, arriving: false, slot, status: '', idleT: 0, tag: null,
       carry: new Stack(rig.carry, big ? 6 : 10, (i, o) =>
         w.carry.items[0]?.k === 'log' ? o.set(((i % 2) - 0.5) * 0.32, 0.12 + Math.floor(i / 2) * 0.28, 0) : o.set(0, 0.12 + i * 0.075, 0),
       ),
@@ -2083,7 +2087,7 @@ export class Forest {
         } else if (this.spare < this.spareMeshes.length) {
           const e = w.carry.pop();
           if (e) this.toSpare(e.m);
-        }
+        } else w.status = 'SAW FULL';
       }
     }
     return sp;
@@ -2116,6 +2120,7 @@ export class Forest {
     for (const w of this.workers) {
       if (w.riding) continue;
       let sp = 0;
+      w.status = '';
       if (w.job !== 'staff') w.rig.work = 0;
       if (w.arriving) {
         sp = this.walk(w, w.home, 3.4, dt);
@@ -2136,6 +2141,13 @@ export class Forest {
       if (seen) animateRig(w.rig, w.st, sp, 3.4, w.carry.count > 0, dt);
       w.rig.root.position.copy(w.pos);
       w.rig.root.rotation.y = w.yaw;
+      w.idleT = w.status ? w.idleT + dt : 0;
+      if (w.idleT > 1.2 && seen) {
+        w.tag ??= new Tag(this.scene, 1.5);
+        w.tag.draw(w.status, null, '#ffd25a');
+        w.tag.sprite.position.set(w.pos.x, 2.55, w.pos.z);
+        w.tag.sprite.visible = true;
+      } else if (w.tag) w.tag.sprite.visible = false;
     }
     this.spread();
   }
@@ -2172,9 +2184,19 @@ export class Forest {
     return sp;
   }
 
+  /** can the saws take more logs right now (the starter saw's stack, its spare pile, or the timber works' log pile)? */
+  private roomForLogs() {
+    return this.yard || this.sawIn.room > 0 || this.spare < this.spareMeshes.length;
+  }
+
   private updateJack(w: Worker, dt: number) {
     let sp = 0;
     if (w.phase === 'go') {
+      // felled logs nearby come first, as long as the saws have room for them
+      if (!w.tree && w.carry.room > 0 && this.roomForLogs() && this.nearestLoose(w.pos, 12)) {
+        w.phase = 'collect';
+        return 0;
+      }
       if (!w.tree || w.tree.state !== 'stand') {
         if (w.tree) w.tree.claimed = false;
         w.tree = this.nearestTree(w.pos, true)?.tree ?? null;
@@ -2184,6 +2206,14 @@ export class Forest {
         const t = w.tree, a = Math.atan2(w.pos.x - t.x, w.pos.z - t.z);
         sp = this.walk(w, V(t.x + Math.sin(a) * 1.1, t.z + Math.cos(a) * 1.1), 3.3, dt);
         if (!sp) w.phase = 'chop';
+      } else {
+        // every pine is down or taken: wait at camp until they grow back (or a new grove is bought)
+        if (w.carry.count && this.roomForLogs()) w.phase = 'deliver';
+        sp = this.walk(w, w.home, 3.0, dt);
+        if (!sp) {
+          w.status = 'NO TREES';
+          w.yaw = dampAngle(w.yaw, w.face, 8, dt);
+        }
       }
     } else if (w.phase === 'chop') {
       const t = w.tree;
@@ -2199,7 +2229,8 @@ export class Forest {
       } else if (t.state === 'stump') {
         t.claimed = false;
         w.tree = null;
-        w.phase = 'collect';
+        // when the saws are backed up, leave the logs lying and fell the next pine
+        w.phase = this.roomForLogs() ? 'collect' : 'go';
       }
     } else if (w.phase === 'collect') {
       sp = this.grab(w, 10, dt);
@@ -2217,10 +2248,11 @@ export class Forest {
   private updateHauler(w: Worker, dt: number) {
     let sp = 0;
     if (w.phase === 'collect') {
-      sp = this.grab(w, 1e9, dt);
+      sp = w.carry.count || this.roomForLogs() ? this.grab(w, 1e9, dt) : -1;
       if (sp < 0) {
         if (w.carry.count) w.phase = 'deliver';
         sp = w.carry.count ? 0 : this.walk(w, w.home, 3.0, dt);
+        if (!sp && !w.carry.count) w.status = this.roomForLogs() ? 'NO LOGS' : 'SAW FULL';
       }
     } else {
       sp = this.dropLogs(w, dt);
