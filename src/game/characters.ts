@@ -44,6 +44,8 @@ export interface Rig {
   handY: number;
   /** height of the top of the head above the head group */
   headTop: number;
+  /** the real model's bones by name ending (e.g. 'LeftForeArm') */
+  bone?: (...names: string[]) => THREE.Object3D;
 }
 
 /** A group on a bone that cancels the bone's rest rotation and scale, so things attach in plain metres. */
@@ -114,7 +116,7 @@ function buildModelWorker(look: Look): Rig {
     root, body, head, carry,
     legL: dummy(), legR: dummy(), kneeL: dummy(), kneeR: dummy(),
     armL: dummy(), armR: dummy(), elbowL: dummy(), elbowR: hand,
-    mix, acts, cur: 'idle', work: 0, handY: 0, headTop: top,
+    mix, acts, cur: 'idle', work: 0, handY: 0, headTop: top, bone,
   };
 }
 

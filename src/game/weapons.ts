@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { rbox, mat, part } from './util';
-import { buildWorker, ARCHER } from './characters';
+import { buildWorker, ARCHER, type Rig } from './characters';
 
 /** The four weapon types. Every model faces -Z (toward the horde) when its group has no rotation. */
 export type WType = 'catapult' | 'ballista' | 'cannon' | 'flamer' | 'archer';
@@ -257,6 +257,7 @@ function archer(): WeaponModel {
   rig.root.rotation.y = Math.PI;
   rig.root.scale.setScalar(0.95);
   turret.add(rig.root);
+  if (rig.bone && rig.mix) return modelArcher(g, turret, rig, dark);
   const bow = part(new THREE.TorusGeometry(0.45, 0.025, 6, 18, Math.PI * 0.9), dark, 0, -0.3, 0.05, rig.elbowL);
   bow.rotation.set(0, Math.PI / 2, Math.PI / 2 + Math.PI * 0.05);
   const quiver = part(new THREE.CylinderGeometry(0.08, 0.07, 0.5, 10), mat(0x7a4a24, 0.8), 0.1, 1.35, -0.2, rig.body);
@@ -272,6 +273,103 @@ function archer(): WeaponModel {
       rig.armR.rotation.x = -1.45 + draw * 0.1;
       rig.elbowR.rotation.x = -draw * 1.5;
       rig.armR.rotation.z = -0.1;
+    },
+  };
+}
+
+/**
+ * The real (Mixamo) archer: there is no bow animation, so the arm bones are aimed by hand each frame.
+ * The left arm holds the bow out at the target; the right hand draws the string to the cheek and lets go.
+ * Directions are in the turret's space, where the archer faces -Z and his right side is +X.
+ */
+function modelArcher(g: THREE.Group, turret: THREE.Group, rig: Rig, wood: THREE.Material): WeaponModel {
+  const B = rig.bone!;
+  const bones = {
+    spine: B('Spine2', 'Spine1'), armL: B('LeftArm'), foreL: B('LeftForeArm'), handL: B('LeftHand'),
+    armR: B('RightArm'), foreR: B('RightForeArm'), handR: B('RightHand'), head: B('Head'),
+  };
+  const rest = new Map<THREE.Object3D, THREE.Quaternion>();
+  for (const b of Object.values(bones)) rest.set(b, b.quaternion.clone());
+  // the bow: a tall arc held upright, belly toward the target, with a string
+  const bow = new THREE.Group();
+  // grip in the fist, limbs curving back toward the archer to tips with a slight recurve
+  const H = 0.46, D = 0.16;
+  for (const sy of [1, -1]) {
+    const c = new THREE.CubicBezierCurve3(V(0, 0, 0), V(0, sy * H * 0.5, 0.02), V(0, sy * H * 0.95, D * 0.8), V(0, sy * H, D));
+    const limb = new THREE.Mesh(new THREE.TubeGeometry(c, 12, 0.017, 6), wood);
+    limb.castShadow = true;
+    bow.add(limb);
+  }
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.11, 8), mat(0x3a2414, 0.9));
+  bow.add(grip);
+  turret.add(bow);
+  const tipA = new THREE.Vector3(), tipB = new THREE.Vector3();
+  const strGeo = new THREE.BufferGeometry().setFromPoints([tipA, tipA, tipB]);
+  const string = new THREE.Line(strGeo, new THREE.LineBasicMaterial({ color: 0xe8e2d0 }));
+  string.frustumCulled = false;
+  turret.add(string);
+  const arrow = arrowMesh();
+  arrow.scale.setScalar(0.62);
+  turret.add(arrow);
+
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), cur = new THREE.Vector3(), want = new THREE.Vector3();
+  const q = new THREE.Quaternion(), pq = new THREE.Quaternion(), tq = new THREE.Quaternion();
+  /** turn a bone so it points from itself to its child along dir (turret space) */
+  const aim = (bone: THREE.Object3D, child: THREE.Object3D, dir: THREE.Vector3) => {
+    bone.updateWorldMatrix(true, true);
+    bone.getWorldPosition(a);
+    child.getWorldPosition(b);
+    cur.subVectors(b, a).normalize();
+    turret.getWorldQuaternion(tq);
+    want.copy(dir).normalize().applyQuaternion(tq);
+    q.setFromUnitVectors(cur, want);
+    bone.getWorldQuaternion(pq);
+    pq.premultiply(q);
+    bone.parent!.getWorldQuaternion(q);
+    bone.quaternion.copy(q.invert().multiply(pq));
+  };
+  const loc = (o: THREE.Object3D, out: THREE.Vector3) => turret.worldToLocal(o.getWorldPosition(out));
+  const dUpR = new THREE.Vector3(), dForeR = new THREE.Vector3();
+  const handL = new THREE.Vector3(), handR = new THREE.Vector3(), cheek = new THREE.Vector3();
+
+  return {
+    group: g,
+    turret,
+    muzzle: V(0, 1.45, -0.6),
+    pose: (s) => {
+      // pulled back at rest, a quick snap forward when the arrow goes, then nocks and draws again
+      const draw = s > 0.75 ? 0 : 1 - s / 0.75;
+      for (const [bn, r] of rest) bn.quaternion.copy(r);
+      // stand side-on to the target, as archers do
+      bones.spine.rotateY(0.55);
+      // bow arm straight out at the target, a little high
+      aim(bones.armL, bones.foreL, V(0.12, 0.1, -1));
+      aim(bones.foreL, bones.handL, V(0.1, 0.1, -1));
+      // draw arm: elbow comes back level with the shoulder, hand to the cheek
+      dUpR.set(0.05, 0.05, -1).lerp(V(0.55, 0.12, 0.85), draw);
+      aim(bones.armR, bones.foreR, dUpR);
+      loc(bones.head, cheek).add(V(0.02, 0.03, -0.06));
+      loc(bones.foreR, a);
+      dForeR.subVectors(cheek, a);
+      dForeR.lerp(V(0, 0.05, -1), 1 - draw);
+      aim(bones.foreR, bones.handR, dForeR);
+      bones.head.rotateY(-0.5);
+      // the bow sits in the left fist, the string runs from tip to right hand to tip
+      loc(bones.handL, handL);
+      loc(bones.handR, handR);
+      bow.position.copy(handL);
+      tipA.set(handL.x, handL.y + H, handL.z + D);
+      tipB.set(handL.x, handL.y - H, handL.z + D);
+      const nock = draw > 0.05 ? handR : V(handL.x, handL.y, handL.z + D);
+      const p = strGeo.attributes.position as THREE.BufferAttribute;
+      p.setXYZ(0, tipA.x, tipA.y, tipA.z);
+      p.setXYZ(1, nock.x, nock.y, nock.z);
+      p.setXYZ(2, tipB.x, tipB.y, tipB.z);
+      p.needsUpdate = true;
+      // the nocked arrow lies from the string to the bow
+      arrow.visible = draw > 0.15;
+      arrow.position.copy(nock).lerp(handL, 0.5);
+      arrow.lookAt(turret.localToWorld(a.copy(nock).multiplyScalar(2).sub(handL)));
     },
   };
 }
