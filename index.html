@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+
+
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f1216" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700;800&display=swap" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Stack Fort</title>
+    <meta name="claude:search" content="A 3D zombie defence game played in the browser on phone or computer. You walk a builder around a fort, carry bricks from a press to catapults, archers, ballistas and cannons, buy a quarry and a lumber camp, hire workers and upgrade weapons while waves of zombies, dogs, wolves, bears and bosses attack the fence. A tower defence and base building game with bright low-poly graphics." />
+    <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}</script>
+    <script type="module" crossorigin src="./assets/index-DhxlS6Dp.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-B3glQzsi.css">
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <div id="hud">
+      <div id="quest">
+        <span id="q-num">1</span>
+        <div class="q-body">
+          <p id="q-text"></p>
+          <div id="q-bar" class="hidden"><i id="q-fill"></i></div>
+        </div>
+      </div>
+      <div id="coins"><i class="coin"></i><b id="coin-n">0</b></div>
+      <button id="sound" aria-label="Sound on or off"></button>
+      <button id="games" aria-label="Back to the game list"></button>
+      <div id="level"></div>
+      <div id="wave"><b id="wave-t"></b><small id="wave-s"></small><div><i id="wave-fill"></i></div></div>
+      <div id="boss" class="hidden"><span>BOSS</span><div><i id="boss-fill"></i></div></div>
+      <div id="stone"><i class="stone-ic"></i><b id="stone-n">0</b><small id="reserve-n"></small></div>
+      <div id="stock"><small id="stock-n"></small></div>
+      <button id="upgrade" class="hidden"><span>Upgrade</span><b id="up-t"></b><small id="up-c"></small></button>
+      <div id="works"></div>
+      <div id="mood"><span>CUSTOMERS</span><div><i id="mood-fill"></i></div><b id="mood-n"></b></div>
+      <div id="fence" class="hidden"><span>WOOD</span><div><i id="fence-fill"></i></div></div>
+    </div>
+
+    <div id="banner"><h2></h2><p></p></div>
+    <div id="story"><small></small><h3></h3><p></p><button type="button">Continue</button></div>
+    <div id="edge"></div>
+    <div id="flash"></div>
+    <div id="joy"><div id="knob"></div></div>
+
+    <section id="home">
+      <div class="home-card">
+        <div id="pick" role="tablist" aria-label="Choose a game">
+          <button type="button" role="tab" data-g="fort" aria-selected="true"><b>Stack Fort</b><small>Hold the line</small></button>
+          <button type="button" role="tab" data-g="forest" aria-selected="false"><b>Timber Camp</b><small>Fell, saw, sell</small></button>
+        </div>
+        <p class="kicker" id="g-kicker">Survival defence</p>
+        <h1 id="g-title"><span>STACK</span><span>FORT</span></h1>
+        <p class="tag" id="g-tag">The dead are at the fence. Quarry stone, arm the walls and hold the line, wave after wave.</p>
+        <button id="play"><span id="play-label">Play</span></button>
+        <button id="restart" class="hidden">Start over</button>
+        <div id="account" class="hidden">
+          <button id="acct-open" class="link" type="button">Sign in to keep your fort on any device</button>
+          <form id="acct-form" class="hidden" novalidate>
+            <input id="acct-email" type="email" autocomplete="email" inputmode="email" placeholder="Email" aria-label="Email" />
+            <input id="acct-pass" type="password" autocomplete="current-password" placeholder="Password, 6 or more characters" aria-label="Password" />
+            <div class="acct-row">
+              <button id="acct-in" type="submit">Sign in</button>
+              <button id="acct-up" type="button">Create account</button>
+            </div>
+            <p id="acct-msg" role="status"></p>
+          </form>
+          <p id="acct-who" class="hidden">Saved online as <b></b><button id="acct-out" class="link" type="button">Sign out</button></p>
+        </div>
+        <p id="phone" class="hidden">Play on your phone: open <b></b></p>
+        <p class="how">Drag anywhere to move, or use W A S D.</p>
+        <p class="credit">Characters: Mixamo · Quaternius · Models and surfaces: Poly Haven · Effects: Kenney</p>
+      </div>
+    </section>
+
+  </body>
+</html>
