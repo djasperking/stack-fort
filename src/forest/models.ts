@@ -310,8 +310,10 @@ export class Belt {
     public speed = 2.2,
     public gap = 1.05,
     public h = 0.72,
+    /** colours for a belt that should stand out: side rails, frame, and a tint for the belt itself */
+    look?: { rail: number; frame: number; tint: number },
   ) {
-    const steel = mat(0x7a828c, 0.45, 0.3), dark = mat(0x3a3d42, 0.6, 0.25);
+    const steel = mat(look?.rail ?? 0x7a828c, 0.45, 0.3), dark = mat(look?.frame ?? 0x3a3d42, 0.6, 0.25);
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       const d = b.clone().sub(a).setY(0);
@@ -327,7 +329,7 @@ export class Belt {
       t.needsUpdate = true;
       t.repeat.set(1, l / 1.0);
       this.texs.push(t);
-      const top = new THREE.Mesh(new THREE.PlaneGeometry(0.9, l + 0.9), new THREE.MeshStandardMaterial({ map: t, roughness: 0.85 }));
+      const top = new THREE.Mesh(new THREE.PlaneGeometry(0.9, l + 0.9), new THREE.MeshStandardMaterial({ map: t, roughness: 0.85, color: look?.tint ?? 0xffffff }));
       top.rotation.x = -Math.PI / 2;
       top.position.y = h;
       top.receiveShadow = true;

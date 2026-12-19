@@ -21,7 +21,7 @@ import { Vfx } from '../game/vfx';
 import { mat, rbox, clamp, damp, lerp, dampAngle, rand, canvasTex, seeded } from '../game/util';
 import {
   V, Tag, Belt, TRUCKS, buildTruck, buildForklift, buildBus, buildSawBench, cutPieces, buildWarehouse, buildFactory, bundleMesh,
-  logPileSlots, pineParts, wood, signBoard, type BeltItem, type Cargo, type TruckType,
+  logPileSlots, pineParts, signBoard, type BeltItem, type Cargo, type TruckType,
 } from './models';
 
 const SAVE = location.search.includes('debug') ? 'sf.forest.debug' : 'sf.forest';
@@ -490,7 +490,7 @@ export class Forest {
     this.spareMeshes.sort((a, b) => a.position.y - b.position.y || a.userData.k - b.userData.k);
 
     // the belt behind the row of stalls, the plank pile at its end, and the first stall
-    this.belt = new Belt(s, [V(1.4, BELT_Z), V(END_POS.x - 1.2, BELT_Z)], 2.2, 0.55);
+    this.belt = new Belt(s, [V(1.4, BELT_Z), V(END_POS.x - 1.2, BELT_Z)], 2.2, 0.55, 0.72, { rail: 0xf2b632, frame: 0x2f6b3e, tint: 0x9fe0a0 });
     const endPad = buildPad('out');
     endPad.position.copy(END_POS);
     s.add(endPad);
@@ -666,26 +666,43 @@ export class Forest {
   private buildStall(at: THREE.Vector3, rotY = 0) {
     const g = new THREE.Group();
     const post = mat(0x6e4626, 0.85);
-    const counter = new THREE.Mesh(rbox(1.2, 0.95, 2.6, 0.03), wood());
-    counter.position.y = 0.48;
-    counter.castShadow = counter.receiveShadow = true;
-    g.add(counter);
+    // a low table in pale wood, so the planks on it show from the road
+    const top = new THREE.Mesh(rbox(1.3, 0.08, 2.6, 0.02), mat(0xe2c391, 0.8));
+    top.position.y = 0.7;
+    top.castShadow = top.receiveShadow = true;
+    g.add(top);
+    for (const [x, z] of [[-0.55, -1.2], [0.55, -1.2], [-0.55, 1.2], [0.55, 1.2]]) {
+      const leg = new THREE.Mesh(rbox(0.09, 0.66, 0.09, 0.01), post);
+      leg.position.set(x, 0.33, z);
+      g.add(leg);
+    }
+    // the steel chute the planks slide down from the belt onto the table
+    const steel = mat(0xf2b632, 0.45, 0.3);
+    const chute = new THREE.Mesh(rbox(1.0, 0.04, 1.2, 0.01), steel);
+    chute.position.set(-1.05, 0.83, 0);
+    chute.rotation.z = -0.12;
+    g.add(chute);
+    for (const z of [-0.62, 0.62]) {
+      const lip = new THREE.Mesh(rbox(1.0, 0.12, 0.04, 0.01), steel);
+      lip.position.set(-1.05, 0.88, z);
+      lip.rotation.z = -0.12;
+      g.add(lip);
+    }
     for (const [x, z] of [[-0.6, -1.3], [0.6, -1.3], [-0.6, 1.3], [0.6, 1.3]]) {
       const p = new THREE.Mesh(rbox(0.1, 2.5, 0.1, 0.02), post);
       p.position.set(x, 1.25, z);
       g.add(p);
     }
+    // a short striped canopy over the back of the stall only, so the table in front stays in view
     const stripes = canvasTex(64, 64, (c) => {
       for (let i = 0; i < 8; i++) {
         c.fillStyle = i % 2 ? '#f2e8d2' : '#c8452f';
-        c.fillRect(i * 8, 0, 8, 64);
+        c.fillRect(0, i * 8, 64, 8);
       }
     });
-    const awning = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 3.0), new THREE.MeshStandardMaterial({ map: stripes, roughness: 0.9, side: THREE.DoubleSide }));
-    awning.rotation.set(-Math.PI / 2, 0.28, Math.PI / 2);
-    // a narrow awning over the back of the counter, so the planks on it stay in view
-    awning.scale.set(0.5, 1, 1);
-    awning.position.set(-0.5, 2.2, 0);
+    const awning = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 2.8), new THREE.MeshStandardMaterial({ map: stripes, roughness: 0.9, side: THREE.DoubleSide }));
+    awning.rotation.x = -Math.PI / 2;
+    awning.position.set(-1.0, 2.25, 0);
     awning.castShadow = true;
     g.add(awning);
     const sg = signBoard('TIMBER FOR SALE', 2.2, 0.55);
@@ -766,7 +783,6 @@ export class Forest {
       one('pack2', 'LOG SLING', 260, V(-1.0, 9.8), 'Carry 20 at once', () => has('pack') && has('chainsaw'), () => (this.carry.cap = 20)),
       one('grove3', 'WEST GROVE', 400, V(-12, -3), 'Another grove of pines', () => has('grove2'), (_, i) => this.openGrove(2, i)),
       many('hauler', 'LOG HAULER', 10, 90, 1.38, () => V(-8.8, 3.6), 'Gathers felled logs and carries them to the saws', () => this.lvl('jack') >= 2, (n, i) => this.hire('hauler', i, n)),
-      many('clerk', 'STALL CLERK', 5, 120, 1.5, () => V(1.2, 11.8), 'Serves the queue faster; people wait longer', () => has('queue'), (n, i) => this.hire('clerk', i, n)),
       one('crewsaws', 'CREW CHAINSAWS', 450, V(-6.4, 9.6), 'Chainsaws for every lumberjack', () => this.lvl('jack') >= 3, () => {
         this.crewSaws = true;
         for (const w of this.workers) if (w.job === 'jack') this.giveChainsaw(w.rig);
@@ -779,7 +795,7 @@ export class Forest {
       }),
       many('dock', 'TRUCK DOCK', 3, 700, 1.8, (n) => V(45, DOCK_Z(n + 1)), 'Another dock: more trucks, and timber semis come', () => this.yard, (n) => (this.docks[n + 2].on = true)),
       one('saw3', 'TWIN BLADES', 500, V(-3.6, 12.4), 'Three planks from every log', () => this.yard, () => (this.perLog = 3)),
-      one('queue2', 'ROADSIDE SIGNS', 600, V(4.6, 12.4), 'Four people can queue at each stall', () => has('queue') && has('clerk'), () => (this.queueMax = 16)),
+      one('queue2', 'ROADSIDE SIGNS', 600, V(4.6, 12.4), 'Four people can queue at each stall', () => has('queue') && has('price'), () => (this.queueMax = 16)),
       one('varnish', 'VARNISHED BOARDS', 750, V(-10.4, 6.8), 'Planks sell for 7 coins', () => has('price') && this.yard, () => (this.price = 7)),
       one('saw4', 'STEAM SAWS', 1000, V(-6.0, 2.0), 'Logs fly through every blade', () => has('saw3'), () => (this.sawEvery = 0.8)),
       one('factory', 'FURNITURE FACTORY', 2500, V(3, 38), 'Turns planks into furniture crates worth far more', () => this.mills.length >= 2, (_, i) => this.buildFactoryNow(i)),
@@ -904,7 +920,8 @@ export class Forest {
       const it = b.items.find((x) => Math.abs(x.s - st.beltS) < 0.3);
       if (it) {
         b.remove(it);
-        this.hop(it.m as THREE.Mesh, st.stock, 'plank', 0.3, 0.5);
+        // it slides down the chute onto the table
+        this.hop(it.m as THREE.Mesh, st.stock, 'plank', 0.45, 0.2);
         this.stats.stocked++;
       }
     }
@@ -947,12 +964,12 @@ export class Forest {
     const pos = STALL_POS(i);
     this.buildStall(pos, -Math.PI / 2);
     const counter = new THREE.Group();
-    counter.position.set(pos.x, 0.98, pos.z);
+    counter.position.set(pos.x, 0.78, pos.z);
     this.scene.add(counter);
     this.stalls.push({
       i: this.stalls.length, pos, padPos: pos, beltS: this.belt.sAt(pos),
       // two neat piles at the front of the counter, where customers pick them up
-      stock: new Stack(counter, 20, (k, o) => o.set(((k % 2) - 0.5) * 1.1, Math.floor(k / 2) * 0.07, 0.3)),
+      stock: new Stack(counter, 20, (k, o) => o.set(((k % 2) - 0.5) * 1.15, Math.floor(k / 2) * 0.07, 0.1)),
     });
     if (!instant) this.vfx.dust(pos.clone().setY(0.5), 16, 2);
   }
@@ -1619,7 +1636,6 @@ export class Forest {
   }
 
   private updateStall(dt: number) {
-    const clerks = this.lvl('clerk');
     const depth = this.queueMax / 4;
     const waiting = new Map<Stall, number>();
     for (const c of this.customers) if (!c.leaving) waiting.set(c.stall, (waiting.get(c.stall) ?? 0) + 1);
@@ -1644,7 +1660,7 @@ export class Forest {
         const pos = V(ARRIVE_X, WALK_Z);
         rig.root.position.copy(pos);
         this.scene.add(rig.root);
-        const max = (this.tut < 4 ? 150 : rand(55, 85)) * (1 + 0.15 * clerks);
+        const max = this.tut < 4 ? 150 : rand(70, 105);
         this.customers.push({
           stall: st, queued: false, rig, pos, yaw: -Math.PI / 2, st: { walk: 0, amt: 0 }, want: 3 + Math.floor(Math.random() * 6), got: 0, leaving: false, takeT: 0,
           carry: new Stack(rig.carry, 10, (i, o) => o.set(0, 0.12 + i * 0.075, 0)),
@@ -1652,7 +1668,8 @@ export class Forest {
         });
       }
     }
-    const serveGap = 0.18 / (1 + 0.6 * clerks);
+    // customers pick their own planks off the table
+    const serveGap = 0.1;
     const qi = new Map<Stall, number>();
     for (const c of [...this.customers]) {
       const st = c.stall;
@@ -2373,7 +2390,6 @@ export class Forest {
         // clerks, sawyers and factory workers keep to their posts
         sp = this.walk(w, w.home, 2.5, dt);
         if (!sp) w.yaw = dampAngle(w.yaw, w.face, 8, dt);
-        if (w.job === 'clerk') w.rig.work = this.customers.some((c) => !c.leaving && c.got < c.want) ? 1 : 0;
         if (w.job === 'staff' && w.phase === 'wait') w.status = 'NO PLANKS';
       }
       const seen = this.inView(w.pos);
