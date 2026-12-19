@@ -403,7 +403,7 @@ export class Forest {
   private endPile!: Pile;
   private loadT = 0;
   private mills: Mill[] = [];
-  private store = { planks: 0, goods: 0, cap: 200 };
+  private store = { planks: 0, goods: 0, logs: 0, cap: 200 };
   private resv = { plank: 0, good: 0, log: 0 };
   /** logs in the pile kept back for log trucks (not yet booked by a forklift) */
   private keep = 0;
@@ -1349,8 +1349,6 @@ export class Forest {
     m.getWorldPosition(from);
     this.scene.attach(m);
     this.logPile++;
-    // while a log truck waits, every other log is kept back for it
-    if (this.keep < this.logNeed() && (this.keepFlip = !this.keepFlip)) this.keep++;
     this.flyers.push({ m, from, to: () => LOG_DROP.clone().setY(0.4), t: 0, dur: 0.3, h: 0.9, done: () => m.removeFromParent() });
   }
 
@@ -1518,7 +1516,7 @@ export class Forest {
   /* ---------------------------------------------------------------- the timber works */
 
   private storeRoom() {
-    return this.store.cap - this.store.planks - this.store.goods;
+    return this.store.cap - this.store.planks - this.store.goods - this.store.logs;
   }
 
   private updateWorks(dt: number) {
@@ -1529,14 +1527,17 @@ export class Forest {
       this.logPile--;
       const m = itemMesh('log');
       this.scene.add(m);
-      lb.insert(m, 'log', 0);
+      // while a log truck waits for more than the warehouse holds, every other log rides past the sawmills to it
+      const short = this.logNeed() - (this.store.logs - this.resv.log) - lb.items.filter((x) => x.k === 'truck').length;
+      lb.insert(m, short > 0 && (this.keepFlip = !this.keepFlip) ? 'truck' : 'log', 0);
     }
     const shown = Math.min(this.pileMeshes.length, this.logPile);
     this.pileMeshes.forEach((m, i) => (m.visible = i < shown));
-    // logs no sawmill took go back round to the pile
+    // logs no sawmill took ride on into the warehouse, ready for the log trucks (or back to the pile when it is full)
     lb.update(dt, (it) => {
       it.m.removeFromParent();
-      this.logPile++;
+      if (this.store.logs < 60 && this.storeRoom() > 0) this.store.logs++;
+      else this.logPile++;
       return true;
     });
     // each sawmill takes a log as it passes, cuts it, and puts the planks on the plank belt
@@ -1568,7 +1569,7 @@ export class Forest {
           m.pending--;
         }
       } else {
-        const it = lb.items.find((x) => Math.abs(x.s - m.pickS) < 0.56);
+        const it = lb.items.find((x) => x.k === 'log' && Math.abs(x.s - m.pickS) < 0.56);
         if (it) {
           lb.remove(it);
           it.m.removeFromParent();
@@ -1596,7 +1597,7 @@ export class Forest {
     this.bundles.forEach((b, i) => (b.visible = i < nb));
     const nc = Math.min(this.crates.length, Math.ceil(this.store.goods / Math.max(1, Math.ceil(this.store.cap / 60))));
     this.crates.forEach((c, i) => (c.visible = i < nc));
-    this.storeTag?.draw(`PLANKS ${this.store.planks} · CRATES ${this.store.goods}`, (this.store.cap - this.storeRoom()) / this.store.cap, this.storeRoom() <= 0 ? '#ff8a6a' : '#ffffff');
+    this.storeTag?.draw(`PLANKS ${this.store.planks} · LOGS ${this.store.logs} · CRATES ${this.store.goods}`, (this.store.cap - this.storeRoom()) / this.store.cap, this.storeRoom() <= 0 ? '#ff8a6a' : '#ffffff');
   }
 
   /** how much a crate of furniture is worth */
@@ -2007,7 +2008,7 @@ export class Forest {
 
   /** Find the most useful delivery for an idle forklift, and book the planks or crates for it. */
   private planJob(): LiftJob | null {
-    const avail = (c: Cargo) => (c === 'plank' ? this.store.planks - this.resv.plank : c === 'good' ? this.store.goods - this.resv.good : this.keep);
+    const avail = (c: Cargo) => (c === 'plank' ? this.store.planks - this.resv.plank : c === 'good' ? this.store.goods - this.resv.good : this.store.logs - this.resv.log);
     const book = (j: LiftJob) => {
       if (j.src === 'store') this.resv[j.cargo] += j.n;
       else if (j.src === 'pile') {
@@ -2029,7 +2030,7 @@ export class Forest {
       const need = t.want - t.bed.count - t.reserved, c = t.type.cargo;
       if (need <= 0) continue;
       if (c === 'log') {
-        if (avail('log') > 0) return book({ src: 'pile', pile: this.endPile, srcNode: 18, cargo: c, n: Math.min(cap(c), need, avail(c)), taken: 0, dst: { kind: 'truck', truck: t } });
+        if (avail('log') > 0) return book({ src: 'store', pile: this.endPile, srcNode: d.road ? 7 : 7 + (d.i - 1), cargo: c, n: Math.min(cap(c), need, avail(c)), taken: 0, dst: { kind: 'truck', truck: t } });
         continue;
       }
       if (this.yard && avail(c) > 0) {
@@ -2066,7 +2067,7 @@ export class Forest {
     const d = j.dst;
     if (d.kind === 'pile') return 0;
     if (d.kind === 'factory') return 16;
-    if (d.kind === 'store') return j.cargo === 'log' ? 18 : 6;
+    if (d.kind === 'store') return 6;
     return d.truck.dock.node;
   }
 
@@ -2157,10 +2158,11 @@ export class Forest {
           this.hop(m, l.load, 'log', 0.3, 0.6);
           got = true;
         }
-      } else if ((j.cargo === 'plank' ? this.store.planks : this.store.goods) > 0) {
+      } else if ((j.cargo === 'plank' ? this.store.planks : j.cargo === 'log' ? this.store.logs : this.store.goods) > 0) {
         if (j.cargo === 'plank') this.store.planks--;
+        else if (j.cargo === 'log') this.store.logs--;
         else this.store.goods--;
-        const k: Kind = j.cargo === 'plank' ? 'plank' : 'crate';
+        const k: Kind = j.cargo === 'plank' ? 'plank' : j.cargo === 'log' ? 'log' : 'crate';
         const m = itemMesh(k);
         m.position.copy(l.pos).setY(1.6);
         this.scene.add(m);
@@ -2212,8 +2214,9 @@ export class Forest {
       return;
     }
     if (d.kind === 'store' && e.k === 'log') {
-      // logs a log truck did not wait for go back on the pile
-      this.logPile++;
+      // logs a log truck did not wait for go back into the warehouse
+      if (this.storeRoom() > 0) this.store.logs++;
+      else this.logPile++;
       e.m.removeFromParent();
     } else if (d.kind === 'store') {
       if (this.storeRoom() > 0) {
@@ -2319,8 +2322,8 @@ export class Forest {
   }
 
   /** drop carried logs at the saw or the log pile, one at a time */
-  private dropLogs(w: Worker, dt: number) {
-    const goal = this.logGoal(w.pos);
+  private dropLogs(w: Worker, dt: number, only?: number) {
+    const goal = only ?? this.logGoal(w.pos);
     const sw = goal >= 0 ? this.saws[goal] : null;
     // stand beside the stack on the forest side, not on it; each worker has their own spot
     let spot: THREE.Vector3;
@@ -2521,8 +2524,17 @@ export class Forest {
     return sp;
   }
 
+  /** the saw a hauler works for (an index), or -1 for the timber works' log pile that feeds the sawmills */
+  private haulerSaw(w: Worker) {
+    // once the timber works are built, the log pile (which feeds every sawmill) gets as many haulers as the saws
+    const pile = this.yard ? Math.max(1, Math.min(this.saws.length, 1 + this.mills.length)) : 0;
+    const k = w.slot % (this.saws.length + pile);
+    return k < this.saws.length ? k : -1;
+  }
+
   private updateHauler(w: Worker, dt: number) {
     let sp = 0;
+    const mine = this.haulerSaw(w);
     if (w.phase === 'collect') {
       sp = w.carry.count || this.roomForLogs() ? this.grab(w, 1e9, dt) : -1;
       if (sp < 0) {
@@ -2532,7 +2544,7 @@ export class Forest {
         if (!sp && !w.carry.count) w.status = this.roomForLogs() ? 'NO LOGS' : 'SAW FULL';
       }
     } else {
-      sp = this.dropLogs(w, dt);
+      sp = this.dropLogs(w, dt, mine);
       if (!w.carry.count) w.phase = 'collect';
     }
     return sp;
@@ -2685,7 +2697,7 @@ export class Forest {
         SAVE,
         JSON.stringify({
           v: 2, t: Date.now(), lv, tut: this.tut, wallet: Math.floor(this.wallet), sold: this.stats.sold, sat: Math.round(this.sat * 100) / 100,
-          store: [this.store.planks, this.store.goods], logs: this.logPile, spare: this.spare,
+          store: [this.store.planks, this.store.goods, this.store.logs], logs: this.logPile, spare: this.spare,
         }),
       );
     } catch {
@@ -2725,6 +2737,7 @@ export class Forest {
     if (this.yard && s.store) {
       this.store.planks = Math.min(this.store.cap, s.store[0] ?? 0);
       this.store.goods = Math.min(this.store.cap - this.store.planks, s.store[1] ?? 0);
+      this.store.logs = Math.min(60, this.storeRoom(), s.store[2] ?? 0);
     }
     if (this.yard) this.logPile = s.logs ?? 0;
     this.spare = Math.min(this.spareMeshes.length, s.spare ?? 0);
