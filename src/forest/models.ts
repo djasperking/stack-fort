@@ -581,11 +581,10 @@ export function buildWarehouse() {
   const concrete = mat(0x9a9890, 0.95), wall = mat(0x8a5a3a, 0.85), steel = mat(0x5a6470, 0.5, 0.3), orange = mat(0xd8641c, 0.55);
   add(rbox(14, 0.12, 16, 0.02), concrete, 33, 0.06, 28);
   const H = 2.4;
-  // north wall with a door at x 31..35, south wall with a door at 31..35
-  for (const z of [20, 36]) {
-    add(rbox(5, H, 0.25, 0.03), wall, 28.5, H / 2, z);
-    add(rbox(5, H, 0.25, 0.03), wall, 37.5, H / 2, z);
-  }
+  // north wall with a door at x 31..35 and a gap at 26..27.2 for the log belt; south wall with a door at 31..35
+  add(rbox(3.8, H, 0.25, 0.03), wall, 29.1, H / 2, 20);
+  add(rbox(5, H, 0.25, 0.03), wall, 28.5, H / 2, 36);
+  for (const z of [20, 36]) add(rbox(5, H, 0.25, 0.03), wall, 37.5, H / 2, z);
   // west wall, with gaps for the belts (z 27.6, 34.5) and the west door (z 31)
   for (const [z0, z1] of [[20, 26.8], [28.4, 30], [32, 33.7]]) add(rbox(0.25, H, z1 - z0, 0.03), wall, 26, H / 2, (z0 + z1) / 2);
   add(rbox(0.25, H, 0.7, 0.03), wall, 26, H / 2, 35.65);

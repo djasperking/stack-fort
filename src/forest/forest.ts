@@ -67,7 +67,8 @@ const STORE_OUT = V(31, 17.0);
 const BUS_STOP = V(38, 13.4);
 /** the roadside loading bay's lane */
 const LANE_Z = 11.6;
-const MAX_WORKERS = 50;
+/** up to 20 lumberjacks and 30 log haulers, plus the sawyers and the factory crew */
+const MAX_WORKERS = 80;
 
 interface Tree {
   x: number;
@@ -412,6 +413,8 @@ export class Forest {
   private freeHands = 0;
   private storeLevel = 0;
   private bundles: THREE.Object3D[] = [];
+  /** the logs on the warehouse's log rack */
+  private rackLogs: THREE.Mesh[] = [];
   private crates: THREE.Mesh[] = [];
   private storeTag: Tag | null = null;
   private storePad: THREE.Group;
@@ -766,7 +769,7 @@ export class Forest {
     return [
       one('axe', 'STEEL AXE', 25, V(-3.4, 7.4), 'Pines fall in half the swings', tut, () => (this.axePower = 2)),
       one('pack', 'BIG PACK', 40, V(-1.0, 7.4), 'Carry twice as much', tut, () => (this.carry.cap = 12)),
-      many('jack', 'LUMBERJACK', 10, 70, 1.42, () => V(-6.4, 6.4), 'Fells pines and brings the logs in', tut, (n, i) => this.hire('jack', i, n)),
+      many('jack', 'LUMBERJACK', 20, 70, 1.25, () => V(-6.4, 6.4), 'Fells pines; the log haulers carry the logs', tut, (n, i) => this.hire('jack', i, n)),
       one('grove2', 'EAST GROVE', 220, V(18.4, 2.4), 'More pines, and flatbed trucks start coming', () => has('jack'), (_, i) => this.openGrove(1, i)),
       one('bay', 'LOADING BAY', 110, V(12.5, 12.8), 'Trucks back in by the stall to buy planks by the load', () => has('jack'), () => (this.docks[0].on = true)),
       one('chainsaw', 'CHAINSAW', 150, V(-3.4, 10.0), 'Pines come down in seconds', () => has('axe'), () => {
@@ -782,7 +785,7 @@ export class Forest {
       one('price', 'FINE PLANKS', 300, V(-9.2, 12.4), 'Planks sell for 5 coins', () => has('porter'), () => (this.price = Math.max(this.price, 5))),
       one('pack2', 'LOG SLING', 260, V(-1.0, 9.8), 'Carry 20 at once', () => has('pack') && has('chainsaw'), () => (this.carry.cap = 20)),
       one('grove3', 'WEST GROVE', 400, V(-12, -3), 'Another grove of pines', () => has('grove2'), (_, i) => this.openGrove(2, i)),
-      many('hauler', 'LOG HAULER', 10, 90, 1.38, () => V(-8.8, 3.6), 'Gathers felled logs and carries them to the saws', () => this.lvl('jack') >= 2, (n, i) => this.hire('hauler', i, n)),
+      many('hauler', 'LOG HAULER', 30, 90, 1.17, () => V(-8.8, 3.6), 'Carries felled logs to their own saw', () => has('jack'), (n, i) => this.hire('hauler', i, n)),
       one('crewsaws', 'CREW CHAINSAWS', 450, V(-6.4, 9.6), 'Chainsaws for every lumberjack', () => this.lvl('jack') >= 3, () => {
         this.crewSaws = true;
         for (const w of this.workers) if (w.job === 'jack') this.giveChainsaw(w.rig);
@@ -881,7 +884,7 @@ export class Forest {
       case 'jack':
         return { home: V(-3 - (slot % 5) * 1.3, 12 + Math.floor(slot / 5) * 1.2), face: Math.PI };
       case 'hauler':
-        return { home: V(-8.5 + (slot % 5) * 1.0, -1.2 - Math.floor(slot / 5) * 1.0), face: Math.PI };
+        return { home: V(-8.5 + (slot % 10) * 0.75, -1.2 - Math.floor(slot / 10) * 0.9), face: Math.PI };
       case 'porter':
         return { home: V(1.5, 6.5), face: 0 };
       case 'clerk':
@@ -991,7 +994,7 @@ export class Forest {
     this.dropPad.visible = true;
     this.storePad.visible = true;
     const s = this.scene;
-    this.logBelt = new Belt(s, [V(-13.5, 1.2), V(-13.5, 19), V(22.5, 19)], 2.4, 1.1);
+    this.logBelt = new Belt(s, [V(-13.5, 1.2), V(-13.5, 19), V(26.6, 19), V(26.6, 21.6)], 2.4, 1.1);
     this.plankBelt = new Belt(s, [V(-11.5, 27.6), V(26.6, 27.6)], 2.6, 0.5);
     for (const p of logPileSlots()) {
       const m = itemMesh('log');
@@ -1017,6 +1020,31 @@ export class Forest {
       s.add(c);
       this.crates.push(c);
     }
+    // the log rack along the inside of the north wall, where the log belt comes in
+    const orange = mat(0xd8641c, 0.55);
+    for (const x of [27.4, 28.6, 29.8, 31.0])
+      for (const z of [20.7, 22.5]) {
+        const up = new THREE.Mesh(rbox(0.08, 1.5, 0.08, 0.01), orange);
+        up.position.set(x, 0.75, z);
+        s.add(up);
+      }
+    for (const z of [20.7, 22.5]) {
+      const rail = new THREE.Mesh(rbox(3.7, 0.08, 0.08, 0.01), orange);
+      rail.position.set(29.2, 0.1, z);
+      s.add(rail);
+    }
+    const rackSign = signBoard('LOGS', 1.2, 0.4);
+    rackSign.position.set(29.2, 1.75, 22.56);
+    s.add(rackSign);
+    for (let layer = 0; layer < 4; layer++)
+      for (let bay = 0; bay < 3; bay++)
+        for (let k = 0; k < 5; k++) {
+          const m = itemMesh('log');
+          m.position.set(28.0 + bay * 1.2, 0.3 + layer * 0.31, 20.92 + k * 0.34);
+          m.visible = false;
+          s.add(m);
+          this.rackLogs.push(m);
+        }
     this.storeTag = new Tag(s, 4.2);
     this.storeTag.sprite.position.set(33, 5.3, 20);
     this.docks[1].on = true;
@@ -1535,11 +1563,19 @@ export class Forest {
     this.pileMeshes.forEach((m, i) => (m.visible = i < shown));
     // logs no sawmill took ride on into the warehouse, ready for the log trucks (or back to the pile when it is full)
     lb.update(dt, (it) => {
-      it.m.removeFromParent();
-      if (this.store.logs < 60 && this.storeRoom() > 0) this.store.logs++;
-      else this.logPile++;
+      if (this.store.logs < this.rackLogs.length && this.storeRoom() > 0) {
+        // onto the log rack
+        const slot = this.rackLogs[this.store.logs];
+        this.store.logs++;
+        const from = it.m.position.clone();
+        this.flyers.push({ m: it.m as THREE.Mesh, from, to: () => slot.position.clone(), t: 0, dur: 0.35, h: 0.6, done: () => it.m.removeFromParent() });
+      } else {
+        it.m.removeFromParent();
+        this.logPile++;
+      }
       return true;
     });
+    this.rackLogs.forEach((m, i) => (m.visible = i < this.store.logs));
     // each sawmill takes a log as it passes, cuts it, and puts the planks on the plank belt
     const loud = (x: number) => Math.hypot(x - this.pos.x, MILL_Z - this.pos.z) < 12;
     for (const m of this.mills) {
@@ -2470,10 +2506,14 @@ export class Forest {
   private updateJack(w: Worker, dt: number) {
     let sp = 0;
     if (w.phase === 'go') {
-      // felled logs nearby come first, as long as the saws have room for them
-      if (!w.tree && w.carry.room > 0 && this.roomForLogs() && !this.freeHands && this.nearestLoose(w.pos, 12)) {
-        w.phase = 'collect';
-        return 0;
+      // lumberjacks only fell pines; when too many logs lie waiting for the haulers, they rest
+      if (!w.tree && this.loose.length >= 60) {
+        sp = this.walk(w, w.home, 3.0, dt);
+        if (!sp) {
+          w.status = 'NEED HAULERS';
+          w.yaw = dampAngle(w.yaw, w.face, 8, dt);
+        }
+        return sp;
       }
       if (!w.tree || w.tree.state !== 'stand') {
         if (w.tree) w.tree.claimed = false;
@@ -2486,7 +2526,6 @@ export class Forest {
         if (!sp) w.phase = 'chop';
       } else {
         // every pine is down or taken: wait at camp until they grow back (or a new grove is bought)
-        if (w.carry.count && this.roomForLogs()) w.phase = 'deliver';
         sp = this.walk(w, w.home, 3.0, dt);
         if (!sp) {
           w.status = 'NO TREES';
@@ -2507,8 +2546,8 @@ export class Forest {
       } else if (t.state === 'stump') {
         t.claimed = false;
         w.tree = null;
-        // when the saws are backed up, leave the logs lying and fell the next pine
-        w.phase = this.roomForLogs() && !this.freeHands ? 'collect' : 'go';
+        // leave the logs for the haulers and fell the next pine
+        w.phase = 'go';
       }
     } else if (w.phase === 'collect') {
       sp = this.grab(w, 10, dt);
