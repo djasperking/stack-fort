@@ -3,6 +3,7 @@ import { Game } from './game/game';
 import { loadKit } from './game/kit';
 import { dressScene } from './game/surfaces';
 import { Forest } from './forest/forest';
+import { Quality } from './game/batch';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const playBtn = document.getElementById('play') as HTMLButtonElement;
@@ -184,8 +185,10 @@ if (import.meta.env.DEV && !matchMedia('(pointer: coarse)').matches) {
     .catch(() => undefined);
 }
 
+const quality = new Quality(game.renderer);
 let last = performance.now();
 function frame(now: number) {
+  quality.tick(now - last);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (chosen === 'forest' && forest) {

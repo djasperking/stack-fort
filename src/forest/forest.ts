@@ -19,6 +19,7 @@ import { buildPad, buildGoalArrow } from '../game/models';
 import { groundPlane } from '../game/world';
 import { Vfx } from '../game/vfx';
 import { mat, rbox, clamp, damp, lerp, dampAngle, rand, canvasTex, seeded } from '../game/util';
+import { Batcher } from '../game/batch';
 import {
   V, Tag, Belt, TRUCKS, buildTruck, buildForklift, buildBus, buildSawBench, cutPieces, buildWarehouse, buildFactory, bundleMesh,
   logPileSlots, pineParts, signBoard, type BeltItem, type Cargo, type TruckType,
@@ -350,6 +351,7 @@ export class Forest {
   private vfx: Vfx;
   private light: THREE.DirectionalLight;
   private camTarget = new THREE.Vector3();
+  private batch = new Batcher(this.scene);
   private frame = 0;
 
   // the player
@@ -410,7 +412,6 @@ export class Forest {
   private keep = 0;
   private keepFlip = false;
   /** haulers and sawyers with nothing to fetch, from the last frame */
-  private freeHands = 0;
   private storeLevel = 0;
   private bundles: THREE.Object3D[] = [];
   /** the logs on the warehouse's log rack */
@@ -1161,6 +1162,7 @@ export class Forest {
 
   render() {
     this.fort.renderer.toneMappingExposure = 1.05;
+    this.batch.update(this.camera);
     this.fort.renderer.render(this.scene, this.camera);
   }
 
@@ -1750,7 +1752,7 @@ export class Forest {
         c.pos.add(d);
         c.yaw = dampAngle(c.yaw, Math.atan2(d.x, d.z), 10, dt);
       }
-      const seen = this.inView(c.pos);
+      const seen = this.batch.sees(c.pos, 3.5);
       c.rig.root.visible = seen;
       if (seen) animateRig(c.rig, c.st, sp, 2.2, c.carry.count > 0, dt);
       c.rig.root.position.copy(c.pos);
@@ -2412,8 +2414,6 @@ export class Forest {
   }
 
   private updateWorkers(dt: number) {
-    this.freeHands = 0;
-    for (const w of this.workers) if ((w.job === 'hauler' || w.job === 'sawyer') && w.idleT > 0.5) this.freeHands++;
     for (const w of this.workers) {
       if (w.riding) continue;
       let sp = 0;
@@ -2431,7 +2431,7 @@ export class Forest {
         if (!sp) w.yaw = dampAngle(w.yaw, w.face, 8, dt);
         if (w.job === 'staff' && w.phase === 'wait') w.status = 'NO PLANKS';
       }
-      const seen = this.inView(w.pos);
+      const seen = this.batch.sees(w.pos, 3.5);
       w.rig.root.visible = seen;
       // workers out of sight are not animated
       if (seen) animateRig(w.rig, w.st, sp, 3.4, w.carry.count > 0, dt);
@@ -2589,35 +2589,14 @@ export class Forest {
     return sp;
   }
 
-  /** A sawyer minds their sawmill; when it has had no logs for a while they fetch felled logs for it. */
+  /** A sawyer minds their sawmill; bringing logs is the haulers' job. */
   private updateSawyer(w: Worker, dt: number) {
-    let sp = 0;
     const m = this.mills[w.slot];
-    if (w.phase === 'post') {
-      sp = this.walk(w, w.home, 2.5, dt);
-      if (!sp) w.yaw = dampAngle(w.yaw, w.face, 8, dt);
-      // they tend the mill between logs too: only a mill that has stood empty a while leaves them idle
-      w.rig.work = m && m.idle < 3 ? 0.8 : 0;
-      const starving = m && m.idle >= 3 && this.logPile - this.keep - this.resv.log <= 0 && !this.logBelt?.items.length;
-      if (starving) {
-        w.hitT += dt;
-        if (!sp) w.status = 'NO LOGS';
-        if (w.hitT > 4 && this.nearestLoose(w.pos)) {
-          w.hitT = 0;
-          w.phase = 'collect';
-        }
-      } else w.hitT = 0;
-    } else if (w.phase === 'collect') {
-      sp = this.grab(w, 1e9, dt);
-      if (sp < 0 || w.carry.count >= 4) {
-        sp = Math.max(0, sp);
-        this.letGo(w);
-        w.phase = w.carry.count ? 'deliver' : 'post';
-      }
-    } else {
-      sp = this.dropLogs(w, dt);
-      if (!w.carry.count) w.phase = 'post';
-    }
+    const sp = this.walk(w, w.home, 2.5, dt);
+    if (!sp) w.yaw = dampAngle(w.yaw, w.face, 8, dt);
+    // they tend the mill between logs too: only a mill that has stood empty a while leaves them idle
+    w.rig.work = m && m.idle < 3 ? 0.8 : 0;
+    if (m && m.idle >= 3 && !sp) w.status = 'NO LOGS';
     return sp;
   }
 

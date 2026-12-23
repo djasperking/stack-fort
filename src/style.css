@@ -834,3 +834,56 @@ body.forest.playing #works {
 #works b {
   color: #fff;
 }
+
+/* ---------------------------------------------------------------- phones: one panel per row */
+@media (max-width: 640px) {
+  #quest {
+    top: calc(max(12px, env(safe-area-inset-top)) + 50px);
+    left: 12px;
+    right: 12px;
+    max-width: none;
+    transform: none;
+    animation: none !important;
+  }
+  #level {
+    top: calc(max(12px, env(safe-area-inset-top)) + 10px);
+    left: 112px;
+    max-width: calc(100vw - 246px);
+  }
+  #mood {
+    top: auto;
+    bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  #works {
+    top: auto;
+    right: 12px;
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 36px);
+    left: 12px;
+  }
+  body.forest.playing #works {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px 14px;
+  }
+  #story {
+    bottom: 100px;
+  }
+  #stone {
+    top: calc(max(12px, env(safe-area-inset-top)) + 112px);
+  }
+  #stock {
+    top: calc(max(12px, env(safe-area-inset-top)) + 142px);
+  }
+  #fence {
+    top: calc(max(12px, env(safe-area-inset-top)) + 112px);
+    left: 12px;
+    transform: none;
+    animation: none !important;
+  }
+  #fence div {
+    width: 90px;
+  }
+  #boss {
+    top: calc(max(12px, env(safe-area-inset-top)) + 176px);
+  }
+}
