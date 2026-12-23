@@ -3,6 +3,7 @@ import { Game } from './game/game';
 import { loadKit } from './game/kit';
 import { dressScene } from './game/surfaces';
 import { Forest } from './forest/forest';
+import { River } from './river/river';
 import { Quality } from './game/batch';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -28,13 +29,18 @@ const play = document.getElementById('play')!;
 const playLabel = document.getElementById('play-label')!;
 const restart = document.getElementById('restart')!;
 /* ---------------------------------------------------------------- choosing a game */
-type Pick = 'fort' | 'forest';
+type Pick = 'fort' | 'forest' | 'river';
 const GAMES = {
   fort: { kicker: 'Survival defence', title: ['STACK', 'FORT'], tag: 'The dead are at the fence. Quarry stone, arm the walls and hold the line, wave after wave.' },
   forest: { kicker: 'Woodland trade', title: ['TIMBER', 'CAMP'], tag: 'Fell the old pines, run them through the saw and sell planks to the travellers on the road.' },
+  river: { kicker: 'Life on the water', title: ['RIVER', 'LANDING'], tag: 'Steer the hook, land the fish and sell them by the road. Something old is waiting in the deep water.' },
 };
-let forest: Forest | null = null;
-let chosen: Pick = localStorage.getItem('sf.pick') === 'forest' ? 'forest' : 'fort';
+/** the trading games, built the first time they are chosen */
+const TRADE = { forest: Forest, river: River };
+const made: { forest?: Forest; river?: River } = {};
+const trade = () => (chosen === 'fort' ? null : made[chosen] ?? null);
+const kept = localStorage.getItem('sf.pick');
+let chosen: Pick = kept === 'forest' || kept === 'river' ? kept : 'fort';
 let playing = false;
 const choose = (g: Pick) => {
   chosen = g;
@@ -43,9 +49,9 @@ const choose = (g: Pick) => {
   } catch {
     /* no storage */
   }
-  if (g === 'forest' && !forest) {
-    forest = new Forest(game);
-    dressScene(forest.scene);
+  if (g !== 'fort' && !made[g]) {
+    const t = g === 'forest' ? (made.forest = new Forest(game)) : (made.river = new River(game));
+    dressScene(t.scene);
   }
   const info = GAMES[g];
   $('g-kicker').textContent = info.kicker;
@@ -53,7 +59,7 @@ const choose = (g: Pick) => {
   spans[0].textContent = info.title[0];
   spans[1].textContent = info.title[1];
   $('g-tag').textContent = info.tag;
-  const saved = g === 'fort' ? game.hasSave : Forest.hasSave;
+  const saved = g === 'fort' ? game.hasSave : TRADE[g].hasSave;
   playLabel.textContent = saved ? 'Continue' : 'Play';
   restart.classList.toggle('hidden', !saved);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#pick button')) b.setAttribute('aria-selected', String(b.dataset.g === g));
@@ -63,22 +69,21 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#pick button')) b.
 play.addEventListener('click', () => {
   home.classList.add('gone');
   document.body.classList.add('playing');
-  document.body.classList.toggle('forest', chosen === 'forest');
+  // both trading games share the same panels
+  document.body.classList.toggle('forest', chosen !== 'fort');
   playing = true;
-  if (chosen === 'forest') forest!.start();
-  else game.start();
+  (trade() ?? game).start();
   if (matchMedia('(pointer: coarse)').matches) void document.documentElement.requestFullscreen?.().catch(() => undefined);
 });
 restart.addEventListener('click', () => {
-  if (chosen === 'forest') Forest.reset();
-  else Game.reset();
+  if (chosen === 'fort') Game.reset();
+  else TRADE[chosen].reset();
   location.reload();
 });
 // back to the game list: save and reload to the start screen
 document.getElementById('games')!.addEventListener('click', (e) => {
   e.stopPropagation();
-  if (chosen === 'forest') forest?.save();
-  else game.save();
+  (trade() ?? game).save();
   cloud.flush();
   location.reload();
 });
@@ -191,13 +196,9 @@ function frame(now: number) {
   quality.tick(now - last);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (chosen === 'forest' && forest) {
-    forest.update(dt);
-    forest.render();
-  } else {
-    game.update(dt);
-    game.render();
-  }
+  const g = trade() ?? game;
+  g.update(dt);
+  g.render();
   void playing;
   requestAnimationFrame(frame);
 }

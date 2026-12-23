@@ -22,7 +22,7 @@ import { mat, rbox, clamp, damp, lerp, dampAngle, rand, canvasTex, seeded } from
 import { Batcher } from '../game/batch';
 import {
   V, Tag, Belt, TRUCKS, buildTruck, buildForklift, buildBus, buildSawBench, cutPieces, buildWarehouse, buildFactory, bundleMesh,
-  logPileSlots, pineParts, signBoard, type BeltItem, type Cargo, type TruckType,
+  logPileSlots, pineParts, signBoard, dressTraveller, type BeltItem, type Cargo, type TruckType,
 } from './models';
 
 const SAVE = location.search.includes('debug') ? 'sf.forest.debug' : 'sf.forest';
@@ -1695,7 +1695,7 @@ export class Forest {
       if (st) {
         const rig = buildWorker(HELPER);
         rig.carryMoves = true;
-        this.dressTraveller(rig);
+        dressTraveller(rig);
         const pos = V(ARRIVE_X, WALK_Z);
         rig.root.position.copy(pos);
         this.scene.add(rig.root);
@@ -1770,40 +1770,6 @@ export class Forest {
         this.customers.splice(this.customers.indexOf(c), 1);
       }
     }
-  }
-
-  /** Travellers look different from your crew: a wide hat and a pack on the back. */
-  private dressTraveller(rig: Rig) {
-    const felt = mat([0x4a3a2a, 0x2e3440, 0x5a4632, 0x3a4a3a][Math.floor(Math.random() * 4)], 0.95);
-    const canvasMat = mat([0x8a7a5a, 0x6a5a48, 0x5a6a5a][Math.floor(Math.random() * 3)], 0.95);
-    rig.root.updateMatrixWorld(true);
-    const head = rig.bone?.('Head'), spine = rig.bone?.('Spine2');
-    const rootK = rig.root.getWorldScale(new THREE.Vector3());
-    const fix = (bone: THREE.Object3D, g: THREE.Object3D) => {
-      const s = bone.getWorldScale(new THREE.Vector3());
-      g.scale.setScalar(rootK.x / s.x);
-      bone.add(g);
-    };
-    if (head) {
-      const hat = new THREE.Group();
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.21, 0.02, 18), felt);
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.13, 14), felt);
-      crown.position.y = 0.07;
-      hat.add(brim, crown);
-      hat.position.y = (0.17 / Math.max(1e-6, head.getWorldScale(new THREE.Vector3()).y)) * rootK.y;
-      fix(head, hat);
-    }
-    if (spine) {
-      const pack = new THREE.Group();
-      const bag = new THREE.Mesh(rbox(0.32, 0.4, 0.18, 0.05), canvasMat);
-      const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.36, 10), felt);
-      roll.rotation.z = Math.PI / 2;
-      roll.position.y = 0.24;
-      pack.add(bag, roll);
-      pack.position.z = (-0.17 / Math.max(1e-6, spine.getWorldScale(new THREE.Vector3()).z)) * rootK.z;
-      fix(spine, pack);
-    }
-    rig.root.traverse((o) => ((o as THREE.Mesh).castShadow = true));
   }
 
   /** A traveller gives up waiting: they storm off, word gets round, and the camp pays for it. */

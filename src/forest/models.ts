@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { itemMesh } from '../game/items';
 import { surface } from '../game/surfaces';
+import type { Rig } from '../game/characters';
 import { mat, rbox, clamp, canvasTex, seeded, roundRect, mergeByMaterial } from '../game/util';
 
 export const V = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
@@ -683,4 +684,40 @@ export function logPileSlots() {
     for (let layer = 0; layer < n; layer++) for (let k = 0; k < 2; k++) out.push(V(k * 1.0 - 0.5, (layer - (n - 1) / 2) * 0.32, 0.16 + row * 0.27));
   }
   return out;
+}
+
+/* ------------------------------------------------------------------ customers */
+
+/** Travellers look different from your crew: a wide hat and a pack on the back. */
+export function dressTraveller(rig: Rig) {
+  const felt = mat([0x4a3a2a, 0x2e3440, 0x5a4632, 0x3a4a3a][Math.floor(Math.random() * 4)], 0.95);
+  const canvasMat = mat([0x8a7a5a, 0x6a5a48, 0x5a6a5a][Math.floor(Math.random() * 3)], 0.95);
+  rig.root.updateMatrixWorld(true);
+  const head = rig.bone?.('Head'), spine = rig.bone?.('Spine2');
+  const rootK = rig.root.getWorldScale(new THREE.Vector3());
+  const fix = (bone: THREE.Object3D, g: THREE.Object3D) => {
+    const s = bone.getWorldScale(new THREE.Vector3());
+    g.scale.setScalar(rootK.x / s.x);
+    bone.add(g);
+  };
+  if (head) {
+    const hat = new THREE.Group();
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.21, 0.02, 18), felt);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.13, 14), felt);
+    crown.position.y = 0.07;
+    hat.add(brim, crown);
+    hat.position.y = (0.17 / Math.max(1e-6, head.getWorldScale(new THREE.Vector3()).y)) * rootK.y;
+    fix(head, hat);
+  }
+  if (spine) {
+    const pack = new THREE.Group();
+    const bag = new THREE.Mesh(rbox(0.32, 0.4, 0.18, 0.05), canvasMat);
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.36, 10), felt);
+    roll.rotation.z = Math.PI / 2;
+    roll.position.y = 0.24;
+    pack.add(bag, roll);
+    pack.position.z = (-0.17 / Math.max(1e-6, spine.getWorldScale(new THREE.Vector3()).z)) * rootK.z;
+    fix(spine, pack);
+  }
+  rig.root.traverse((o) => ((o as THREE.Mesh).castShadow = true));
 }

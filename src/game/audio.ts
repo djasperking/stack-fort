@@ -141,6 +141,12 @@ export class Sfx {
     this.tone(110, 0.25, 'sawtooth', 0.035, 140);
     this.noise(0.22, 0.08, 2600);
   }
+  /** something small dropping into water */
+  plop() {
+    if (!this.gate('plop', 0.09)) return;
+    this.tone(420, 0.13, 'sine', 0.12, 140);
+    this.noise(0.16, 0.12, 1500);
+  }
   horn() {
     if (!this.gate('horn', 1)) return;
     this.tone(330, 0.32, 'square', 0.04);

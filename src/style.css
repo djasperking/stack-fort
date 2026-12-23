@@ -700,7 +700,7 @@ body.playing #hud {
 /* ---------------------------------------------------------------- game picker */
 #pick {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
   margin-bottom: 22px;
 }
@@ -837,6 +837,17 @@ body.forest.playing #works {
 
 /* ---------------------------------------------------------------- phones: one panel per row */
 @media (max-width: 640px) {
+  #pick button {
+    align-content: start;
+    padding: 10px;
+  }
+  #pick b {
+    font-size: 15px;
+    letter-spacing: 0.05em;
+  }
+  #pick small {
+    font-size: 12px;
+  }
   #quest {
     top: calc(max(12px, env(safe-area-inset-top)) + 50px);
     left: 12px;

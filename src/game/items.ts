@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { rbox, mat } from './util';
 import { brickMaterial, stoneMaterial, surface } from './surfaces';
 
-export type Kind = 'brick' | 'fire' | 'coin' | 'stone' | 'iron' | 'log' | 'plank' | 'crate';
+export type FishKind = 'roach' | 'trout' | 'salmon' | 'pike' | 'sturgeon' | 'smoked';
+export type Kind = FishKind | 'brick' | 'fire' | 'coin' | 'stone' | 'iron' | 'log' | 'plank' | 'crate';
 
 const coinGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.07, 18);
-const MATS: Record<Kind, THREE.Material> = {
+const MATS: Record<Exclude<Kind, FishKind>, THREE.Material> = {
   brick: brickMaterial(),
   // a fire brick: the same clay, glowing hot
   fire: brickMaterial(0xffc08a, 0xff4a00, 0.55),
@@ -22,7 +23,16 @@ const endGrain = new THREE.MeshStandardMaterial({ color: 0xd9b27a, roughness: 0.
 const logGeo = new THREE.CylinderGeometry(0.15, 0.16, 0.95, 12).rotateZ(Math.PI / 2);
 const plankGeo = rbox(1.05, 0.065, 0.24, 0.015);
 
-export function itemMesh(k: Kind) {
+/** the river game's fish are made in river/models.ts and registered here */
+const makers = new Map<Kind, () => THREE.Mesh>();
+export function registerItem(k: Kind, make: () => THREE.Mesh) {
+  makers.set(k, make);
+}
+
+export function itemMesh(kind: Kind) {
+  const make = makers.get(kind);
+  if (make) return make();
+  const k = kind as Exclude<Kind, FishKind>;
   if (k === 'log' || k === 'plank') {
     const m = new THREE.Mesh(k === 'log' ? logGeo : plankGeo, k === 'log' ? [MATS.log, endGrain, endGrain] : MATS.plank);
     m.castShadow = m.receiveShadow = true;
