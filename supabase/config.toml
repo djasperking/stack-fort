@@ -1,0 +1,12 @@
+# Hosted settings for the stack-fort project (push with: supabase config push --remote=lbvckdotvpnsylqqmvkl)
+project_id = "stack-fort"
+
+[auth]
+site_url = "https://djasperking.github.io/stack-fort/"
+enable_signup = true
+minimum_password_length = 6
+
+[auth.email]
+enabled = true
+# the built-in mailer cannot reach players, so accounts work without a confirmation link
+enable_confirmations = false
