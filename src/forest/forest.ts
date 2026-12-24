@@ -25,7 +25,7 @@ import { Batcher } from '../game/batch';
 import { purse } from '../game/purse';
 import {
   V, Tag, Belt, TRUCKS, buildTruck, buildForklift, buildBus, buildSawBench, cutPieces, buildWarehouse, buildFactory, bundleMesh,
-  logPileSlots, pineParts, signBoard, dressTraveller, type BeltItem, type Cargo, type TruckType,
+  logPileSlots, pineParts, firTint, signBoard, dressTraveller, type BeltItem, type Cargo, type TruckType,
 } from './models';
 
 const SAVE = location.search.includes('debug') ? 'sf.forest.debug' : 'sf.forest';
@@ -487,7 +487,7 @@ export class Forest {
     for (const [name, x, z, turn, size] of [
       ['wooden_picnic_table', -14.5, 13.5, 0.4, 1], ['wine_barrel_01', -13.4, 9.6, 1, 1], ['wine_barrel_01', -14.2, 9.1, 2, 1], ['wooden_crate_01', -13.6, 7.9, 0.3, 1.3],
       ['tree_stump_01', -13.2, 3.4, 0, 0.8], ['tree_stump_01', 14.6, -8, 2, 0.8], ['tree_stump_01', -13.6, -9, 4, 0.8], ['tree_stump_01', 14.2, -17, 1, 0.8], ['tree_stump_01', -13.4, -18, 3, 0.8],
-      ['boulder_01', -15.5, 5.5, 1, 1.2], ['boulder_01', 14.9, -3.6, 3, 0.9], ['street_lamp_01', -12.6, 11, 0, 1], ['street_lamp_01', 12.5, 15.6, 0, 1], ['street_lamp_01', 30, 15.6, 0, 1],
+      ['boulder_01', -15.5, 5.5, 1, 1.2], ['boulder_01', 14.7, -12.6, 3, 0.8], ['street_lamp_01', -12.6, 11, 0, 1], ['street_lamp_01', 12.5, 15.6, 0, 1], ['street_lamp_01', 30, 15.6, 0, 1],
     ] as const) {
       const g = thing(name, x, 0, z, turn, size);
       if (g) s.add(g);
@@ -601,7 +601,7 @@ export class Forest {
     tm.castShadow = lm.castShadow = true;
     tm.receiveShadow = lm.receiveShadow = true;
     const c = new THREE.Color();
-    this.trees.forEach((_, i) => lm.setColorAt(i, c.setHSL(0.27 + (r() - 0.5) * 0.05, 0.35 + r() * 0.2, 0.42 + r() * 0.16)));
+    this.trees.forEach((_, i) => lm.setColorAt(i, firTint(c, r(), r())));
     this.scene.add(tm, lm);
     return { trunks: tm, leaves: lm };
   }
@@ -627,7 +627,7 @@ export class Forest {
       m.compose(V(x, z), q, new THREE.Vector3(k, k, k));
       tm.setMatrixAt(i, m);
       lm.setMatrixAt(i, m);
-      lm.setColorAt(i, c.setHSL(0.27 + (r() - 0.5) * 0.05, 0.3 + r() * 0.2, 0.36 + r() * 0.14));
+      lm.setColorAt(i, firTint(c, r(), r()));
     });
     tm.castShadow = lm.castShadow = true;
     this.scene.add(tm, lm);

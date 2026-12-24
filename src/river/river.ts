@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import type { Game } from '../game/game';
 import { Stack, itemMesh, type FishKind, type Kind } from '../game/items';
+import { buildHouse, type HouseLook } from '../game/nature';
 import { buildWorker, animateRig, FOLK, MINER, PLAYER, roleOf, type Look, type Rig } from '../game/characters';
 import { BuyPad } from '../game/pads';
 import { buildPad, buildGoalArrow } from '../game/models';
@@ -14,9 +15,10 @@ import { Vfx, waterMaterial } from '../game/vfx';
 import { Batcher } from '../game/batch';
 import { purse } from '../game/purse';
 import { mat, rbox, clamp, damp, lerp, dampAngle, rand, pick, seeded } from '../game/util';
-import { V, Tag, Belt, buildTruck, pineParts, dressTraveller, type TruckType } from '../forest/models';
+import { V, Tag, Belt, buildTruck, pineParts, firTint, dressTraveller, type TruckType } from '../forest/models';
 import {
-  FISH, swimmer, buildJetty, buildCrateBox, buildFishTable, buildBoat, buildSmokehouse, buildIceHouse, buildCottage, buildHook, buildRod,
+  FISH, swimmer, buildJetty, buildCrateBox, buildFishTable, buildBoat, buildSmokehouse, buildIceHouse, buildHook, buildRod,
+  windowMat,
 } from './models';
 import { CHAPTERS, Village, buildChest, type TaskId } from './village';
 
@@ -450,13 +452,18 @@ export class River {
       m.compose(V(x, z), q.setFromEuler(e.set(0, r() * 6, 0)), new THREE.Vector3(k, k, k));
       tm.setMatrixAt(i, m);
       lm.setMatrixAt(i, m);
-      lm.setColorAt(i, c.setHSL(0.27 + (r() - 0.5) * 0.06, 0.32 + r() * 0.2, 0.4 + r() * 0.16));
+      lm.setColorAt(i, firTint(c, r(), r()));
     });
     lm.castShadow = true;
     s.add(tm, lm);
     // the village across the water
-    [[-18, 0xe8dcc0, 0x9a4a3a], [-9, 0xcfd8dc, 0x4a5a6a], [1, 0xe6c9a0, 0x7a3a2e], [11, 0xdfe6d8, 0x5a4a3a], [21, 0xf0e2c8, 0x9a4a3a], [30, 0xc8d4dc, 0x3f4f5f]].forEach(([x, a, b], i) => {
-      const g = buildCottage(a, b);
+    const village: [number, HouseLook][] = [
+      [-18, { wall: 0xfff0d0, roof: 'rooftile', paint: 0x2f5d50, frame: true }], [-9, { wall: 0xe4eef4, roof: 'roofgrey', paint: 0x2b4a78, wing: true, w: 5.4 }],
+      [1, { wall: 0xffdcb0, roof: 'thatch', paint: 0x6b2f26, frame: true, w: 5 }], [11, { wall: 0xf2f4e6, roof: 'rooftile', paint: 0x3a6a86, wing: true, w: 5.4 }],
+      [21, { wall: 0xffe8c4, roof: 'roofgrey', paint: 0x7a2f2a, frame: true }], [30, { wall: 0xe8f0f0, roof: 'thatch', paint: 0x35604a }],
+    ];
+    village.forEach(([x, look], i) => {
+      const g = buildHouse(look, windowMat);
       g.position.set(x, 0, FAR - 6 - (i % 2) * 3.4);
       g.rotation.y = (i % 3) * 0.12 - 0.1;
       s.add(g);

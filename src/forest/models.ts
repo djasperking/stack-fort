@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { itemMesh } from '../game/items';
 import { surface } from '../game/surfaces';
 import { buildWorker, roleOf, type Rig } from '../game/characters';
-import { mat, rbox, clamp, canvasTex, seeded, roundRect, mergeByMaterial } from '../game/util';
+import { mat, rbox, clamp, canvasTex, roundRect, mergeByMaterial } from '../game/util';
 
 export const V = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
 
@@ -29,60 +29,7 @@ function adder(g: THREE.Object3D) {
 
 /* ------------------------------------------------------------------ pines */
 
-/** Pine needles painted on a canvas: dark green with lighter strokes. */
-function needleTexture() {
-  const t = canvasTex(256, 256, (c) => {
-    c.fillStyle = '#2d4a2a';
-    c.fillRect(0, 0, 256, 256);
-    const r = seeded(5);
-    for (let i = 0; i < 2600; i++) {
-      const x = r() * 256, y = r() * 256, l = 6 + r() * 12;
-      const g = 60 + r() * 70;
-      c.strokeStyle = `rgba(${g * 0.55},${g + 30},${g * 0.5},${0.35 + r() * 0.4})`;
-      c.lineWidth = 1 + r();
-      c.beginPath();
-      c.moveTo(x, y);
-      c.lineTo(x + (r() - 0.5) * 6, y + l);
-      c.stroke();
-    }
-  });
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(3, 2);
-  return t;
-}
-
-let pine: { trunk: THREE.BufferGeometry; leaves: THREE.BufferGeometry; bark: THREE.Material; needles: THREE.Material } | null = null;
-/** A pine: a tapering trunk and five drooping tiers of needles. Geometry stands at the origin. */
-export function pineParts() {
-  if (pine) return pine;
-  const trunk = new THREE.CylinderGeometry(0.13, 0.27, 4.6, 10).translate(0, 2.3, 0);
-  const pos: number[] = [], nor: number[] = [], uv: number[] = [];
-  for (let i = 0; i < 5; i++) {
-    const k = i / 4;
-    const r = 1.7 - k * 1.15, h = 1.5 - k * 0.35;
-    const c = new THREE.ConeGeometry(r, h, 11, 2, true).translate(0, 1.9 + i * 0.82, 0);
-    // droop the outer rim and roughen it so tiers do not look like perfect cones
-    const p = c.attributes.position as THREE.BufferAttribute;
-    for (let j = 0; j < p.count; j++) {
-      const x = p.getX(j), z = p.getZ(j), d = Math.hypot(x, z);
-      const wob = 1 + Math.sin(Math.atan2(z, x) * 5 + i * 1.7) * 0.08;
-      p.setXYZ(j, x * wob, p.getY(j) - (d / r) * 0.22, z * wob);
-    }
-    c.computeVertexNormals();
-    const n = c.toNonIndexed();
-    pos.push(...(n.attributes.position.array as Float32Array));
-    nor.push(...(n.attributes.normal.array as Float32Array));
-    uv.push(...(n.attributes.uv.array as Float32Array));
-  }
-  const leaves = new THREE.BufferGeometry();
-  leaves.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  leaves.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  leaves.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  const bark = surface(new THREE.MeshStandardMaterial({ color: 0xcfb69a, roughness: 0.95 }), 'bark');
-  const needles = new THREE.MeshStandardMaterial({ map: needleTexture(), roughness: 0.9, side: THREE.DoubleSide });
-  needles.name = 'needles';
-  return (pine = { trunk, leaves, bark, needles });
-}
+export { firParts as pineParts, firTint } from '../game/nature';
 
 /* ------------------------------------------------------------------ signs over heads */
 

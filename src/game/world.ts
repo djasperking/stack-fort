@@ -1,9 +1,13 @@
 import { surface, setSurface } from './surfaces';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { pineGeometries, buildCrate } from './models';
+import { firParts, firTint } from './nature';
+import { buildCrate } from './models';
 import { props } from './kit';
 import { mat, seeded, canvasTex, rbox, part } from './util';
+
+/** the shared fir is made for the timber camp; the fort's trees are a little smaller */
+const FIR = 0.72;
 
 /** The four yards, west to east. Each one opens up as a new level begins, joined onto the last. */
 export const YARDS = [[-9, 9], [9, 25], [25, 41], [41, 57]] as const;
@@ -579,9 +583,7 @@ export class World {
   private buildLumber(scene: THREE.Scene) {
     const r = seeded(31);
     groundPlane(scene, 'dirt', 15, 7.6, 16.8, 9.6, 0.012, 0xb59a7a);
-    const g = pineGeometries();
-    const trunkM = mat(0x7b5232, 0.9);
-    const leafM = new THREE.MeshStandardMaterial({ color: 0x3f7a36, roughness: 0.75, flatShading: true });
+    const g = firParts();
     const stumpGeo = new THREE.CylinderGeometry(0.24, 0.3, 0.32, 10);
     const stumpM = mat(0xc89a62, 0.8);
     for (const x0 of [18.4, 20.2, 22]) {
@@ -594,9 +596,9 @@ export class World {
         scene.add(stump);
         const tree = new THREE.Group();
         const s = 0.85 + r() * 0.3;
-        tree.scale.setScalar(s);
+        tree.scale.setScalar(s * FIR * 0.8);
         tree.position.set(x, 0, zz);
-        const tr = new THREE.Mesh(g.trunk, trunkM), lv = new THREE.Mesh(g.leaves, leafM);
+        const tr = new THREE.Mesh(g.trunk, g.bark), lv = new THREE.Mesh(g.leaves, g.needles);
         tr.castShadow = lv.castShadow = true;
         tree.add(tr, lv);
         scene.add(tree);
@@ -613,7 +615,7 @@ export class World {
     roof.rotation.x = 0.12;
     this.saw = part(new THREE.CylinderGeometry(0.42, 0.42, 0.03, 24), steel, 0, 0.82, 0, L);
     this.saw.rotation.z = Math.PI / 2;
-    const log = part(new THREE.CylinderGeometry(0.17, 0.17, 1.6, 10), trunkM, 0.55, 0.88, 0, L);
+    const log = part(new THREE.CylinderGeometry(0.17, 0.17, 1.6, 10), g.bark, 0.55, 0.88, 0, L);
     log.rotation.z = Math.PI / 2;
     this.logPile = new THREE.Group();
     this.logPile.position.set(-2.1, 0, 0.1);
@@ -717,16 +719,16 @@ export class World {
   }
 
   private addTrees(scene: THREE.Scene, pts: { x: number; z: number; s: number }[]) {
-    const g = pineGeometries();
-    const trunk = new THREE.InstancedMesh(g.trunk, mat(0x7b5232, 0.9), pts.length);
-    const leaves = new THREE.InstancedMesh(g.leaves, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75, flatShading: true }), pts.length);
+    const g = firParts();
+    const trunk = new THREE.InstancedMesh(g.trunk, g.bark, pts.length);
+    const leaves = new THREE.InstancedMesh(g.leaves, g.needles, pts.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
     pts.forEach((p, i) => {
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.x * 1.7 + p.z);
-      m.compose(new THREE.Vector3(p.x, 0, p.z), q, new THREE.Vector3(p.s, p.s, p.s));
+      m.compose(new THREE.Vector3(p.x, 0, p.z), q, new THREE.Vector3(p.s, p.s, p.s).multiplyScalar(FIR));
       trunk.setMatrixAt(i, m);
       leaves.setMatrixAt(i, m);
-      leaves.setColorAt(i, c.setHSL(0.31 + ((i * 37) % 10) / 200, 0.55, 0.38 + ((i * 13) % 10) / 100));
+      leaves.setColorAt(i, firTint(c, ((i * 37) % 10) / 10, ((i * 13) % 10) / 10));
     });
     for (const im of [trunk, leaves]) {
       im.castShadow = true;

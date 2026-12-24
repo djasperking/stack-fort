@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rbox, mat, part, canvasTex, decal } from './util';
 
 /* ------------------------------------------------------------------ machines */
@@ -168,15 +167,6 @@ export function buildGoalArrow() {
 }
 
 /* ------------------------------------------------------------------ scenery */
-
-export function pineGeometries() {
-  const trunk = new THREE.CylinderGeometry(0.16, 0.22, 0.9, 8).translate(0, 0.45, 0);
-  const c1 = new THREE.ConeGeometry(1.25, 1.5, 9).translate(0, 1.45, 0);
-  const c2 = new THREE.ConeGeometry(1.0, 1.3, 9).translate(0, 2.15, 0);
-  const c3 = new THREE.ConeGeometry(0.7, 1.1, 9).translate(0, 2.8, 0);
-  const leaves = mergeGeometries([c1, c2, c3])!;
-  return { trunk, leaves };
-}
 
 export function buildCrate() {
   const g = new THREE.Group();

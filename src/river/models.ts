@@ -233,18 +233,6 @@ export function buildIceHouse() {
 /** the village's windows: dark until its first supper */
 export const windowMat = new THREE.MeshStandardMaterial({ color: 0x3a4450, roughness: 0.4 });
 /** A cottage for the far bank. */
-export function buildCottage(wall: number, roof: number) {
-  const g = new THREE.Group();
-  part(rbox(3.4, 2.2, 2.8, 0.05), mat(wall, 0.9), 0, 1.1, 0, g);
-  const r = new THREE.CylinderGeometry(0.01, 2.3, 1.7, 4, 1).rotateY(Math.PI / 4).scale(1.25, 1, 1.05);
-  part(r, mat(roof, 0.85), 0, 3.0, 0, g);
-  part(rbox(0.4, 1.2, 0.4, 0.03), mat(0x8a4a3a, 0.9), 0.9, 3.2, -0.3, g);
-  part(rbox(0.7, 1.3, 0.08, 0.02), mat(0x4a2e1a, 0.8), 0, 0.65, 1.42, g);
-  for (const x of [-1.1, 1.1]) part(rbox(0.6, 0.6, 0.08, 0.02), windowMat, x, 1.3, 1.42, g);
-  mergeByMaterial(g);
-  return g;
-}
-
 /** The hook with its red and white float, sized to be seen from above. */
 export function buildHook() {
   const g = new THREE.Group();
