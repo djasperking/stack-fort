@@ -227,7 +227,8 @@ let last = performance.now();
 let idle = 0;
 function frame(now: number) {
   quality.tick(now - last);
-  const dt = Math.min(0.05, (now - last) / 1000);
+  // never backwards: the first frame's clock can be a little behind
+  const dt = Math.min(0.05, Math.max(0, now - last) / 1000);
   last = now;
   const g = trade() ?? game;
   g.update(dt);

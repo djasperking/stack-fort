@@ -9,9 +9,9 @@ export const rand = (a: number, b: number) => a + Math.random() * (b - a);
 export const pick = <T>(arr: readonly T[]) => arr[Math.floor(Math.random() * arr.length)];
 
 export function dampAngle(a: number, b: number, k: number, dt: number) {
-  let d = b - a;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  else if (d < -Math.PI) d += Math.PI * 2;
   return a + d * (1 - Math.exp(-k * dt));
 }
 

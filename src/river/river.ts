@@ -16,6 +16,7 @@ import { Batcher } from '../game/batch';
 import { purse } from '../game/purse';
 import { mat, rbox, clamp, damp, lerp, dampAngle, rand, pick, seeded } from '../game/util';
 import { V, Tag, Belt, buildTruck, pineParts, firTint, dressTraveller, signBoard, type TruckType } from '../forest/models';
+import { buildRoads, Traffic, walkIn, walkOut, atKerb, type Ride } from './roads';
 import { Works, DEPOT, DEPOT_PAD, PLANTS, WX, buildShelter, type Good, type Order } from './works';
 import {
   FISH, swimmer, tintedSkin, buildJetty, buildCrateBox, buildFishTable, buildBoat, buildPunt, buildTrawler, buildSmokehouse, buildIceHouse, buildHook, buildRod,
@@ -45,8 +46,8 @@ const BELT_Z = 4;
 const TABLE = (i: number) => V(6 + 2.9 * i, 5.6);
 const MAX_TABLES = 10;
 const WALK_Z = 10.2;
-/** the bus stop: where people come from and go home to */
-const ROAD_X = 44.3;
+/** where new workers come walking up the footpath */
+const ARRIVE = () => V(20.2, 46);
 const ICE = V(38.6, 4.2);
 const ICE_PAD = V(37.6, 8);
 const BAY = (i: number) => V(36, 13.8 + 3 * i);
@@ -114,6 +115,8 @@ interface Table {
 }
 interface Customer {
   table: Table;
+  /** the way still to walk: in to the market, or home and out of sight */
+  path: THREE.Vector3[];
   queued: boolean;
   patience: number;
   max: number;
@@ -176,6 +179,7 @@ interface Boat {
   t: number;
 }
 interface Van {
+  ride: Ride;
   g: THREE.Group;
   type: TruckType;
   pos: THREE.Vector3;
@@ -242,6 +246,9 @@ export class River {
   private batch = new Batcher(this.scene);
   vfx: Vfx;
   works: Works;
+  traffic: Traffic;
+  /** how long the landing has been open today */
+  private openT = 0;
   private light: THREE.DirectionalLight;
   private water: ReturnType<typeof waterMaterial>;
   private camTarget = V(0, 0);
@@ -367,9 +374,10 @@ export class River {
     this.water = waterMaterial(fort.renderer);
     this.buildLand();
     this.village = new Village(s, this.vfx, () => fort.sfx.boom());
+    this.traffic = new Traffic(s, VANS);
     this.works = new Works(this);
     const stop = buildShelter();
-    stop.position.set(ROAD_X, 0, 8.6);
+    stop.position.set(3, 0, 28.3);
     s.add(stop);
     this.foam = new THREE.Mesh(new THREE.RingGeometry(1.5, 2.1, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false }));
     this.foam.rotation.x = -Math.PI / 2;
@@ -434,7 +442,7 @@ export class River {
   private buildLand() {
     const s = this.scene;
     // the south bank, the far bank, and the river bed between them
-    groundPlane(s, 'grass', 220, 90, 5, BANK + 45, 0, 0xc8d8a8);
+    groundPlane(s, 'grass', 280, 90, 5, BANK + 45, 0, 0xc8d8a8);
     groundPlane(s, 'grass', 220, 60, 5, FAR - 30, 0, 0xb8cc98);
     groundPlane(s, 'gravel', 220, FAR - BANK < 0 ? BANK - FAR + 4 : 34, 5, (BANK + FAR) / 2, -1.5, 0x5f7f78);
     groundPlane(s, 'sand', 86, 5.6, 2, BANK + 2.6, 0.008, 0xe8d8b0);
@@ -443,7 +451,8 @@ export class River {
     groundPlane(s, 'dirt', 16, 13, -8.5, 4.5, 0.011, 0xd8c8a8);
     // the works yard, and the lorry road along the south
     groundPlane(s, 'dirt', 42, 16, 59, 1.6, 0.009, 0xd0c4ac);
-    groundPlane(s, 'dirt', 190, 11, 12, 25.4, 0.0125, 0xc4b69a);
+    groundPlane(s, 'dirt', 68, 18, 54, 20, 0.0125, 0xc4b69a);
+    buildRoads(s);
     const bank = mat(0x8a7450, 0.98);
     for (const [z, r] of [[BANK, 0.35], [FAR, -0.35]]) {
       const m = new THREE.Mesh(rbox(220, 1.7, 0.7, 0.1), bank);
@@ -468,11 +477,11 @@ export class River {
     const P = pineParts();
     const spots: [number, number, number][] = [];
     for (let i = 0; i < 5000 && spots.length < 300; i++) {
-      const x = -90 + r() * 190, z = r() < 0.5 ? FAR - 6 - r() * 34 : 23 + r() * 28;
+      const x = -95 + r() * 215, z = r() < 0.5 ? FAR - 6 - r() * 34 : 40.5 + r() * 24;
       const village = z < FAR && z > FAR - 15 && x > -24 && x < 34;
       const side = r() < 0.25;
       const at: [number, number, number] = side ? [x < 5 ? -40 - r() * 40 : 62 + r() * 36, BANK + 3 + r() * 14, 0] : [x, z, 0];
-      if (village || (at[1] > 6 && at[1] < 22 && at[0] > -30) || (at[1] > 6 && at[1] < 32.5) || (at[1] > -8 && at[1] < 10 && at[0] > 38 && at[0] < 82)) continue;
+      if (village || (at[1] > 40 && at[0] > 15.5 && at[0] < 25) || (at[1] > 6 && at[1] < 40) || (at[1] > -8 && at[1] < 10 && at[0] > 38 && at[0] < 82)) continue;
       if (spots.some(([a, b]) => Math.hypot(a - at[0], b - at[1]) < 2.8)) continue;
       at[2] = 0.8 + r() * 0.6;
       spots.push(at);
@@ -685,7 +694,7 @@ export class River {
     rig.root.add(rod.g);
     const sx = n % 2 ? 0.6 : -0.6;
     const post = punt ? V(jx + sx * 2.3, PUNT_Z) : V(jx + sx, -10.9);
-    const pos = instant ? post.clone() : V(ROAD_X - 6, WALK_Z);
+    const pos = instant ? post.clone() : ARRIVE();
     rig.root.position.copy(pos);
     this.scene.add(rig.root);
     const fl = buildHook();
@@ -695,7 +704,7 @@ export class River {
     fl.g.visible = instant;
     this.scene.add(fl.g);
     const crate = this.crates.find((c) => c.pos.x === jx)!;
-    this.fishers.push({ rig, pos, yaw: Math.PI, st: { walk: 0, amt: 0 }, path: instant ? [] : [V(jx + sx, WALK_Z), V(jx + sx, -7), ...(punt ? [V(jx + sx * 0.3, -11.4)] : []), post], crate, punt, float: fl.g, rod: rod.g, t: rand(0, 3) });
+    this.fishers.push({ rig, pos, yaw: Math.PI, st: { walk: 0, amt: 0 }, path: instant ? [] : [V(20.2, WALK_Z + 1), V(jx + sx, WALK_Z), V(jx + sx, -7), ...(punt ? [V(jx + sx * 0.3, -11.4)] : []), post], crate, punt, float: fl.g, rod: rod.g, t: rand(0, 3) });
     rod.g.visible = instant;
   }
 
@@ -703,7 +712,7 @@ export class River {
     const rig = buildWorker(roleOf('carrier'));
     rig.carryMoves = true;
     rig.root.traverse((o) => ((o as THREE.Mesh).castShadow = true));
-    const pos = instant ? V(-2 + n * 0.8, 2.2) : V(ROAD_X - 6, WALK_Z);
+    const pos = instant ? V(-2 + n * 0.8, 2.2) : ARRIVE();
     this.scene.add(rig.root);
     this.carriers.push({ id: n, rig, pos, yaw: 0, st: { walk: 0, amt: 0 }, carry: new Stack(rig.carry, 8, (i, o) => o.set(((i % 2) - 0.5) * 0.12, 0.1 + i * 0.15, (i % 2) * 0.1)), src: null, dst: null, k: null, n: 0, t: 0, wait: 0 });
   }
@@ -870,6 +879,7 @@ export class River {
     this.updateCarriers(dt);
     this.updateCustomers(dt);
     this.updateVans(dt);
+    this.traffic.update(dt);
     this.works.update(dt);
     this.updateFlyers(dt);
     if (this.tut < 4) {
@@ -937,8 +947,8 @@ export class River {
 
   /** nobody walks on water: only along the jetties */
   private collide(p: THREE.Vector3) {
-    p.x = clamp(p.x, -36, 80);
-    p.z = clamp(p.z, -13, 29);
+    p.x = clamp(p.x, -36, 87);
+    p.z = clamp(p.z, -13, 39);
     if (p.z < BANK + 0.4) {
       const j = this.jetties.find((q) => Math.abs(p.x - q.x) < q.w + 0.5);
       if (j && (p.z < BANK - 0.1 || Math.abs(p.x - j.x) < j.w)) {
@@ -2147,35 +2157,59 @@ export class River {
 
   private updateCustomers(dt: number) {
     const waiting = new Map<Table, number>();
-    for (const c of this.customers) if (!c.leaving) waiting.set(c.table, (waiting.get(c.table) ?? 0) + 1);
-    this.spawnT -= dt;
-    if (this.spawnT <= 0) {
-      this.spawnT = (rand(1.6, 2.8) * lerp(2, 0.55, this.sat) * [1, 0.85, 0.7][this.queueMax - 3]) / (1 + 0.55 * (this.tables.length - 1)) / (1 + (this.ch > 0 ? 0.12 : 0) + (this.ch > 3 ? 0.18 : 0));
-      let tb: Table | null = null, best = 1e9;
+    let coming = 0;
+    for (const c of this.customers) {
+      if (c.leaving) continue;
+      if (c.path.length) coming++;
+      else waiting.set(c.table, (waiting.get(c.table) ?? 0) + 1);
+    }
+    this.openT += dt;
+    /** the shortest line, or the fullest table among equals */
+    const shortest = () => {
+      let tb = this.tables[0], best = 1e9;
       for (const t of this.tables) {
-        const n = waiting.get(t) ?? 0, score = n - Math.min(t.stock.count, 8) / 4;
-        if (n < this.queueMax && score < best) {
+        const score = (waiting.get(t) ?? 0) - Math.min(t.stock.count, 8) / 4;
+        if (score < best) {
           best = score;
           tb = t;
         }
       }
-      if (tb) {
+      return tb;
+    };
+    this.spawnT -= dt;
+    if (this.spawnT <= 0) {
+      this.spawnT = (rand(1.6, 2.8) * lerp(2, 0.55, this.sat) * [1, 0.85, 0.7][this.queueMax - 3]) / (1 + 0.55 * (this.tables.length - 1)) / (1 + (this.ch > 0 ? 0.12 : 0) + (this.ch > 3 ? 0.18 : 0));
+      // it is a fair walk from the road, so as many set out as there will be room for
+      const free = this.tables.reduce((a, t) => a + Math.max(0, this.queueMax - (waiting.get(t) ?? 0)), 0);
+      if (coming < free + Math.ceil(this.tables.length * 1.2) && this.customers.length < 90) {
+        const path = walkIn(this.tut < 4 || this.openT < 14);
         const rig = buildWorker({ ...FOLK, vest: pick([0x8a5a3a, 0x4a6a8a, 0x6a7a4a, 0x9a4a4a, 0x7a5a8a]), shirt: pick([0xd8cbb0, 0x9fb0b8, 0xc09a6a]), skin: pick([0xe6b089, 0xc98d62, 0x9a6a48]) });
         rig.carryMoves = true;
         dressTraveller(rig);
         this.scene.add(rig.root);
         const max = this.tut < 4 ? 170 : rand(65, 100);
         this.customers.push({
-          table: tb, queued: false, rig, pos: V(ROAD_X - 6, WALK_Z), yaw: -Math.PI / 2, st: { walk: 0, amt: 0 }, only: null, fussy: this.tut >= 4 && Math.random() < 0.3, want: 2 + Math.floor(Math.random() * 4),
+          table: this.tables[0], path: path.slice(1), queued: false, rig, pos: path[0].clone(), yaw: Math.PI, st: { walk: 0, amt: 0 }, only: null, fussy: this.tut >= 4 && Math.random() < 0.3, want: 2 + Math.floor(Math.random() * 4),
           got: 0, worth: 0, leaving: false, t: 0, carry: new Stack(rig.carry, 6, (i, o) => o.set(0, 0.1 + i * 0.14, 0)), patience: max, max, tag: new Tag(this.scene, 1.35), angry: false,
         });
       }
     }
-    const qi = new Map<Table, number>();
+    const qi = new Map<Table, number>(), road = this.traffic.clear();
+    this.traffic.walkers.length = 0;
+    this.traffic.walkers.push(this.pos);
     for (const c of [...this.customers]) {
+      if (c.pos.z > 30.4 && c.pos.z < 37.6) this.traffic.walkers.push(c.pos);
+      if (c.path.length && near(c.pos, c.path[0], 0.35)) {
+        c.path.shift();
+        if (!c.path.length && !c.leaving) {
+          c.table = shortest();
+          waiting.set(c.table, (waiting.get(c.table) ?? 0) + 1);
+        }
+      }
       const t = c.table;
       let to: THREE.Vector3;
-      if (c.leaving) to = c.pos.z < WALK_Z - 0.2 ? V(t.pos.x + 1.45, WALK_Z) : V(ROAD_X, WALK_Z);
+      if (c.path.length) to = atKerb(c.pos, c.path[0]) && !road ? c.pos : c.path[0];
+      else if (c.leaving) to = c.pos;
       else {
         const q = qi.get(t) ?? 0;
         qi.set(t, q + 1);
@@ -2209,6 +2243,7 @@ export class River {
           }
           if (c.got >= c.want) {
             c.leaving = true;
+            c.path = walkOut(t.pos.x);
             const quick = c.patience / c.max > 0.5;
             this.sat = clamp(this.sat + (quick ? 0.035 : 0.015), 0, 1);
             this.stats.sold += c.want;
@@ -2218,18 +2253,19 @@ export class River {
         }
         if (!c.leaving && c.patience <= 0) {
           c.leaving = c.angry = true;
+          c.path = walkOut(t.pos.x);
           this.sat = clamp(this.sat - 0.07 / (1 + 0.3 * (this.tables.length - 1)), 0, 1);
           this.lose(Math.ceil(c.want * 3 * this.price), c.pos);
         }
       }
       const len = Math.hypot(to.x - c.pos.x, to.z - c.pos.z);
-      const sp = len > 0.1 ? this.step(c, to, Math.min(c.angry || len > 8 ? 3.6 : 2.3, len * 2.5 + 0.2), dt) : 0;
+      const sp = len > 0.1 ? this.step(c, to, Math.min(c.angry || len > 8 ? 3.6 : 2.3, c.path.length ? 9 : len * 2.5 + 0.2), dt) : 0;
       this.pose(c, sp, c.carry.count > 0, dt);
       c.tag.sprite.position.set(c.pos.x, 2.5, c.pos.z);
-      c.tag.sprite.visible = c.rig.root.visible && (!c.leaving || c.angry);
+      c.tag.sprite.visible = c.rig.root.visible && (c.leaving ? c.angry : !c.path.length);
       if (c.angry) c.tag.draw('ANGRY', null, '#ff6a5a');
       else if (!c.leaving) c.tag.draw(`${c.want - c.got} ${c.only ? FISH[c.only].name : 'FISH'}`, c.patience / c.max, c.only ? '#ffd25a' : '#ffffff');
-      if (c.leaving && c.pos.x > ROAD_X - 1) {
+      if (c.leaving && !c.path.length) {
         this.scene.remove(c.rig.root);
         c.tag.dispose();
         this.customers.splice(this.customers.indexOf(c), 1);
@@ -2257,17 +2293,13 @@ export class River {
       const T = VANS[Math.floor(Math.random() * Math.min(VANS.length, 1 + this.lvl('bay') + (this.boats.length > 1 ? 1 : 0)))];
       const b = buildTruck(T);
       const max = T.pat * lerp(0.85, 1.15, this.sat);
-      b.g.rotation.y = Math.PI;
       this.scene.add(b.g);
-      this.vans.push({ g: b.g, type: T, pos: V(74, BAY(bay).z), bay, want: T.want, got: 0, worth: 0, reserved: 0, patience: max, max, state: 'in', tag: new Tag(this.scene, 2.2), wheels: b.wheels });
+      const ride = this.traffic.add(b.g, b.wheels, T.len, this.traffic.wayIn(BAY(bay).x + 2.7 - T.len / 2, BAY(bay).z));
+      this.vans.push({ g: b.g, ride, type: T, pos: ride.pos, bay, want: T.want, got: 0, worth: 0, reserved: 0, patience: max, max, state: 'in', tag: new Tag(this.scene, 2.2), wheels: b.wheels });
     });
     for (const v of [...this.vans]) {
       // they park with the back doors by the loading pad
-      const tx = v.state === 'out' ? -70 : BAY(v.bay).x + 2.7 - v.type.len / 2;
-      const d = v.pos.x - tx;
-      const s = v.state === 'load' ? 0 : Math.min(Math.max(0, d), (v.state === 'in' ? Math.min(8, d * 1.4 + 0.4) : 7) * dt);
-      v.pos.x -= s;
-      for (const w of v.wheels) w.rotation.z -= s / 0.42;
+      const d = v.state === 'load' ? 0 : this.traffic.drive(v.ride, dt, v.state === 'in' ? 13 : 10, v.state === 'in');
       if (v.state === 'in' && d < 0.06) {
         v.state = 'load';
         if (near(this.pos, v.pos, 20)) this.fort.sfx.horn();
@@ -2277,6 +2309,8 @@ export class River {
         const full = v.got >= v.want;
         if (full || v.patience <= 0) {
           v.state = 'out';
+          v.ride.route = this.traffic.wayOut(v.pos);
+          v.ride.s = 0;
           this.bayT[v.bay] = rand(5, 11) * lerp(1.6, 0.6, this.sat);
           if (v.got) this.payCoins(Math.round(v.worth * this.price * (full ? 1.25 : 0.9)), v.pos.clone());
           this.stats.sold += v.got;
@@ -2285,13 +2319,12 @@ export class River {
           if (!full) this.lose((v.want - v.got) * 2, v.pos.clone());
         }
       }
-      v.g.position.copy(v.pos);
       v.tag.sprite.position.set(v.pos.x, 3.7, v.pos.z);
-      v.tag.sprite.visible = this.batch.sees(v.pos, 5) && v.pos.x > 0;
+      v.tag.sprite.visible = this.batch.sees(v.pos, 5);
       if (v.state === 'out') v.tag.draw(v.got >= v.want ? 'THANKS!' : 'ANGRY', null, v.got >= v.want ? '#8fe07a' : '#ff6a5a');
       else v.tag.draw(`${v.type.name} ${v.got}/${v.want}`, v.patience / v.max);
       if (v.state === 'out' && d < 0.5) {
-        this.scene.remove(v.g);
+        this.traffic.remove(v.ride);
         v.tag.dispose();
         this.vans.splice(this.vans.indexOf(v), 1);
       }

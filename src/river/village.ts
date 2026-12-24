@@ -160,10 +160,10 @@ export class Village {
     this.set('lifebuoy', 1.32, 0.35, -9.2, Math.PI / 2, 0.8);
     this.set('wooden_bucket_01', -1.9, 0, -6.4, 0.6);
     this.set('wicker_basket_01', -2.7, 0, -6.5, 1.1, 1.5);
-    for (const [x, z] of [[-13, 21.6], [-12.1, 21.9], [-12.6, 22.5], [17, 21.8], [17.9, 21.9]]) this.set('wine_barrel_01', x, 0, z, x);
-    for (const [x, z, r] of [[-10.2, 21.9, 0.3], [-9.2, 22.3, 1.2], [19.4, 22, 0.2], [28, 21.8, 1.4]]) this.set('wooden_crate_01', x, 0, z, r, 1.2);
+    for (const [x, z] of [[-13, 21.6], [-12.1, 21.9], [-12.6, 22.5], [14.6, 21.8], [15.5, 21.9]]) this.set('wine_barrel_01', x, 0, z, x);
+    for (const [x, z, r] of [[-10.2, 21.9, 0.3], [-9.2, 22.3, 1.2], [16.6, 22, 0.2], [13, 21.8, 1.4]]) this.set('wooden_crate_01', x, 0, z, r, 1.2);
     this.set('wooden_picnic_table', -4.5, 0, 22.2, 1.5);
-    for (const x of [-19, 7, 24, 41]) this.set('street_lamp_01', x, 0, 21.6, 0);
+    for (const x of [-19, 7, 17.6]) this.set('street_lamp_01', x, 0, 21.6, 0);
     for (const [x, z, r, k] of [[-37, -6.4, 0, 1.5], [-23.5, -5.9, 2, 0.8], [36.5, -6.2, 1, 1.3], [44, -5.6, 4, 1.8], [-27, FAR - 1, 3, 1.6], [20, FAR - 0.8, 1, 1.2], [36, FAR - 1.4, 5, 2]]) this.set('boulder_01', x, -0.25, z, r, k);
   }
 

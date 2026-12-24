@@ -16,6 +16,7 @@ import { thing } from '../game/kit';
 import { V, Tag, Belt, buildTruck, signBoard, wood, type TruckType } from '../forest/models';
 import { FISH } from './models';
 import type { River } from './river';
+import type { Ride } from './roads';
 
 export const DEPOT = V(47, 4.2);
 export const DEPOT_PAD = V(48, 8);
@@ -47,6 +48,7 @@ export interface Order extends Offer {
   g: THREE.Group;
   wheels: THREE.Object3D[];
   pos: THREE.Vector3;
+  ride: Ride;
   len: number;
   state: 'in' | 'load' | 'out';
   got: Map<FishKind, number>;
@@ -242,8 +244,8 @@ export class Works {
     this.tag = new Tag(s, 2.6);
     this.tag.sprite.position.set(DEPOT.x, 4, DEPOT.z + 1);
     this.addLane(0);
-    for (const x of [44.2, 57.4]) {
-      const l = thing('street_lamp_01', x, 0, 21.9);
+    for (const x of [48, 66]) {
+      const l = thing('street_lamp_01', x, 0, 20.75);
       if (l) s.add(l);
     }
     if (!instant) this.r.vfx.dust(DEPOT.clone().setY(0.5), 30, 4);
@@ -434,9 +436,9 @@ export class Works {
     const O = this.offers.splice(i, 1)[0], T = LORRIES[O.tier];
     if (own) O.pay = BONUS(O.pay);
     const b = buildTruck({ ...T, body: BUYERS.find(([n]) => n === O.who)![1], sign: O.who });
-    b.g.rotation.y = Math.PI;
     this.r.scene.add(b.g);
-    this.orders.push({ ...O, left: O.secs, order: true, lane, g: b.g, wheels: b.wheels, pos: V(104, LANE(lane).z), len: T.len, state: 'in', got: new Map(), resv: new Map(), won: false, tag: new Tag(this.r.scene, 2.5) });
+    const ride = this.r.traffic.add(b.g, b.wheels, T.len, this.r.traffic.wayIn(LANE(lane).x - T.len / 2, LANE(lane).z));
+    this.orders.push({ ...O, ride, left: O.secs, order: true, lane, g: b.g, wheels: b.wheels, pos: ride.pos, len: T.len, state: 'in', got: new Map(), resv: new Map(), won: false, tag: new Tag(this.r.scene, 2.5) });
     this.key = '';
     this.r.sfx.pay();
     if (own && !this.office && innerWidth > 700) this.show(true);
@@ -634,10 +636,7 @@ export class Works {
       if (o) this.accept(o.id, false);
     }
     for (const o of [...this.orders]) {
-      const tx = o.state === 'out' ? -76 : LANE(o.lane).x - o.len / 2, d = o.pos.x - tx;
-      const s = o.state === 'load' ? 0 : Math.min(Math.max(0, d), (o.state === 'in' ? Math.min(11, d * 1.2 + 0.4) : 8) * dt);
-      o.pos.x -= s;
-      for (const w of o.wheels) w.rotation.z -= s / 0.4;
+      const d = o.state === 'load' ? 0 : this.r.traffic.drive(o.ride, dt, o.state === 'in' ? 13 : 10, o.state === 'in');
       if (o.state === 'in' && d < 0.06) {
         o.state = 'load';
         if (this.r.close(o.pos, 24)) this.r.sfx.horn();
@@ -647,13 +646,12 @@ export class Works {
         o.left -= dt;
         if (got >= total || o.left <= 0) this.send(o, got, total);
       }
-      o.g.position.copy(o.pos);
       o.tag.sprite.position.set(o.pos.x, 4, o.pos.z);
-      o.tag.sprite.visible = this.r.sees(o.pos, 7) && o.pos.x > 0;
+      o.tag.sprite.visible = this.r.sees(o.pos, 7);
       if (o.state === 'out') o.tag.draw(o.won ? 'DELIVERED!' : 'TOO LATE', null, o.won ? '#8fe07a' : '#ff6a5a');
       else o.tag.draw(`${o.who} ${got}/${total}`, o.left / o.secs);
       if (o.state === 'out' && d < 0.5) {
-        this.r.scene.remove(o.g);
+        this.r.traffic.remove(o.ride);
         o.tag.dispose();
         this.orders.splice(this.orders.indexOf(o), 1);
       }
@@ -662,6 +660,8 @@ export class Works {
 
   private send(o: Order, got: number, total: number) {
     o.state = 'out';
+    o.ride.route = this.r.traffic.wayOut(o.pos);
+    o.ride.s = 0;
     o.won = got >= total;
     const at = o.pos.clone();
     if (o.won) {
