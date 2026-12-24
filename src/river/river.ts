@@ -15,9 +15,10 @@ import { Vfx, waterMaterial } from '../game/vfx';
 import { Batcher } from '../game/batch';
 import { purse } from '../game/purse';
 import { mat, rbox, clamp, damp, lerp, dampAngle, rand, pick, seeded } from '../game/util';
-import { V, Tag, Belt, buildTruck, pineParts, firTint, dressTraveller, type TruckType } from '../forest/models';
+import { V, Tag, Belt, buildTruck, pineParts, firTint, dressTraveller, signBoard, type TruckType } from '../forest/models';
+import { Works, DEPOT, DEPOT_PAD, PLANTS, WX, buildShelter, type Good, type Order } from './works';
 import {
-  FISH, swimmer, tintedSkin, buildJetty, buildCrateBox, buildFishTable, buildBoat, buildSmokehouse, buildIceHouse, buildHook, buildRod,
+  FISH, swimmer, tintedSkin, buildJetty, buildCrateBox, buildFishTable, buildBoat, buildPunt, buildTrawler, buildSmokehouse, buildIceHouse, buildHook, buildRod,
   windowMat,
 } from './models';
 import { CHAPTERS, Village, buildChest, type TaskId } from './village';
@@ -44,12 +45,15 @@ const BELT_Z = 4;
 const TABLE = (i: number) => V(6 + 2.9 * i, 5.6);
 const MAX_TABLES = 10;
 const WALK_Z = 10.2;
-const ROAD_X = 58;
+/** the bus stop: where people come from and go home to */
+const ROAD_X = 44.3;
 const ICE = V(38.6, 4.2);
 const ICE_PAD = V(37.6, 8);
 const BAY = (i: number) => V(36, 13.8 + 3 * i);
 const DROP = V(-2.2, -5.2);
-const MAX_FISHERS = 10, MAX_CARRIERS = 10;
+const MAX_FISHERS = 20, MAX_CARRIERS = 16;
+/** the first ten fish from the jetties, the rest from punts moored off the ends of them */
+const PUNT_Z = -13.3;
 
 const VANS: TruckType[] = [
   { name: 'FISH VAN', want: 12, len: 4.7, body: 0x2f7fb0, pat: 110, cargo: 'good', box: true, model: 'french', size: 4.7, sign: 'FRESH FISH' },
@@ -72,6 +76,8 @@ interface Swim {
   /** on the hook: how far behind it */
   held: number;
   king?: boolean;
+  /** hunts whatever is on your hook, and can be landed on a strong line */
+  shark?: { left: number; fed: boolean; warned: boolean };
   /** how big it grew, against the usual */
   size: number;
   /** the golden fish: darts away, then tires */
@@ -135,6 +141,7 @@ interface Fisher {
   st: { walk: number; amt: number };
   path: THREE.Vector3[];
   crate: Crate;
+  punt: boolean;
   float: THREE.Object3D;
   rod: THREE.Object3D;
   t: number;
@@ -146,8 +153,10 @@ interface Carrier {
   yaw: number;
   st: { walk: number; amt: number };
   carry: Stack;
-  src: Crate | 'store' | null;
-  dst: Table | Van | 'store' | null;
+  src: Crate | 'store' | 'goods' | null;
+  dst: Table | Van | Order | 'store' | null;
+  /** the one kind this armful is for, or null for any */
+  k: FishKind | null;
   n: number;
   t: number;
   wait: number;
@@ -161,6 +170,8 @@ interface Boat {
   yaw: number;
   path: THREE.Vector3[];
   state: 'out' | 'unload';
+  /** a trawler: a far bigger catch, from deeper water */
+  big: boolean;
   crate: Crate;
   t: number;
 }
@@ -203,7 +214,11 @@ const ZONES: { z0: number; z1: number; mix: [FishKind, number][] }[] = [
   { z0: -26, z1: -34, mix: [['trout', 0.2], ['salmon', 0.4], ['pike', 0.25], ['sturgeon', 0.15]] },
 ];
 /** a usual fish of each kind, in kilos */
-const KILOS: Record<FishKind, number> = { roach: 0.4, trout: 1.1, salmon: 4.5, pike: 6, sturgeon: 24, smoked: 1 };
+const KILOS: Record<FishKind, number> = { roach: 0.4, trout: 1.1, salmon: 4.5, pike: 6, sturgeon: 24, smoked: 1, shark: 180, tins: 1, fillet: 1, caviar: 1 };
+/** the two that fight alone: everything else lets go of the hook */
+const big = (f?: Swim) => !!f && !!(f.king || f.shark);
+/** what a line must hold before a shark will stay on it */
+const SHARK_LINE = 3;
 const GOLD = new THREE.MeshStandardMaterial({ color: 0xffc83a, metalness: 0.85, roughness: 0.22, emissive: 0xffa010, emissiveIntensity: 0.55, side: THREE.DoubleSide });
 const roll = (mix: [FishKind, number][]) => {
   let r = Math.random();
@@ -225,7 +240,8 @@ export class River {
   }
   sat = 0.7;
   private batch = new Batcher(this.scene);
-  private vfx: Vfx;
+  vfx: Vfx;
+  works: Works;
   private light: THREE.DirectionalLight;
   private water: ReturnType<typeof waterMaterial>;
   private camTarget = V(0, 0);
@@ -315,14 +331,16 @@ export class River {
   private dropPad: THREE.Group;
   private spawnT = 1;
   private queueMax = 3;
-  private price = 1;
+  price = 1;
   private xferT = 0;
   private warnT = -99;
   private flyers: Flyer[] = [];
   private floats: { tag: Tag; t: number }[] = [];
 
   tut = 0;
-  stats = { landed: 0, sold: 0, best: 0 };
+  stats = { landed: 0, sold: 0, best: 0, sharks: 0 };
+  private sharkT = 50;
+  private sharkTag: Tag | null = null;
   items: Item[];
   private marker = buildGoalArrow();
   private saveT = 0;
@@ -349,6 +367,10 @@ export class River {
     this.water = waterMaterial(fort.renderer);
     this.buildLand();
     this.village = new Village(s, this.vfx, () => fort.sfx.boom());
+    this.works = new Works(this);
+    const stop = buildShelter();
+    stop.position.set(ROAD_X, 0, 8.6);
+    s.add(stop);
     this.foam = new THREE.Mesh(new THREE.RingGeometry(1.5, 2.1, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false }));
     this.foam.rotation.x = -Math.PI / 2;
     this.foam.position.y = WATER_Y + 0.05;
@@ -419,6 +441,9 @@ export class River {
     groundPlane(s, 'dirt', 60, 6.4, 24, 5.6, 0.01, 0xd8c8a8);
     groundPlane(s, 'dirt', 100, 13, 24, 14.6, 0.012, 0xd0c0a0);
     groundPlane(s, 'dirt', 16, 13, -8.5, 4.5, 0.011, 0xd8c8a8);
+    // the works yard, and the lorry road along the south
+    groundPlane(s, 'dirt', 42, 16, 59, 1.6, 0.009, 0xd0c4ac);
+    groundPlane(s, 'dirt', 190, 11, 12, 25.4, 0.0125, 0xc4b69a);
     const bank = mat(0x8a7450, 0.98);
     for (const [z, r] of [[BANK, 0.35], [FAR, -0.35]]) {
       const m = new THREE.Mesh(rbox(220, 1.7, 0.7, 0.1), bank);
@@ -447,7 +472,7 @@ export class River {
       const village = z < FAR && z > FAR - 15 && x > -24 && x < 34;
       const side = r() < 0.25;
       const at: [number, number, number] = side ? [x < 5 ? -40 - r() * 40 : 62 + r() * 36, BANK + 3 + r() * 14, 0] : [x, z, 0];
-      if (village || (at[1] > 6 && at[1] < 22 && at[0] > -30)) continue;
+      if (village || (at[1] > 6 && at[1] < 22 && at[0] > -30) || (at[1] > 6 && at[1] < 32.5) || (at[1] > -8 && at[1] < 10 && at[0] > 38 && at[0] < 82)) continue;
       if (spots.some(([a, b]) => Math.hypot(a - at[0], b - at[1]) < 2.8)) continue;
       at[2] = 0.8 + r() * 0.6;
       spots.push(at);
@@ -538,7 +563,7 @@ export class River {
 
   /* ---------------------------------------------------------------- the shop */
 
-  private lvl(id: string) {
+  lvl(id: string) {
     return this.items?.find((i) => i.id === id)?.n ?? 0;
   }
 
@@ -556,8 +581,8 @@ export class River {
       I('reach', 'LONGER LINE', 3, 70, 4.5, slot(2, 0), 'Reach deeper water, where the big fish are', tut, () => (this.reach = [12, 17, 22][this.lvl('reach') - 1])),
       I('line', 'STRONGER LINE', 4, 60, 4.6, slot(3, 0), 'Holds bigger fish when they pull', () => has('reach'), () => (this.lineK = [1.5, 2.2, 3.1, 4.4][this.lvl('line') - 1])),
       I('bait', 'BETTER BAIT', 3, 80, 3, slot(4, 0), 'Fish come to your hook', () => has('hooks', 2), () => this.bait++),
-      I('fisher', 'FISHER', MAX_FISHERS, 75, 1.33, slot(0, 1), 'Fishes from the west jetties all day', tut, (n, i) => this.hireFisher(n, i)),
-      I('carrier', 'CARRIER', MAX_CARRIERS, 85, 1.26, slot(1, 1), 'Carries fish from the crates to the tables, and later to the vans', () => has('fisher'), (n, i) => this.hireCarrier(n, i)),
+      I('fisher', 'FISHER', MAX_FISHERS, 75, 1.33, slot(0, 1), 'Fishes all day from the west jetties, and later from punts out on the river', tut, (n, i) => this.hireFisher(n, i)),
+      I('carrier', 'CARRIER', MAX_CARRIERS, 85, 1.26, slot(1, 1), 'Fills empty tables, clears full crates, and loads the vans and lorries', () => has('fisher'), (n, i) => this.hireCarrier(n, i)),
       I('rods', 'BETTER RODS', 4, 180, 2.7, slot(2, 1), 'Your fishers land fish faster, and better ones', () => has('fisher', 2), () => 0),
       I('queue', 'LONGER QUEUES', 2, 130, 4, slot(3, 1), 'More people can queue at each table', tut, () => this.queueMax++),
       I('price', 'CRUSHED ICE', 4, 190, 2.9, slot(4, 1), 'Fresher fish sells for 20% more', () => has('queue'), () => this.setPrice()),
@@ -568,11 +593,21 @@ export class River {
         if (this.side) this.side.speed = 4;
       }),
       I('boat', 'NET BOAT', 4, 520, 2.4, (n) => V(BJ[n], 0.3), 'Trawls the deep channel and comes back full', () => has('fisher', 2), (n, i) => this.addBoat(n, i)),
+      I('trawl', 'BIG TRAWLER', 4, 5000, 1.8, (n) => V(BJ[n], 0.3), 'A net boat twice the size: more than twice the catch, from the deep', () => this.boats.length > this.lvl('trawl') && has('net'), (n) => this.addTrawler(n)),
       I('net', 'BIGGER NETS', 4, 480, 2.7, slot(2, 2), 'Every boat brings home more fish', () => has('boat'), () => 0),
-      I('smoke', 'SMOKEHOUSE', 5, 750, 2.3, V(6, 0.3), 'Turns roach and trout on the belt into smoked fish worth far more', () => has('belt'), (n, i) => this.buildSmoke(n, i)),
+      I('smoke', 'SMOKEHOUSE', 5, 750, 2.3, V(6, 0.3), 'Smokes trout and salmon on the belt: worth far more', () => has('belt'), (n, i) => this.buildSmoke(n, i)),
       I('ice', 'ICE HOUSE', 1, 950, 1, V(ICE.x, 6), 'Keeps spare fish cold, and brings vans that buy by the load', () => has('belt') && has('table', 2), (_, i) => this.buildIce(i)),
       I('cold', 'MORE COLD ROOM', 4, 550, 2.4, slot(3, 2), 'Room for 80 more fish in the ice house', () => has('ice'), () => (this.storeCap += 80)),
       I('bay', 'VAN BAY', 2, 850, 3.5, slot(4, 2), 'Another bay: more vans, and bigger ones', () => has('ice'), (n) => this.addBay(n + 1)),
+      I('depot', 'WAREHOUSE', 1, 3000, 1, V(DEPOT.x, 6), 'Storage for packed goods. Shops and inns start sending orders for lorries', () => has('ice') && has('boat'), (_, i) => this.works.buildDepot(i)),
+      I('cannery', 'CANNERY', 1, 4000, 1, V(WX[0], 6), 'What roach are for: two of them make a tray of tins', () => has('depot'), (_, i) => this.works.buildPlant(0, i)),
+      I('fillets', 'FILLET HOUSE', 1, 7500, 1, V(WX[1], 6), 'What pike are for: boned, boxed and put on ice', () => has('cannery'), (_, i) => this.works.buildPlant(1, i)),
+      I('caviar', 'CAVIAR ROOM', 1, 15000, 1, V(WX[2], 6), 'What sturgeon are for: the most precious thing in the river', () => has('fillets'), (_, i) => this.works.buildPlant(2, i)),
+      ...PLANTS.map((T, i) => I(T.crew, ['CANNERY WORKER', 'FILLETER', 'CAVIAR PACKER'][i], 2, 1500 + 1500 * i, 1.8, V(WX[i] + 1.4, 10.3), 'One more pair of hands at the benches', () => has(T.id), (_, q) => this.works.hire(i, q))),
+      I('room', 'BIGGER WAREHOUSE', 4, 2000, 1.9, V(48.4, 10.9), 'Room for 40 more boxes', () => has('cannery'), () => (this.works.cap += 40)),
+      I('lorry', 'BIGGER LORRIES', 2, 4500, 2.4, V(60.4, 10.3), 'Bigger orders, worth far more', () => has('cannery'), () => this.works.tier++),
+      I('lane', 'SECOND LORRY LANE', 1, 6000, 1, V(67.9, 10.3), 'Load two lorries at once', () => has('fillets'), () => this.works.addLane(1)),
+      I('office', 'SALES OFFICE', 1, 12000, 1, V(76.4, 6), 'Accepts the orders you can fill, all by itself', () => has('lorry') && has('lane'), (_, i) => this.buildOffice(i)),
     ];
   }
 
@@ -619,6 +654,9 @@ export class River {
       'boat0': ['The First Boat', 'She was sunk in the reeds for eleven years. Now she floats again. The village across the water came out to watch her go.'],
       'belt0': ['The Fish Belt', 'No more buckets up the bank. The children have already asked if they can ride it. They cannot.'],
       'smoke0': ['Smoke on the River', 'Alder chips, a slow fire and patience. People can smell it from the coast road, and they are turning off to find it.'],
+      'depot0': ['The First Order', 'A letter came with the bus: the Harbour Inn wants fish by the box, every week, and they will send a lorry. We have never had somewhere to put a box, let alone a week of them. Now we do.'],
+      'cannery0': ['Nothing Wasted', 'Nobody would give a coin for a roach. Two of them in a tin, with a little oil and a red label, and a ship will take a hundred. Seven people from the village started this morning.'],
+      'caviar0': ['Black Pearls', 'Tam opened the first tin with his pocket knife, tasted it, and said nothing for a long time. Then he asked what we were charging, and laughed until he had to sit down.'],
       'reach1': ['The Deep Channel', 'Past the middle of the river the bottom drops away. Tam says something lives down there. He says it took his best net, and his boat hook, and did not hurry.'],
     };
     const st = story[id + n];
@@ -626,8 +664,14 @@ export class River {
   }
 
   private hireFisher(n: number, instant: boolean) {
-    const jx = FJ[Math.floor(n / 2)];
-    if (n % 2 === 0) {
+    const jx = FJ[Math.floor(n / 2) % FJ.length], punt = n >= 2 * FJ.length;
+    if (punt && n % 2 === 0) {
+      const b = buildPunt([0x2f7fb0, 0xc8452f, 0x2f8f6a, 0xd9a21f, 0x7a5a8a][(n / 2) % 5]);
+      b.position.set(jx, 0, PUNT_Z);
+      this.scene.add(b);
+      if (!instant) this.vfx.splash(jx, PUNT_Z, 2.5);
+    }
+    if (!punt && n % 2 === 0) {
       const j = buildJetty(BANK + 0.3, -11.6, 2.3);
       j.position.x = jx;
       this.scene.add(j);
@@ -640,18 +684,18 @@ export class River {
     const rod = buildRod();
     rig.root.add(rod.g);
     const sx = n % 2 ? 0.6 : -0.6;
-    const post = V(jx + sx, -10.9);
+    const post = punt ? V(jx + sx * 2.3, PUNT_Z) : V(jx + sx, -10.9);
     const pos = instant ? post.clone() : V(ROAD_X - 6, WALK_Z);
     rig.root.position.copy(pos);
     this.scene.add(rig.root);
     const fl = buildHook();
     fl.ring.visible = false;
     fl.g.scale.setScalar(0.75);
-    fl.g.position.set(post.x + sx * 0.9, WATER_Y, post.z - 3.4);
+    fl.g.position.set(post.x + sx * 0.9, WATER_Y, post.z - (punt ? 5 : 3.4));
     fl.g.visible = instant;
     this.scene.add(fl.g);
     const crate = this.crates.find((c) => c.pos.x === jx)!;
-    this.fishers.push({ rig, pos, yaw: Math.PI, st: { walk: 0, amt: 0 }, path: instant ? [] : [V(jx + sx, WALK_Z), V(jx + sx, -7), post], crate, float: fl.g, rod: rod.g, t: rand(0, 3) });
+    this.fishers.push({ rig, pos, yaw: Math.PI, st: { walk: 0, amt: 0 }, path: instant ? [] : [V(jx + sx, WALK_Z), V(jx + sx, -7), ...(punt ? [V(jx + sx * 0.3, -11.4)] : []), post], crate, punt, float: fl.g, rod: rod.g, t: rand(0, 3) });
     rod.g.visible = instant;
   }
 
@@ -661,7 +705,7 @@ export class River {
     rig.root.traverse((o) => ((o as THREE.Mesh).castShadow = true));
     const pos = instant ? V(-2 + n * 0.8, 2.2) : V(ROAD_X - 6, WALK_Z);
     this.scene.add(rig.root);
-    this.carriers.push({ id: n, rig, pos, yaw: 0, st: { walk: 0, amt: 0 }, carry: new Stack(rig.carry, 8, (i, o) => o.set(((i % 2) - 0.5) * 0.12, 0.1 + i * 0.15, (i % 2) * 0.1)), src: null, dst: null, n: 0, t: 0, wait: 0 });
+    this.carriers.push({ id: n, rig, pos, yaw: 0, st: { walk: 0, amt: 0 }, carry: new Stack(rig.carry, 8, (i, o) => o.set(((i % 2) - 0.5) * 0.12, 0.1 + i * 0.15, (i % 2) * 0.1)), src: null, dst: null, k: null, n: 0, t: 0, wait: 0 });
   }
 
   private buildBelts(instant: boolean) {
@@ -724,10 +768,70 @@ export class River {
     const home = V(x + 2.1, -10);
     this.scene.add(b.g);
     this.boats.push({
-      g: b.g, net: b.net, home, pos: home.clone(), yaw: Math.PI / 2, path: [], state: 'unload', crate, t: 0,
+      g: b.g, net: b.net, home, pos: home.clone(), yaw: Math.PI / 2, path: [], state: 'unload', big: false, crate, t: 0,
       load: new Stack(b.load, 40, (i, o) => o.set(((i % 2) - 0.5) * 0.5, 0.06 + Math.floor(i / 6) * 0.12, (Math.floor((i % 6) / 2) - 1) * 0.34)),
     });
     if (!instant) this.vfx.splash(home.x, home.z, 3);
+  }
+
+  /** the net boat makes way for a trawler at the same jetty */
+  private addTrawler(n: number) {
+    const b = this.boats[n], t = buildTrawler([0xc8452f, 0x2f6fa5, 0x2f8f6a, 0xd9a21f][n]);
+    b.load.clear();
+    b.g.removeFromParent();
+    this.scene.add(t.g);
+    b.g = t.g;
+    b.net = t.net;
+    b.big = true;
+    b.home.x = BJ[n] + 2.35;
+    b.load = new Stack(t.load, 120, (i, o) => o.set(((i % 3) - 1) * 0.55, 0.06 + Math.floor(i / 12) * 0.12, (Math.floor((i % 12) / 3) - 1.5) * 0.42));
+  }
+
+  private buildOffice(instant: boolean) {
+    const g = buildHouse({ wall: 0xf2f4e6, roof: 'roofgrey', paint: 0x24506a, w: 5 }, windowMat);
+    g.position.set(77.4, 0, 3);
+    this.scene.add(g);
+    const s = signBoard('SALES OFFICE', 2.4, 0.42);
+    s.position.set(77.4, 2.75, 5.2);
+    this.scene.add(s);
+    this.works.office = true;
+    if (!instant) this.vfx.dust(V(77.4, 4, 0.5), 30, 4);
+  }
+
+  /* ------------------------------------------------ what the works need from the landing */
+
+  get sfx() {
+    return this.fort.sfx;
+  }
+  sees(p: THREE.Vector3, r: number) {
+    return this.batch.sees(p, r);
+  }
+  close(p: THREE.Vector3, r: number) {
+    return near(this.pos, p, r);
+  }
+  stand(who: string, x: number, z: number, face: number) {
+    this.village.stand(who, x, z, face);
+  }
+  banner(title: string, text: string) {
+    this.fort.hud.showBanner(title, text, 2.8);
+  }
+  sold(n: number) {
+    this.stats.sold += n;
+    this.bump('sell', n);
+  }
+  /** fish in the ice house that no carrier has been promised, and no works is living on */
+  spare() {
+    let n = -this.storeResv;
+    for (const [k, v] of this.store) n += Math.max(0, v - (this.works.keeps(k) ? 30 : this.works.needs(k)));
+    return Math.max(0, n);
+  }
+  /** something thrown aboard: gone when it lands */
+  fly(m: THREE.Mesh, to: () => THREE.Vector3) {
+    const from = new THREE.Vector3();
+    m.updateWorldMatrix(true, false);
+    m.getWorldPosition(from);
+    this.scene.attach(m);
+    this.flyers.push({ m, from, to, t: 0, dur: 0.35, h: 0.7, done: () => m.removeFromParent() });
   }
 
   /* ---------------------------------------------------------------- the frame */
@@ -766,6 +870,7 @@ export class River {
     this.updateCarriers(dt);
     this.updateCustomers(dt);
     this.updateVans(dt);
+    this.works.update(dt);
     this.updateFlyers(dt);
     if (this.tut < 4) {
       const done = [this.fishing, this.caught.length > 0, this.stats.landed > 0, this.stats.sold >= 5][this.tut];
@@ -832,8 +937,8 @@ export class River {
 
   /** nobody walks on water: only along the jetties */
   private collide(p: THREE.Vector3) {
-    p.x = clamp(p.x, -36, 50);
-    p.z = clamp(p.z, -13, 21);
+    p.x = clamp(p.x, -36, 80);
+    p.z = clamp(p.z, -13, 29);
     if (p.z < BANK + 0.4) {
       const j = this.jetties.find((q) => Math.abs(p.x - q.x) < q.w + 0.5);
       if (j && (p.z < BANK - 0.1 || Math.abs(p.x - j.x) < j.w)) {
@@ -894,7 +999,7 @@ export class River {
       return;
     }
     const mv = this.stick(), pulling = Math.hypot(mv.x, mv.z) > 0.25;
-    const pull = this.caught.reduce((a, f) => a + (f.king ? 2.9 : f.calm ? 0.02 : FISH[f.k].pull * f.size), 0);
+    const pull = this.caught.reduce((a, f) => a + (f.king ? 2.9 : f.shark ? FISH.shark.pull : f.calm ? 0.02 : FISH[f.k].pull * f.size), 0);
     if (this.frenzy > 0) {
       this.frenzy -= dt;
       this.surge = this.tension = 0;
@@ -951,21 +1056,27 @@ export class River {
     // bites
     this.safeT -= dt;
     for (const f of this.swim) {
-      if (f.held >= 0 || (this.caught.length >= cap && !f.king) || this.caught[0]?.king) continue;
+      if (f.held >= 0 || (this.caught.length >= cap && !big(f)) || big(this.caught[0]) || f.shark?.fed) continue;
       const r = 0.42 + FISH[f.k].len * (f.king ? 1.2 : 0.42);
       if (Math.hypot(f.p.x - this.hook.x, f.p.z - this.hook.z) < r) {
+        if (f.shark && this.lineK < SHARK_LINE) {
+          this.sharkBite(f);
+          continue;
+        }
         // when the Old King takes the hook, everything else lets go
-        if (f.king) for (const o of this.caught.splice(0)) this.free(o);
-        f.calm = this.frenzy > 0;
+        if (big(f)) for (const o of this.caught.splice(0)) this.free(o);
+        f.calm = this.frenzy > 0 && !big(f);
         f.held = this.caught.length;
         this.caught.push(f);
-        this.vfx.splash(f.p.x, f.p.z, f.king ? 3 : 1);
+        this.vfx.splash(f.p.x, f.p.z, big(f) ? 3 : 1);
         this.fort.sfx.plop();
         this.fort.sfx.pick(this.caught.length * 5);
-        this.float(f.king ? 'THE OLD KING!' : f.gold ? 'GOLDEN FISH!' : f.size > 1.3 ? `BIG ${FISH[f.k].name}!` : FISH[f.k].name, f.gold || f.size > 1.3 ? '#ffd25a' : '#ffffff', V(f.p.x, f.p.z));
+        this.float(f.king ? 'THE OLD KING!' : f.shark ? 'SHARK ON THE LINE!' : f.gold ? 'GOLDEN FISH!' : f.size > 1.3 ? `BIG ${FISH[f.k].name}!` : FISH[f.k].name, f.gold || f.size > 1.3 ? '#ffd25a' : '#ffffff', V(f.p.x, f.p.z));
         if (f.gold) this.fort.sfx.sparkle();
-        if (f.king) this.surgeT = 0.3;
-        if (f.king) break;
+        if (big(f)) {
+          this.surgeT = 0.3;
+          break;
+        }
       }
     }
     // driftwood knocks a fish loose
@@ -975,7 +1086,7 @@ export class River {
         this.tension = Math.min(0.9, this.tension + 0.25);
         this.fort.sfx.thud();
         this.vfx.splash(this.hook.x, this.hook.z, 1.6);
-        if (this.caught[0].king) continue;
+        if (big(this.caught[0])) continue;
         this.free(this.caught.pop()!);
         this.float('LOST ONE', '#ff8a6a', this.hook.clone());
       }
@@ -1032,12 +1143,16 @@ export class River {
   }
 
   private landCatch() {
-    const n = this.caught.filter((f) => !f.king).length;
+    const n = this.caught.filter((f) => !big(f)).length;
     let bonus = 0, worth = 0;
     const news: [string, string][] = [];
     for (const f of [...this.caught]) {
       if (f.king) {
         this.landKing(f);
+        continue;
+      }
+      if (f.shark) {
+        this.landShark(f);
         continue;
       }
       const val = FISH[f.k].value * this.price;
@@ -1058,7 +1173,7 @@ export class River {
         else if (f.size > 1.15) news.push(['NEW RECORD', `${FISH[f.k].name.toLowerCase()}, ${kg} kg`]);
       }
       this.bump('land');
-      if (f.k !== 'roach' && f.k !== 'smoked') this.bump(f.k);
+      if (f.k === 'trout' || f.k === 'salmon' || f.k === 'pike' || f.k === 'sturgeon') this.bump(f.k);
       // no room left in the basket: sold on the jetty
       if (this.carry.room <= 0) {
         bonus += val;
@@ -1085,7 +1200,7 @@ export class River {
     if (this.perfects && n) bonus += Math.round(worth * 0.1 * Math.min(4, this.perfects));
     const gift = this.chest?.held ? this.openChest() : null;
     if (gift) news.unshift(gift);
-    if (news.length && !this.kingLanded()) this.fort.hud.showBanner(news[0][0], [bonus ? `+${bonus} coins` : '', news[0][1], news[1]?.join(' ') ?? ''].filter(Boolean).join(' · '), 2);
+    if (news.length && !big(this.caught[0])) this.fort.hud.showBanner(news[0][0], [bonus ? `+${bonus} coins` : '', news[0][1], news[1]?.join(' ') ?? ''].filter(Boolean).join(' · '), 2);
     if (n >= 3 && !gift) this.fort.sfx.build();
     if (this.caught.length) {
       this.vfx.splash(this.hook.x, this.hook.z, 1.6);
@@ -1168,7 +1283,7 @@ export class River {
       if (Math.random() < dt * 14) this.vfx.splash(S.p.x + rand(-1.6, 1.6), S.p.z + rand(-1.6, 1.6), 0.8);
       S.tag.sprite.position.set(S.p.x, 1.9, S.p.z);
       S.tag.draw('SHOAL!', S.t / 26, '#ffd25a');
-      if (this.fishing && this.castT > 0.6 && !this.caught[0]?.king && Math.hypot(this.hook.x - S.p.x, this.hook.z - S.p.z) < 2) this.startFrenzy(S.p);
+      if (this.fishing && this.castT > 0.6 && !big(this.caught[0]) && Math.hypot(this.hook.x - S.p.x, this.hook.z - S.p.z) < 2) this.startFrenzy(S.p);
       if (S.t <= 0) this.endShoal();
     } else if (this.frenzy <= 0 && (this.shoalT -= dt) <= 0) {
       this.shoal = { p: this.spot(0.5, 0.85), t: 26, tag: new Tag(this.scene, 2.2) };
@@ -1220,6 +1335,7 @@ export class River {
       this.chest = { g, p: this.spot(0.55, 0.9), held: false, t: 50, tag: new Tag(this.scene, 2) };
     }
     this.updateThief(dt);
+    this.updateShark(dt);
   }
 
   private endShoal() {
@@ -1299,7 +1415,7 @@ export class River {
     if (!T) {
       const odds = this.ch < 1 ? 0 : this.ch > 4 ? 0.07 : 0.13;
       const d = Math.hypot(this.hook.x - LINE0.x, this.hook.z - LINE0.z);
-      if (!this.fishing || this.thiefSeen || this.frenzy > 0 || this.caught.length < 2 || prey.king || d < 5 || Math.random() > dt * odds) return;
+      if (!this.fishing || this.thiefSeen || this.frenzy > 0 || this.caught.length < 2 || big(prey) || this.swim.some((f) => f.shark) || d < 5 || Math.random() > dt * odds) return;
       this.thiefSeen = true;
       const m = swimmer('pike');
       m.material = this.thiefSkin ??= tintedSkin('pike', 0xff7a66);
@@ -1311,7 +1427,7 @@ export class River {
       return;
     }
     T.t -= dt;
-    if (!T.gone && (!this.fishing || !prey || prey.king || this.frenzy > 0 || T.t < 0)) {
+    if (!T.gone && (!this.fishing || !prey || big(prey) || this.frenzy > 0 || T.t < 0)) {
       T.gone = true;
       T.t = 3;
       if (!this.fishing) this.float('GOT AWAY!', '#8fe07a', this.pos.clone());
@@ -1345,6 +1461,109 @@ export class River {
     }
   }
 
+  /** Now and then a bull shark comes up from the sea. It swims for your catch: feed it, outrun it, or hook it. */
+  private updateShark(dt: number) {
+    const f = this.swim.find((q) => q.shark);
+    if (!f) {
+      if (this.lvl('reach') < 2 || (this.sharkT -= dt) > 0) return;
+      this.sharkT = rand(75, 130);
+      const m = swimmer('shark'), side = Math.random() < 0.5 ? 1 : -1;
+      this.scene.add(m);
+      this.swim.push({ k: 'shark', m, p: V(side * 26, rand(-30, -24), WATER_Y - 0.3), yaw: side > 0 ? Math.PI : 0, want: side > 0 ? Math.PI : 0, turnT: 4, zone: 2, held: -1, size: 1, shark: { left: 55, fed: false, warned: false } });
+      this.sharkTag = new Tag(this.scene, 2.3);
+      this.fort.sfx.alarm();
+      const strong = this.lineK >= SHARK_LINE;
+      this.fort.hud.showBanner('SHARK IN THE CHANNEL', strong ? 'Your line can hold it. Hook it if you dare' : 'It wants your catch. A stronger line could land it', 3);
+      return;
+    }
+    const S = f.shark!;
+    if (f.held < 0) S.left -= dt;
+    if (Math.random() < dt * 3) this.vfx.splash(f.p.x + Math.cos(f.yaw) * 0.4, f.p.z - Math.sin(f.yaw) * 0.4, 0.5);
+    const t = this.sharkTag!;
+    t.sprite.visible = f.held < 0 && !S.fed;
+    t.sprite.position.set(f.p.x, 2, f.p.z);
+    t.draw(this.lineK >= SHARK_LINE ? 'SHARK! HOOK IT' : 'SHARK!', S.left / 55, '#ff6a5a');
+    if (S.left <= 0 && f.held < 0) {
+      this.removeFish(f);
+      this.dropShark();
+    }
+  }
+
+  private dropShark() {
+    this.sharkTag?.dispose();
+    this.sharkTag = null;
+  }
+
+  private steerShark(f: Swim) {
+    const S = f.shark!, dx = this.hook.x - f.p.x, dz = this.hook.z - f.p.z, d = Math.hypot(dx, dz);
+    if (S.fed) return 4;
+    // it smells what is on your hook from a long way off
+    if (this.fishing && this.castT > 0.6 && this.caught.length && !big(this.caught[0]) && d < 13) {
+      f.want = Math.atan2(-dz, dx);
+      if (!S.warned && d < 9) {
+        S.warned = true;
+        this.fort.sfx.alarm();
+      }
+      return 3.5;
+    }
+    return 1.7;
+  }
+
+  /** a line too weak for it: the shark simply takes everything */
+  private sharkBite(f: Swim) {
+    const S = f.shark!;
+    S.fed = true;
+    S.left = Math.min(S.left, 6);
+    f.want = f.yaw + Math.PI * 0.8;
+    f.turnT = 6;
+    for (const o of this.caught.splice(0)) {
+      this.removeFish(o);
+      if (!o.extra) this.due.push({ zone: o.zone, t: 2.5 });
+    }
+    this.tension = Math.min(0.9, this.tension + 0.4);
+    this.vfx.splash(f.p.x, f.p.z, 3.5);
+    this.fort.sfx.ouch();
+    this.float('THE SHARK TOOK IT ALL', '#ff6a5a', this.hook.clone());
+  }
+
+  private landShark(f: Swim) {
+    this.removeFish(f);
+    this.dropShark();
+    const first = !this.stats.sharks++, boxes = this.works.plants.length > 1 ? 12 : 0;
+    const coins = Math.round((FISH.shark.value * (1 + this.ch) * this.price) / 5) * 5;
+    this.wallet += coins;
+    if (boxes) this.works.add('fillet' as Good, boxes);
+    this.fort.sfx.build();
+    this.vfx.splash(this.hook.x, this.hook.z, 4);
+    this.fort.hud.showBanner('YOU LANDED A SHARK', `${Math.round(rand(140, 230))} kg · +${coins} coins${boxes ? ` · ${boxes} boxes of fillets for the warehouse` : ''}`, 4);
+    if (first) {
+      this.buildSharkFrame();
+      setTimeout(() => this.fort.hud.showStory('River Landing', 'Teeth', 'Bull sharks come up from the sea when the river is warm, Tam says. He has seen it twice. He measured this one with his own two arms, and then he measured it again. We hung it by the jetty so nobody can call him a liar.', 'tam'), 3200);
+    }
+    this.save();
+  }
+
+  /** the first one hangs by the jetty for good */
+  private buildSharkFrame() {
+    const g = new THREE.Group(), post = mat(0x5a3c22, 0.9);
+    for (const x of [-0.95, 0.95]) {
+      const p = new THREE.Mesh(rbox(0.16, 3.3, 0.16, 0.02), post);
+      p.position.set(x, 1.65, 0);
+      g.add(p);
+    }
+    const b = new THREE.Mesh(rbox(2.3, 0.18, 0.18, 0.02), post);
+    b.position.y = 3.3;
+    const m = itemMesh('shark');
+    m.geometry = swimmer('shark').geometry;
+    m.rotation.set(0, -Math.PI / 2, -Math.PI / 2 + 0.05);
+    m.scale.setScalar(0.88);
+    m.position.y = 1.72;
+    g.add(b, m);
+    g.traverse((o) => (o.castShadow = true));
+    g.position.set(5.6, 0, -5.4);
+    this.scene.add(g);
+  }
+
   /* ---------------------------------------------------------------- the story */
 
   private bump(id: TaskId, n = 1, best = false) {
@@ -1355,10 +1574,6 @@ export class River {
     const n = CHAPTERS[this.ch]?.tasks.find((t) => t.id === id)?.n ?? 1;
     const have = id === 'fisher' ? this.fishers.length : id === 'king' ? Number(this.kingDone) : id === 'gear' ? Number(this.lvl('reach') >= 3) + Number(this.lvl('line') >= 4) + Number(this.boats.length > 0) : this.c[id] ?? 0;
     return Math.min(n, have);
-  }
-
-  private kingLanded() {
-    return this.caught[0]?.king;
   }
 
   private setPrice() {
@@ -1401,7 +1616,7 @@ export class River {
       if (f.held >= 0) {
         // on the hook: trailing behind it, thrashing when it runs
         const a = Math.atan2(this.hook.x - LINE0.x, this.hook.z - LINE0.z) + (f.held % 2 ? 1 : -1) * Math.ceil(f.held / 2) * 0.55;
-        const r = 0.5 + T.len * (f.king ? 1.3 : 0.5);
+        const r = 0.5 + T.len * (f.king ? 1.3 : f.shark ? 0.42 : 0.5);
         const to = V(this.hook.x + Math.sin(a) * r, this.hook.z + Math.cos(a) * r);
         f.p.x = damp(f.p.x, to.x, 9, dt);
         f.p.z = damp(f.p.z, to.z, 9, dt);
@@ -1424,7 +1639,8 @@ export class River {
       if (f.p.z > Z.z0) f.want = Math.cos(f.want) > 0 ? 0.5 : Math.PI - 0.5;
       let sp = T.speed * (f.king ? 0.8 : 1);
       if (f.gold) sp = this.steerGold(f, dt);
-      else if (lure && !f.king) {
+      else if (f.shark) sp = this.steerShark(f);
+      else if (lure && !big(f)) {
         const dx = this.hook.x - f.p.x, dz = this.hook.z - f.p.z;
         if (Math.hypot(dx, dz) < lure) {
           f.want = Math.atan2(-dz, dx);
@@ -1451,7 +1667,7 @@ export class River {
 
   /* ---------------------------------------------------------------- hands, pads and money */
 
-  private hop(m: THREE.Mesh, st: Stack, k: Kind, dur = 0.25, h = 0.9) {
+  hop(m: THREE.Mesh, st: Stack, k: Kind, dur = 0.25, h = 0.9) {
     const from = new THREE.Vector3();
     m.updateWorldMatrix(true, false);
     m.getWorldPosition(from);
@@ -1467,12 +1683,16 @@ export class River {
   }
 
   /** one fish out of the ice house, as a mesh at its door */
-  private fromStore() {
-    const kinds = [...this.store].filter(([, n]) => n > 0);
+  fromStore(only?: FishKind | null) {
+    let kinds = [...this.store].filter(([k, n]) => n > 0 && (!only || k === only));
     if (!kinds.length) return null;
+    // the works' own fish are the last to go
+    const free = kinds.filter(([k, n]) => !this.works.keeps(k) && n > this.works.needs(k));
+    if (!only && free.length) kinds = free;
     const k = pick(kinds)[0];
     this.store.set(k, this.store.get(k)! - 1);
     const m = itemMesh(k);
+    m.userData.k = k;
     m.position.set(ICE_PAD.x, 1.1, ICE_PAD.z - 1.6);
     this.scene.add(m);
     return { k, m };
@@ -1484,6 +1704,7 @@ export class River {
     if (this.xferT < 0.07) return;
     this.xferT = 0;
     const p = this.pos, c = this.carry;
+    if (this.works.interact(p, c)) return;
     const table = this.tables.find((t) => Math.abs(p.x - t.pos.x) < 1.7 && Math.abs(p.z - t.pos.z) < 1.5 && t.stock.room > 0);
     if (table) {
       const e = c.pop();
@@ -1495,7 +1716,7 @@ export class River {
       const e = c.pop();
       if (e) {
         this.scene.add(e.m);
-        this.share(e.m);
+        this.share(e.m, e.k as FishKind);
         this.main.insert(e.m, e.k, this.main.sAt(V(DROP.x, MAIN_Z)));
         this.fort.sfx.drop(c.count);
       }
@@ -1513,7 +1734,7 @@ export class River {
         this.hop(e.m, c, e.k);
         this.fort.sfx.pick(c.count);
       } else if (this.storeCap && near(p, ICE_PAD) && this.storeCount() > this.storeResv) {
-        const f = this.fromStore();
+        const f = this.fromStore(this.works.wanted(c));
         if (f) {
           this.hop(f.m, c, f.k);
           this.fort.sfx.pick(c.count);
@@ -1532,7 +1753,7 @@ export class River {
     }
   }
 
-  private payCoins(total: number, from: THREE.Vector3) {
+  payCoins(total: number, from: THREE.Vector3) {
     if (!near(this.pos, from, 22) || this.fishing) {
       this.wallet += total;
       this.float(`+${total}`, '#ffd25a', from);
@@ -1555,7 +1776,7 @@ export class River {
     }
   }
 
-  private lose(n: number, at: THREE.Vector3) {
+  lose(n: number, at: THREE.Vector3) {
     this.wallet = Math.max(0, this.wallet - n);
     this.float(`-${n}`, '#ff5a4a', at);
     this.fort.sfx.ouch();
@@ -1600,7 +1821,7 @@ export class River {
 
   /* ---------------------------------------------------------------- the crew */
 
-  private step(w: { pos: THREE.Vector3; yaw: number }, to: THREE.Vector3, speed: number, dt: number) {
+  step(w: { pos: THREE.Vector3; yaw: number }, to: THREE.Vector3, speed: number, dt: number) {
     const dx = to.x - w.pos.x, dz = to.z - w.pos.z, len = Math.hypot(dx, dz);
     if (len < 0.1) return 0;
     const s = Math.min(len, speed * dt);
@@ -1610,7 +1831,7 @@ export class River {
     return speed;
   }
 
-  private pose(w: { rig: Rig; pos: THREE.Vector3; yaw: number; st: { walk: number; amt: number } }, sp: number, holding: boolean, dt: number) {
+  pose(w: { rig: Rig; pos: THREE.Vector3; yaw: number; st: { walk: number; amt: number } }, sp: number, holding: boolean, dt: number) {
     const seen = this.batch.sees(w.pos, 3.5);
     w.rig.root.visible = seen;
     if (seen) animateRig(w.rig, w.st, sp, 3.2, holding, dt);
@@ -1622,6 +1843,8 @@ export class River {
     const L = this.lvl('rods');
     const every = 5.2 / (1 + 0.4 * L);
     const mix: [FishKind, number][] = [['roach', 0.62 - L * 0.08], ['trout', 0.3 + L * 0.02], ['salmon', 0.08 + L * 0.06]];
+    // out in the punts the water is deeper
+    const deep: [FishKind, number][] = [['roach', 0.4 - L * 0.06], ['trout', 0.3], ['salmon', 0.18 + L * 0.03], ['pike', 0.1 + L * 0.02], ['sturgeon', 0.02 + L * 0.01]];
     this.fishers.forEach((w, i) => {
       let sp = 0;
       if (w.path.length) {
@@ -1636,11 +1859,11 @@ export class River {
         w.float.position.y = WATER_Y + Math.sin(this.time * 2.2 + i) * 0.03 - (bite < 0.5 ? Math.abs(Math.sin(this.time * 18)) * 0.16 : 0);
         if (w.t >= every) {
           w.t = rand(-0.5, 0.4);
-          const k = roll(mix), m = itemMesh(k);
+          const k = roll(w.punt ? deep : mix), m = itemMesh(k);
           m.position.copy(w.float.position);
           this.scene.add(m);
           if (this.batch.sees(w.pos, 4)) this.vfx.splash(w.float.position.x, w.float.position.z, 0.8);
-          this.hop(m, w.crate.stock, k, 0.8, 2.6);
+          this.hop(m, w.crate.stock, k, w.punt ? 1.1 : 0.8, w.punt ? 4 : 2.6);
         }
       }
       this.pose(w, sp, false, dt);
@@ -1654,7 +1877,7 @@ export class River {
         b.t -= dt;
         if (b.load.count) {
           if (b.t <= 0 && b.crate.stock.room > 0) {
-            b.t = 0.16;
+            b.t = b.big ? 0.09 : 0.16;
             const e = b.load.pop();
             if (e) this.hop(e.m, b.crate.stock, e.k, 0.4, 1.3);
           }
@@ -1672,7 +1895,7 @@ export class River {
           b.path.shift();
           // the net comes up full on the way round
           if (b.path.length === 3) {
-            for (let k = 0; k < size; k++) b.load.addNow(roll(ZONES[k % 3 ? 1 : 2].mix));
+            for (let k = 0, n = b.big ? Math.round(size * 2.4) : size; k < n; k++) b.load.addNow(roll(ZONES[(b.big ? k % 2 : k % 3) ? 1 : 2].mix));
             this.vfx.splash(b.pos.x, b.pos.z, 2);
           }
           if (!b.path.length) {
@@ -1683,26 +1906,26 @@ export class River {
           const want = last ? Math.PI / 2 : Math.atan2(-dz, dx);
           if (!last || d > 2) b.yaw = dampAngle(b.yaw, Math.atan2(-dz, dx), 1.8, dt);
           else b.yaw = dampAngle(b.yaw, want, 2.5, dt);
-          const s = Math.min(d, (last ? Math.min(3.4, 0.5 + d) : 3.6) * dt);
+          const s = Math.min(d, (last ? Math.min(3.4, 0.5 + d) : b.big ? 4.1 : 3.6) * dt);
           b.pos.x += (dx / d) * s;
           b.pos.z += (dz / d) * s;
-          if (Math.random() < dt * 5 && this.batch.sees(b.pos, 4)) this.vfx.splash(b.pos.x - Math.cos(b.yaw) * 2.2, b.pos.z + Math.sin(b.yaw) * 2.2, 0.7);
+          if (Math.random() < dt * 5 && this.batch.sees(b.pos, 4)) this.vfx.splash(b.pos.x - Math.cos(b.yaw) * (b.big ? 3.5 : 2.2), b.pos.z + Math.sin(b.yaw) * (b.big ? 3.5 : 2.2), b.big ? 1.1 : 0.7);
         }
       }
       if (b.state === 'unload') b.yaw = dampAngle(b.yaw, Math.PI / 2, 2.5, dt);
       b.g.position.set(b.pos.x, WATER_Y + 0.12 + Math.sin(this.time * 1.3 + i) * 0.05, b.pos.z);
       b.g.rotation.set(Math.sin(this.time * 1.1 + i * 2) * 0.03, b.yaw, Math.sin(this.time * 0.9 + i) * 0.02);
       const down = b.path.length > 3 && b.path.length < 6;
-      b.net.position.y = damp(b.net.position.y, down ? 0.1 : 1.4, 2, dt);
-      b.net.position.x = damp(b.net.position.x, down ? -3.0 : -2.0, 2, dt);
+      b.net.position.y = damp(b.net.position.y, down ? 0.1 : b.big ? 2.4 : 1.4, 2, dt);
+      b.net.position.x = damp(b.net.position.x, (down ? -3.0 : -2.0) - (b.big ? 1.2 : 0), 2, dt);
     });
   }
 
   /** The ice house gets its fair share of what goes on the belt: the tables let those fish pass. */
-  private share(m: THREE.Object3D) {
+  private share(m: THREE.Object3D, k: FishKind) {
     const full = this.storeCount() / (this.storeCap || 1);
     this.shareN += !this.storeCap ? 0 : full < 0.3 ? 0.5 : full < 0.7 ? 0.34 : 0.2;
-    m.userData.ice = this.shareN >= 1;
+    m.userData.ice = this.shareN >= 1 || (!!this.storeCap && this.works.short(k));
     if (this.shareN >= 1) this.shareN--;
   }
 
@@ -1721,7 +1944,7 @@ export class River {
         if (!e) continue;
         c.t = 0;
         this.scene.add(e.m);
-        this.share(e.m);
+        this.share(e.m, e.k as FishKind);
         c.belt.insert(e.m, e.k, c.beltS);
       }
       const joinS = mb.sAt(V(TURN_X, MAIN_Z + 0.5));
@@ -1733,11 +1956,13 @@ export class River {
       // the smokehouse
       const L = this.lvl('smoke');
       if (L && this.smokeT <= 0) {
-        const it = mb.items.find((x) => Math.abs(x.s - this.smokeS) < 0.35 && (x.k === 'roach' || x.k === 'trout'));
+        // some trout and salmon stay fresh, for the orders that ask for them
+        const fresh = (k: string) => this.works.needs(k as FishKind) > (this.store.get(k as FishKind) ?? 0);
+        const it = mb.items.find((x) => Math.abs(x.s - this.smokeS) < 0.35 && !fresh(x.k) && (x.k === 'trout' || x.k === 'salmon' || (x.k === 'roach' && !this.works.keeps('roach'))));
         if (it) {
           this.smokeT = 2.2 / L;
           const m = itemMesh('smoked');
-          m.userData.ice = it.m.userData.ice;
+          m.userData.ice = it.m.userData.ice || (!!this.storeCap && this.works.short('smoked'));
           this.scene.add(m);
           it.m.removeFromParent();
           it.m = m;
@@ -1771,48 +1996,70 @@ export class River {
     }
   }
 
-  /** Before the belt they empty the crates onto the tables; after it they load the vans from the ice house. */
+  /**
+   * There is always something to carry. In turn: orders for the lorries, the vans, tables that are running
+   * out (from the fullest crate, or the ice house), and crates the belt cannot keep up with.
+   */
+  private findJob(w: Carrier) {
+    const take = (src: Carrier['src'], dst: Carrier['dst'], n: number, k: FishKind | null = null) => {
+      [w.src, w.dst, w.n, w.k, w.wait] = [src, dst, n, k, 0];
+      if (src === 'store') this.storeResv += n;
+      else if (src && typeof src === 'object') src.resv += n;
+      return true;
+    };
+    const order = () => {
+      const j = this.works.job(this.storeCount() - this.storeResv);
+      if (!j) return false;
+      this.works.book(j.o, j.k, j.n);
+      return take(j.from, j.o, j.n, j.k);
+    };
+    const van = () => {
+      const v = this.vans.find((q) => q.state === 'load' && q.want - q.got - q.reserved > 0), have = this.spare();
+      if (!v || !have) return false;
+      const n = Math.min(8, have, v.want - v.got - v.reserved);
+      v.reserved += n;
+      return take('store', v, n);
+    };
+    const crate = this.crates.reduce<Crate | null>((a, b) => (b.stock.count - b.resv > (a ? a.stock.count - a.resv : 0) ? b : a), null);
+    const waiting = crate ? crate.stock.count - crate.resv : 0;
+    const table = () => {
+      const due = (t: Table) => t.stock.count + this.carriers.reduce((a, c) => a + (c.dst === t ? c.n + c.carry.count : 0), 0);
+      const t = this.tables.reduce((a, b) => (due(b) < due(a) ? b : a)), low = due(t);
+      if (crate && waiting >= (this.main ? 3 : 1) && low < (this.main ? 9 : 14)) return take(crate, t, Math.min(8, waiting));
+      // the ice house helps out only when it can spare it
+      if (this.main && low < 4 && this.spare() > 24) return take('store', t, 8);
+      return false;
+    };
+    const clear = () => !!this.main && waiting >= 12 && this.storeCount() < this.storeCap && take(crate, 'store', 8);
+    // half of them look to the lorries first, half to the vans
+    const jobs = w.id % 2 ? [van, order, table, clear] : [order, van, table, clear];
+    return jobs.some((j) => j());
+  }
+
   private updateCarriers(dt: number) {
     for (const w of this.carriers) {
       let sp = 0;
       w.t += dt;
+      const off = ((w.id % 3) - 1) * 0.6;
       if (!w.src && !w.dst) {
-        const van = this.vans.find((v) => v.state === 'load' && v.want - v.got - v.reserved > 0);
-        const have = this.storeCount() - this.storeResv;
-        if (van && have > 0) {
-          w.src = 'store';
-          w.dst = van;
-          w.n = Math.min(8, have, van.want - van.got - van.reserved);
-          this.storeResv += w.n;
-          van.reserved += w.n;
-        } else if (!this.main) {
-          const c = this.crates.reduce<Crate | null>((a, b) => (b.stock.count - b.resv > (a ? a.stock.count - a.resv : 0) ? b : a), null);
-          const t = this.tables.reduce((a, b) => (b.stock.count < a.stock.count ? b : a));
-          if (c && t.stock.count < 14) {
-            w.src = c;
-            w.dst = t;
-            w.n = Math.min(8, c.stock.count - c.resv);
-            c.resv += w.n;
-          }
-        }
-        if (!w.src) {
-          const rest = this.storeCap ? V(33 + (w.id % 5) * 0.9, 9 + Math.floor(w.id / 5)) : V(-2 + w.id * 0.8, 2.2);
+        if (!this.findJob(w)) {
+          const rest = this.storeCap ? V(31 + (w.id % 5) * 0.9, 8.6 + Math.floor(w.id / 5)) : V(-2 + (w.id % 8) * 0.8, 2.2 + Math.floor(w.id / 8));
           sp = this.step(w, rest, 2.6, dt);
         }
       } else if (w.src) {
-        const at = w.src === 'store' ? V(ICE_PAD.x + ((w.id % 3) - 1) * 0.6, ICE_PAD.z) : V(w.src.pos.x + ((w.id % 3) - 1) * 0.6, w.src.pos.z + 0.95);
-        sp = this.step(w, at, 3.4, dt);
+        const at = w.src === 'store' ? V(ICE_PAD.x + off, ICE_PAD.z) : w.src === 'goods' ? V(DEPOT_PAD.x + off, DEPOT_PAD.z) : V(w.src.pos.x + off, w.src.pos.z + 0.95);
+        sp = this.step(w, at, 3.8, dt);
         if (!sp && w.t > 0.13) {
           w.t = 0;
-          let got = false;
           if (w.n > 0) {
-            if (w.src === 'store') {
-              const f = this.fromStore();
-              if (f) {
-                this.hop(f.m, w.carry, f.k, 0.25, 0.7);
+            let got = false;
+            if (typeof w.src === 'string') {
+              const m = w.src === 'goods' ? this.works.take(w.k as Good) : this.fromStore(w.k)?.m;
+              if (m) {
+                this.hop(m, w.carry, (m.userData.k as FishKind) ?? w.k, 0.25, 0.7);
                 got = true;
               }
-              this.storeResv--;
+              if (w.src === 'store') this.storeResv--;
             } else {
               const e = w.src.stock.pop();
               if (e) {
@@ -1824,7 +2071,10 @@ export class River {
               w.src.resv--;
             }
             w.n--;
-            if (!got && w.dst && typeof w.dst === 'object' && 'want' in w.dst) w.dst.reserved--;
+            if (!got && w.dst && typeof w.dst === 'object') {
+              if ('order' in w.dst) this.works.book(w.dst, w.k!, -1);
+              else if ('want' in w.dst) w.dst.reserved--;
+            }
           }
           if (w.n <= 0) {
             w.src = null;
@@ -1834,38 +2084,46 @@ export class River {
         }
       } else if (w.dst) {
         let d = w.dst;
-        if (d !== 'store' && 'want' in d && d.state === 'out') d = w.dst = 'store';
+        // it left without this armful: back into the cold, or onto the shelf
+        if (typeof d === 'object' && 'state' in d && d.state === 'out') d = w.dst = 'store';
+        const drop = () => {
+          if (w.t <= 0.13) return null;
+          w.t = 0;
+          return w.carry.pop();
+        };
         if (d === 'store') {
-          sp = this.step(w, ICE_PAD, 3.4, dt);
-          if (!sp && w.t > 0.13) {
-            w.t = 0;
-            const e = w.carry.pop();
-            if (e) {
-              this.store.set(e.k as FishKind, (this.store.get(e.k as FishKind) ?? 0) + 1);
-              e.m.removeFromParent();
-            }
+          const shelf = !!w.k && this.works.packed(w.k);
+          sp = this.step(w, shelf ? DEPOT_PAD : ICE_PAD, 3.8, dt);
+          const e = sp ? null : drop();
+          if (e) {
+            this.works.putBack(e.k as FishKind);
+            e.m.removeFromParent();
+          }
+        } else if ('order' in d) {
+          sp = this.step(w, this.works.padOf(d).add(V(0, off)), 3.8, dt);
+          // the lorry may still be backing in
+          const e = sp || d.state !== 'load' ? null : drop();
+          if (e) {
+            this.works.book(d, e.k as FishKind, -1);
+            this.works.load(d, e.k as FishKind, e.m);
           }
         } else if ('want' in d) {
-          sp = this.step(w, BAY(d.bay).add(V(4.1 + ((w.id % 3) - 1) * 0.5, 0)), 3.4, dt);
-          if (!sp && w.t > 0.13) {
-            w.t = 0;
-            const e = w.carry.pop();
-            if (e) {
-              d.reserved--;
-              this.intoVan(e.m, e.k as FishKind, d);
-            }
+          sp = this.step(w, BAY(d.bay).add(V(4.1 + off, 0)), 3.8, dt);
+          const e = sp ? null : drop();
+          if (e) {
+            d.reserved--;
+            this.intoVan(e.m, e.k as FishKind, d);
           }
         } else {
           // the back of the table, out of the customers' way
-          sp = this.step(w, V(d.pos.x + ((w.id % 3) - 1) * 0.7, d.pos.z - 1.25), 3.4, dt);
+          sp = this.step(w, V(d.pos.x + off * 1.1, d.pos.z - 1.25), 3.8, dt);
           if (!sp && w.t > 0.13) {
-            w.t = 0;
             if (d.stock.room > 0) {
-              const e = w.carry.pop();
+              const e = drop();
               if (e) this.hop(e.m, d.stock, e.k, 0.25, 0.6);
               w.wait = 0;
-            } else if ((w.wait += 0.13) > 4) {
-              w.wait = 0;
+            } else if ((w.wait += w.t) > 3) {
+              w.wait = w.t = 0;
               w.dst = this.tables.reduce((a, b) => (b.stock.count < a.stock.count ? b : a));
             }
           }
@@ -2033,6 +2291,10 @@ export class River {
 
   /* ---------------------------------------------------------------- camera and panels */
 
+  private stockRows(): [string, string][] {
+    return this.works.open ? [['WAREHOUSE', `${this.works.count()}/${this.works.cap}`], ['ORDERS SENT', `${this.works.done}`]] : [];
+  }
+
   private updateCamera(dt: number) {
     const want = this.look ? this.look.at : this.fishing ? V(lerp(this.pos.x, this.hook.x, 0.72), lerp(this.pos.z, this.hook.z, 0.72)) : this.running ? this.pos : V(Math.sin(this.time * 0.15) * 4, -5);
     const ease = this.look ? 2.6 : 5;
@@ -2069,6 +2331,7 @@ export class River {
   }
 
   private updateHud(dt: number) {
+    this.works.hud(this.running);
     const h = this.fort.hud;
     h.tick(dt);
     h.setCoins(this.wallet);
@@ -2086,6 +2349,7 @@ export class River {
         ['BASKET', `${this.carry.count}/${this.carry.cap}`],
         ['CHAPTER', `${this.ch + 1}/${CHAPTERS.length}`],
         ['SOLD', `${this.stats.sold}`],
+        ...this.stockRows(),
       ] : [
         ['BASKET', `${this.carry.count}/${this.carry.cap}`],
         ['TABLES', `${this.tables.length}/${MAX_TABLES}`],
@@ -2093,6 +2357,7 @@ export class River {
         ['CARRIERS', `${this.carriers.length}/${MAX_CARRIERS}`],
         ['BOATS', `${this.boats.length}/4`],
         ['SOLD', `${this.stats.sold}`],
+        ...this.stockRows(),
       ];
       const html = rows.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('');
       if (html !== this.worksKey) this.el('works').innerHTML = this.worksKey = html;
@@ -2125,14 +2390,14 @@ export class River {
     try {
       const lv: Record<string, number> = {};
       for (const it of this.items) if (it.n) lv[it.id] = it.n;
-      localStorage.setItem(SAVE, JSON.stringify({ v: 1, t: Date.now(), lv, tut: this.tut, sat: Math.round(this.sat * 100) / 100, stats: this.stats, store: Object.fromEntries(this.store), king: this.kingDone, ch: this.ch, c: this.c, rec: this.rec }));
+      localStorage.setItem(SAVE, JSON.stringify({ v: 1, t: Date.now(), lv, tut: this.tut, sat: Math.round(this.sat * 100) / 100, stats: this.stats, store: Object.fromEntries(this.store), goods: Object.fromEntries(this.works.goods), king: this.kingDone, ch: this.ch, c: this.c, rec: this.rec }));
     } catch {
       /* no storage: progress lasts this visit */
     }
   }
 
   private load() {
-    type Save = { lv?: Record<string, number>; tut?: number; sat?: number; stats?: { landed: number; sold: number; best: number }; store?: Record<string, number>; king?: boolean; ch?: number; c?: Partial<Record<TaskId, number>>; rec?: Partial<Record<FishKind, number>> };
+    type Save = { lv?: Record<string, number>; tut?: number; sat?: number; stats?: { landed: number; sold: number; best: number }; store?: Record<string, number>; goods?: Record<string, number>; king?: boolean; ch?: number; c?: Partial<Record<TaskId, number>>; rec?: Partial<Record<FishKind, number>> };
     let s: Save | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
@@ -2148,11 +2413,13 @@ export class River {
     for (let i = 0; i < this.ch; i++) this.village.build(i, true);
     if (this.kingDone) this.buildTrophy();
     // the belt and ice house first: other things join onto them
-    const order = [...this.items].sort((a, b) => Number(b.id === 'belt' || b.id === 'ice') - Number(a.id === 'belt' || a.id === 'ice'));
+    const order = [...this.items].sort((a, b) => Number(b.id === 'belt' || b.id === 'ice') - Number(a.id === 'belt' || a.id === 'ice') || Number(a.id === 'trawl') - Number(b.id === 'trawl'));
     for (const it of order) for (let i = 0, n = Math.min(it.max, s.lv?.[it.id] ?? 0); i < n; i++) this.buyItem(it, true);
     this.sat = s.sat ?? 0.7;
     Object.assign(this.stats, s.stats);
     if (this.storeCap) for (const [k, n] of Object.entries(s.store ?? {})) if (k in FISH) this.store.set(k as FishKind, Math.max(0, n));
+    if (this.works.open) for (const [k, n] of Object.entries(s.goods ?? {})) if (k in FISH) this.works.goods.set(k as Good, Math.max(0, n));
+    if (this.stats.sharks) this.buildSharkFrame();
   }
 
   static get hasSave() {

@@ -944,3 +944,120 @@ body.forest.playing #works {
     margin-top: 8px;
   }
 }
+
+/* River Landing: the order book */
+#orders {
+  display: none;
+  z-index: 2;
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 52px);
+  left: 12px;
+  width: 218px;
+  pointer-events: none;
+}
+body.playing #orders.on {
+  display: block;
+}
+#orders button {
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#ord-btn {
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font: 700 13px/1 var(--head);
+  letter-spacing: 0.1em;
+  color: #fff;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+#ord-btn b {
+  margin-left: 5px;
+  color: #ffd25a;
+}
+#ord-btn.new {
+  border-color: #ffd25a;
+}
+#ord-list {
+  display: none;
+  margin-top: 6px;
+  max-height: 58vh;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+#orders.open #ord-list {
+  display: grid;
+  gap: 6px;
+}
+.ord,
+#ord-list .none {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  font: 500 12px/1.35 var(--body);
+  color: var(--mute);
+  background: rgba(16, 20, 26, 0.88);
+  border: 1px solid var(--line);
+}
+.ord.live {
+  border-color: #6fbf5a;
+}
+.ord h4 {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 4px;
+  font: 700 14px/1.1 var(--head);
+  letter-spacing: 0.05em;
+  color: #fff;
+}
+.ord h4 i {
+  font-style: normal;
+  color: #ffd25a;
+}
+.ord ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ord li {
+  display: flex;
+  justify-content: space-between;
+  font: 600 12px/1.5 var(--head);
+  letter-spacing: 0.04em;
+}
+.ord li b {
+  color: #fff;
+}
+.ord em {
+  font-style: normal;
+  color: #ff9a7a;
+}
+.ord p {
+  margin: 4px 0 0;
+}
+.ord button {
+  width: 100%;
+  min-height: 36px;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 6px;
+  font: 700 13px/1 var(--head);
+  letter-spacing: 0.04em;
+  color: #1b1408;
+  background: #e8a13a;
+}
+.ord button:disabled {
+  color: var(--mute);
+  background: rgba(255, 255, 255, 0.1);
+}
+@media (max-width: 640px) {
+  #orders {
+    top: calc(max(12px, env(safe-area-inset-top)) + 134px);
+    width: 196px;
+  }
+  #ord-list {
+    max-height: 40vh;
+  }
+}

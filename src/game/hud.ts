@@ -182,6 +182,8 @@ export class Hud {
   /** Arrow at the screen edge pointing at an off-screen goal. */
   setEdge(x: number, y: number, angle: number, show: boolean) {
     this.edge.classList.toggle('on', show);
+    // clear of the order book, where there is room beside it
+    if (show && innerWidth > 700 && document.querySelector('#orders.on.open')) x = Math.max(x, 262);
     if (show) this.edge.style.transform = `translate(${x}px, ${y}px) rotate(${angle}rad)`;
   }
 

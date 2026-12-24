@@ -25,7 +25,12 @@ export const FISH: Record<FishKind, FishType> = {
   salmon: { k: 'salmon', name: 'SALMON', value: 14, len: 1.05, back: 0x3a5a78, side: 0xf08a72, belly: 0xffd9cc, pull: 0.55, speed: 1.4 },
   pike: { k: 'pike', name: 'PIKE', value: 20, len: 1.3, back: 0x2f4a24, side: 0x7fa040, belly: 0xe6e8b0, pull: 0.85, speed: 1.7 },
   sturgeon: { k: 'sturgeon', name: 'STURGEON', value: 45, len: 1.75, back: 0x2c3038, side: 0x6a7280, belly: 0xc9ccd2, pull: 1.35, speed: 1.2 },
-  smoked: { k: 'smoked', name: 'SMOKED', value: 18, len: 0.8, back: 0x6e3a12, side: 0xc27a24, belly: 0xe8a845, pull: 0, speed: 0 },
+  smoked: { k: 'smoked', name: 'SMOKED', value: 20, len: 0.8, back: 0x6e3a12, side: 0xc27a24, belly: 0xe8a845, pull: 0, speed: 0 },
+  shark: { k: 'shark', name: 'SHARK', value: 300, len: 3.1, back: 0x4a5560, side: 0x8a949c, belly: 0xe8ecee, pull: 2.5, speed: 1.6 },
+  // what the works make of them
+  tins: { k: 'tins', name: 'TINNED ROACH', value: 17, len: 0.5, back: 0, side: 0, belly: 0, pull: 0, speed: 0 },
+  fillet: { k: 'fillet', name: 'PIKE FILLETS', value: 46, len: 0.5, back: 0, side: 0, belly: 0, pull: 0, speed: 0 },
+  caviar: { k: 'caviar', name: 'CAVIAR', value: 120, len: 0.5, back: 0, side: 0, belly: 0, pull: 0, speed: 0 },
 };
 
 const fishMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.1, side: THREE.DoubleSide });
@@ -99,7 +104,7 @@ export function tintedSkin(k: FishKind, color: number) {
 }
 
 /** Water dulls everything, so a swimming fish wears its colour more loudly than one on the table. */
-const wetColor: Record<FishKind, number> = { roach: 0xe4f0ff, trout: 0xffa04a, salmon: 0xff7058, pike: 0xb4f03c, sturgeon: 0x8fa6e8, smoked: 0xffffff };
+const wetColor: Record<FishKind, number> = { roach: 0xe4f0ff, trout: 0xffa04a, salmon: 0xff7058, pike: 0xb4f03c, sturgeon: 0x8fa6e8, smoked: 0xffffff, shark: 0xb4c0c8, tins: 0, fillet: 0, caviar: 0 };
 const wet = new Map<FishKind, THREE.Material>();
 function wetSkin(k: FishKind) {
   let m = wet.get(k);
@@ -128,7 +133,45 @@ export function swimmer(k: FishKind) {
   m.receiveShadow = true;
   return m;
 }
-for (const k of Object.keys(FISH) as FishKind[])
+/** The packed goods: a tray of tins, a box of fillets on ice, a crate of caviar. One shape and one material each. */
+const packMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.15 });
+const packs = new Map<FishKind, THREE.BufferGeometry>();
+function packGeometry(k: 'tins' | 'fillet' | 'caviar') {
+  const all: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, hex: number, x: number, y: number, z: number) => {
+    const n = g.index ? g.toNonIndexed() : g.clone(), c = new THREE.Color(hex), a = new Float32Array(n.attributes.position.count * 3);
+    for (let i = 0; i < a.length; i += 3) c.toArray(a, i);
+    n.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    n.deleteAttribute('uv');
+    all.push(n.translate(x, y, z));
+  };
+  const tin = (r: number, h: number, side: number, lid: number, x: number, y: number, z: number) => {
+    add(new THREE.CylinderGeometry(r, r, h * 0.76, 14, 1, true), side, x, y, z);
+    add(new THREE.CylinderGeometry(r * 1.03, r * 1.03, h * 0.12, 14), lid, x, y + h * 0.44, z);
+    add(new THREE.CylinderGeometry(r * 1.03, r * 1.03, h * 0.12, 14), lid, x, y - h * 0.44, z);
+  };
+  if (k === 'tins') {
+    add(rbox(0.56, 0.07, 0.4, 0.01), 0xb98a52, 0, -0.06, 0);
+    for (let i = 0; i < 6; i++) tin(0.085, 0.14, 0xd8402c, 0xd8dde2, ((i % 3) - 1) * 0.175, 0.04, (Math.floor(i / 3) - 0.5) * 0.18);
+  } else if (k === 'fillet') {
+    add(rbox(0.58, 0.13, 0.42, 0.03), 0xf6f8f8, 0, -0.03, 0);
+    add(rbox(0.5, 0.05, 0.34, 0.01), 0xcfeaf4, 0, 0.04, 0);
+    for (let i = 0; i < 3; i++) add(rbox(0.4, 0.05, 0.085, 0.02), 0xffa288, 0, 0.075, (i - 1) * 0.105);
+  } else {
+    add(rbox(0.56, 0.1, 0.4, 0.015), 0x6a4a2a, 0, -0.05, 0);
+    for (let i = 0; i < 4; i++) tin(0.105, 0.1, 0x1f3a8a, 0xf0c040, ((i % 2) - 0.5) * 0.25, 0.05, (Math.floor(i / 2) - 0.5) * 0.19);
+  }
+  return mergeGeometries(all)!;
+}
+for (const k of ['tins', 'fillet', 'caviar'] as const)
+  registerItem(k, () => {
+    let g = packs.get(k);
+    if (!g) packs.set(k, (g = packGeometry(k)));
+    const m = new THREE.Mesh(g, packMat);
+    m.castShadow = m.receiveShadow = true;
+    return m;
+  });
+for (const k of (Object.keys(FISH) as FishKind[]).filter((x) => !['tins', 'fillet', 'caviar'].includes(x)))
   registerItem(k, () => {
     // caught fish lie on their sides
     let g = flatGeo.get(k);
@@ -190,6 +233,57 @@ export function buildFishTable() {
   g.add(s);
   mergeByMaterial(g);
   return g;
+}
+
+/** A flat punt for two fishers, lying along x: they stand at its ends. The deck is level with the jetties. */
+export function buildPunt(color: number) {
+  const g = new THREE.Group(), paint = mat(color, 0.6);
+  part(rbox(4.0, 0.12, 1.25, 0.04), wood(), 0, -0.08, 0, g);
+  for (const z of [-0.66, 0.66]) part(rbox(4.2, 0.42, 0.1, 0.03), paint, 0, -0.08, z, g);
+  for (const x of [-2.1, 2.1]) part(rbox(0.12, 0.42, 1.36, 0.03), paint, x, -0.08, 0, g).rotation.z = Math.sign(x) * -0.4;
+  part(rbox(0.36, 0.1, 1.2, 0.02), wood(), 0, 0.12, 0, g);
+  part(rbox(0.6, 0.3, 0.45, 0.03), mat(0x2f7fb0, 0.6), 0, 0.3, 0.1, g);
+  mergeByMaterial(g);
+  return g;
+}
+
+/** A deep-water trawler, bow towards +x: twice the boat, with a tall wheelhouse, a gantry and two nets. */
+export function buildTrawler(color: number) {
+  const g = new THREE.Group(), paint = mat(color, 0.5), white = mat(0xf0ece0, 0.7), glass = mat(0x1e2a38, 0.08, 0.6), steel = mat(0x8a949c, 0.4, 0.5);
+  const sh = new THREE.Shape();
+  sh.moveTo(-3.4, -1.15);
+  sh.lineTo(1.4, -1.25);
+  sh.quadraticCurveTo(3.1, -0.95, 4.2, 0);
+  sh.quadraticCurveTo(3.1, 0.95, 1.4, 1.25);
+  sh.lineTo(-3.4, 1.15);
+  const hull = (d: number) => new THREE.ExtrudeGeometry(sh, { depth: d, bevelEnabled: true, bevelSize: 0.1, bevelThickness: 0.08, bevelSegments: 1 }).rotateX(-Math.PI / 2);
+  part(hull(0.4), mat(0x5a2018, 0.7), 0, -0.4, 0, g).scale.set(0.95, 1, 0.92);
+  part(hull(0.85), paint, 0, 0, 0, g);
+  part(new THREE.ExtrudeGeometry(sh, { depth: 0.04, bevelEnabled: false }).rotateX(-Math.PI / 2).scale(0.93, 1, 0.88), wood(), 0, 0.93, 0, g);
+  part(new THREE.ExtrudeGeometry(sh, { depth: 0.09, bevelEnabled: false }).rotateX(-Math.PI / 2).scale(1.03, 1, 1.05), white, 0, 0.72, 0, g);
+  part(rbox(1.7, 1.2, 1.6, 0.06), white, 1.15, 1.55, 0, g);
+  part(rbox(1.3, 1.0, 1.4, 0.06), white, 1.25, 2.6, 0, g);
+  part(rbox(1.6, 0.12, 1.8, 0.03), paint, 1.25, 3.14, 0, g);
+  part(rbox(0.04, 0.5, 1.15, 0.02), glass, 1.92, 2.72, 0, g);
+  for (const z of [-0.71, 0.71]) part(rbox(0.9, 0.45, 0.04, 0.02), glass, 1.25, 2.72, z, g);
+  for (const z of [-0.81, 0.81]) for (const x of [0.75, 1.5]) part(new THREE.CylinderGeometry(0.15, 0.15, 0.04, 14).rotateX(Math.PI / 2), glass, x, 1.65, z, g);
+  part(new THREE.CylinderGeometry(0.16, 0.18, 0.9, 12), paint, 0.55, 3.1, 0, g);
+  part(new THREE.CylinderGeometry(0.03, 0.04, 1.5, 7), steel, 1.5, 3.9, 0, g);
+  part(rbox(0.1, 0.08, 0.9, 0.02), steel, 1.5, 4.0, 0, g);
+  // the gantry over the stern
+  for (const z of [-0.95, 0.95]) part(rbox(0.14, 2.3, 0.14, 0.02), steel, -2.9, 2.05, z, g);
+  part(rbox(0.16, 0.16, 2.1, 0.02), steel, -2.9, 3.2, 0, g);
+  part(new THREE.CylinderGeometry(0.26, 0.26, 1.2, 14).rotateX(Math.PI / 2), mat(0x3a4048, 0.6, 0.4), -2.4, 1.2, 0, g);
+  for (const s of [-1, 1]) part(new THREE.TorusGeometry(0.22, 0.06, 8, 16), mat(0xe8641c, 0.6), 0.35, 1.7, s * 0.84, g);
+  mergeByMaterial(g);
+  const net = new THREE.Group(), twine = new THREE.MeshStandardMaterial({ color: 0x3f8f7a, wireframe: true });
+  for (const z of [-0.5, 0.5]) net.add(new THREE.Mesh(new THREE.SphereGeometry(0.46, 10, 8), twine).translateZ(z));
+  net.position.set(-3.1, 2.4, 0);
+  g.add(net);
+  const load = new THREE.Group();
+  load.position.set(-1.1, 1.0, 0);
+  g.add(load);
+  return { g, net, load };
 }
 
 /** A small net boat, bow towards +x. */

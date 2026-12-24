@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { rbox, mat } from './util';
 import { brickMaterial, stoneMaterial, surface } from './surfaces';
 
-export type FishKind = 'roach' | 'trout' | 'salmon' | 'pike' | 'sturgeon' | 'smoked';
+export type FishKind = 'roach' | 'trout' | 'salmon' | 'pike' | 'sturgeon' | 'smoked' | 'shark' | 'tins' | 'fillet' | 'caviar';
 export type Kind = FishKind | 'brick' | 'fire' | 'coin' | 'stone' | 'iron' | 'log' | 'plank' | 'crate';
 
 const coinGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.07, 18);
