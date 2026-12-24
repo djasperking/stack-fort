@@ -4,6 +4,8 @@ import { loadKit } from './game/kit';
 import { dressScene } from './game/surfaces';
 import { Forest } from './forest/forest';
 import { River } from './river/river';
+import { Cloud } from './game/cloud';
+import { Sync } from './game/sync';
 import { purse } from './game/purse';
 import { Quality } from './game/batch';
 
@@ -84,18 +86,20 @@ play.addEventListener('click', () => {
 restart.addEventListener('click', () => {
   if (chosen === 'fort') Game.reset();
   else TRADE[chosen].reset();
+  online.reset(chosen);
   location.reload();
 });
 // back to the game list: save and reload to the start screen
 document.getElementById('games')!.addEventListener('click', (e) => {
   e.stopPropagation();
   (trade() ?? game).save();
-  cloud.flush();
+  // the page sends the save online as it closes
   location.reload();
 });
 
 /* ---------------------------------------------------------------- account */
-const cloud = game.cloud;
+const cloud = new Cloud();
+const online = new Sync(cloud);
 choose(chosen);
 const acct = $('account'), form = $('acct-form') as HTMLFormElement, open = $('acct-open'), who = $('acct-who'), msg = $('acct-msg');
 const email = $('acct-email') as HTMLInputElement, pass = $('acct-pass') as HTMLInputElement;
@@ -110,24 +114,21 @@ const say = (t: string, bad = false) => {
   msg.textContent = t;
   msg.classList.toggle('bad', bad);
 };
-/** After signing in: bring down a newer cloud fort, or put this browser's fort online. */
-async function sync(fromLoad: boolean) {
-  const remote = await cloud.load().catch(() => null);
-  const local = Game.readLocal();
-  const localT = Number(local?.t ?? 0);
-  if (remote && remote.updated > localT + 2000 && JSON.stringify(remote.data) !== JSON.stringify(local)) {
-    // the online fort is newer: load it (only from the start screen, never mid-game)
-    if (!home.classList.contains('gone')) {
-      if (fromLoad && sessionStorage.getItem('sf.synced')) return;
-      sessionStorage.setItem('sf.synced', '1');
-      Game.writeLocal({ ...remote.data, t: remote.updated });
-      purse.coins = Math.max(purse.coins, Number(remote.data.wallet) || 0);
-      purse.save();
-      location.reload();
-    }
-  } else if (local && (!remote || localT > remote.updated)) {
-    await cloud.uploadNow(local);
+const note = (t: string) => ($('acct-note').textContent = t);
+/** Bring this device and the account in step; on the start screen a newer save is loaded straight away. */
+async function sync() {
+  if (!cloud.signedIn) return;
+  if (playing) return void (await online.run(chosen));
+  // hold Play until the newest save is here, or an old one would be played over it
+  const hold = [playBtn, restart as HTMLButtonElement];
+  for (const b of hold) b.disabled = true;
+  let swapped = false;
+  try {
+    swapped = await online.run(null);
+  } finally {
+    if (!swapped) for (const b of hold) b.disabled = false;
   }
+  if (swapped) location.reload();
 }
 open.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -153,7 +154,7 @@ async function go(kind: 'in' | 'up') {
     pass.value = '';
     say('');
     drawAccount();
-    await sync(false);
+    await sync();
   } catch {
     say('No connection. Check your internet and try again.', true);
   }
@@ -163,17 +164,40 @@ form.addEventListener('submit', (e) => {
   void go('in');
 });
 $('acct-up').addEventListener('click', () => void go('up'));
-$('acct-out').addEventListener('click', () => {
-  cloud.flush();
+/** Signing out takes the games off this device, so first make sure the account has them. */
+async function leaveAccount() {
+  note('Saving...');
+  try {
+    await online.run(null);
+  } catch {
+    return note('No connection, so nothing was changed. Sign out when you are back online.');
+  }
   cloud.signOut();
-  drawAccount();
+  online.clear();
+  location.reload();
+}
+$('acct-out').addEventListener('click', () => {
+  void leaveAccount();
 });
 drawAccount();
-if (cloud.signedIn) void sync(true).then(drawAccount);
+const trySync = () => sync().then(() => note('')).catch(() => note('Not saved online yet. Your progress is safe on this device.')).then(drawAccount);
+if (cloud.signedIn) {
+  note('Checking your saved games...');
+  void trySync();
+}
+// while playing, save online every 20 seconds
+setInterval(() => {
+  if (playing && cloud.signedIn && document.visibilityState === 'visible') void trySync();
+}, 20_000);
 // send the last save before the page goes away
-addEventListener('pagehide', () => cloud.flush());
+const leave = () => {
+  if (!cloud.signedIn) return;
+  if (playing) (trade() ?? game).save();
+  online.leave(playing ? chosen : null);
+};
+addEventListener('pagehide', leave);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') cloud.flush();
+  if (document.visibilityState === 'hidden') leave();
 });
 
 const sound = document.getElementById('sound')!;

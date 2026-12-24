@@ -1703,6 +1703,7 @@ export class River {
   /* ---------------------------------------------------------------- save */
 
   save() {
+    if (!this.running) return;
     purse.save();
     try {
       const lv: Record<string, number> = {};

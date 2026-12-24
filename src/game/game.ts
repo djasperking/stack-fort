@@ -7,7 +7,6 @@ import { Input } from './input';
 import { Sfx } from './audio';
 import { Vfx, waterMaterial } from './vfx';
 import { Hud } from './hud';
-import { Cloud } from './cloud';
 import { purse } from './purse';
 import { Stack, itemMesh, pileLayout, coinLayout, type Kind } from './items';
 import { buildPress, buildFurnace, buildPad, buildWarnSign, buildGoalArrow } from './models';
@@ -457,8 +456,6 @@ export class Game {
   input: Input;
   sfx = new Sfx();
   hud = new Hud();
-  /** player account and cloud saves (does nothing when no project is configured or nobody is signed in) */
-  cloud = new Cloud();
   fx: Fx;
   /** survivors brought in: they live in the yard and earn coins */
   villagers = 0;
@@ -2534,6 +2531,8 @@ export class Game {
   /* ---------------------------------------------------------------- save */
 
   save() {
+    // the start screen only shows the yard: nothing there is worth saving over a newer copy
+    if (!this.running) return;
     const data = {
       v: 2, t: Date.now(), done: [...this.doneIds], wallet: Math.floor(this.wallet), kills: this.stats.kills,
       stone: this.stone, reserve: this.reserve, dig: this.digTier, wave: this.wave,
@@ -2541,16 +2540,6 @@ export class Game {
     };
     purse.save();
     Game.writeLocal(data);
-    this.cloud.queue(data);
-  }
-
-  /** The save kept in this browser, or null. */
-  static readLocal(): Record<string, unknown> | null {
-    try {
-      return JSON.parse(localStorage.getItem(SAVE) ?? 'null');
-    } catch {
-      return null;
-    }
   }
 
   static writeLocal(data: Record<string, unknown>) {

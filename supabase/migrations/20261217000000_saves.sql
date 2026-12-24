@@ -1,7 +1,7 @@
--- One saved fort per player. Row-level security: each signed-in player can only see and change their own row.
+-- One row per player: all three games and the shared wallet. Row-level security: each signed-in player can only see and change their own row.
 create table if not exists public.saves (
   user_id uuid primary key references auth.users (id) on delete cascade,
-  data jsonb not null,
+  data jsonb not null check (pg_column_size(data) < 65536),
   updated_at timestamptz not null default now()
 );
 
