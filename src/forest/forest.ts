@@ -20,6 +20,7 @@ import { groundPlane } from '../game/world';
 import { Vfx } from '../game/vfx';
 import { mat, rbox, clamp, damp, lerp, dampAngle, rand, canvasTex, seeded } from '../game/util';
 import { Batcher } from '../game/batch';
+import { purse } from '../game/purse';
 import {
   V, Tag, Belt, TRUCKS, buildTruck, buildForklift, buildBus, buildSawBench, cutPieces, buildWarehouse, buildFactory, bundleMesh,
   logPileSlots, pineParts, signBoard, dressTraveller, type BeltItem, type Cargo, type TruckType,
@@ -345,7 +346,13 @@ export class Forest {
   camera = new THREE.PerspectiveCamera(45, 1, 0.5, 260);
   running = false;
   time = 0;
-  wallet = 0;
+  /** coins: the same wallet in every game */
+  get wallet() {
+    return purse.coins;
+  }
+  set wallet(n: number) {
+    purse.coins = n;
+  }
   /** how happy customers are with the camp, 0..1: a happy camp draws bigger crowds and tips */
   sat = 0.7;
   private vfx: Vfx;
@@ -2674,13 +2681,14 @@ export class Forest {
   /* ---------------------------------------------------------------- save */
 
   save() {
+    purse.save();
     try {
       const lv: Record<string, number> = {};
       for (const it of this.items) if (it.n) lv[it.id] = it.n;
       localStorage.setItem(
         SAVE,
         JSON.stringify({
-          v: 2, t: Date.now(), lv, tut: this.tut, wallet: Math.floor(this.wallet), sold: this.stats.sold, sat: Math.round(this.sat * 100) / 100,
+          v: 2, t: Date.now(), lv, tut: this.tut, sold: this.stats.sold, sat: Math.round(this.sat * 100) / 100,
           store: [this.store.planks, this.store.goods, this.store.logs], logs: this.logPile, spare: this.spare,
         }),
       );
@@ -2690,7 +2698,7 @@ export class Forest {
   }
 
   private load() {
-    type Save = { done?: string[]; lv?: Record<string, number>; tut?: number; wallet?: number; sold?: number; sat?: number; store?: number[]; logs?: number; spare?: number };
+    type Save = { done?: string[]; lv?: Record<string, number>; tut?: number; sold?: number; sat?: number; store?: number[]; logs?: number; spare?: number };
     let s: Save | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
@@ -2715,7 +2723,6 @@ export class Forest {
       const n = Math.min(it.max, lv[it.id] ?? 0);
       for (let i = 0; i < n; i++) this.buyItem(it, true);
     }
-    this.wallet = s.wallet ?? 0;
     this.stats.sold = s.sold ?? 0;
     this.sat = s.sat ?? 0.7;
     if (this.yard && s.store) {

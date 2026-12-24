@@ -8,6 +8,7 @@ import { Sfx } from './audio';
 import { Vfx, waterMaterial } from './vfx';
 import { Hud } from './hud';
 import { Cloud } from './cloud';
+import { purse } from './purse';
 import { Stack, itemMesh, pileLayout, coinLayout, type Kind } from './items';
 import { buildPress, buildFurnace, buildPad, buildWarnSign, buildGoalArrow } from './models';
 import { buildWeapon, boltMesh, cannonBall, arrowMesh, type WType, type WeaponModel } from './weapons';
@@ -490,7 +491,13 @@ export class Game {
   walk = 0;
   invuln = 0;
 
-  wallet = 25;
+  /** coins: the same wallet in every game */
+  get wallet() {
+    return purse.coins;
+  }
+  set wallet(n: number) {
+    purse.coins = n;
+  }
   stats = { delivered: 0, collected: 0, baked: 0, kills: 0 };
   private fenceRefreshT = 0;
   helpers: Helper[];
@@ -2514,6 +2521,8 @@ export class Game {
   start() {
     this.running = true;
     this.sfx.unlock();
+    // nobody gets stuck short of the quarry
+    if (!this.doneIds.has('quarry')) this.wallet = Math.max(this.wallet, this.doneIds.size ? 15 : 25);
     this.camTarget.set(this.pos.x, 0, this.pos.z);
     if (this.qi === 0) {
       this.hud.showBanner('HOLD THE FORT', 'Feed the catapults, stop the horde', 2.8);
@@ -2530,6 +2539,7 @@ export class Game {
       stone: this.stone, reserve: this.reserve, dig: this.digTier, wave: this.wave,
       iron: this.iron, wood: this.wood, spears: this.spears, lv: this.throwers.map((t) => t.lvl), folk: this.villagers,
     };
+    purse.save();
     Game.writeLocal(data);
     this.cloud.queue(data);
   }
@@ -2552,7 +2562,7 @@ export class Game {
   }
 
   private load() {
-    let s: { v: number; qi?: number; done?: string[]; wallet: number; kills: number; stone?: number; reserve?: number; dig?: number; wave?: number; iron?: number; wood?: number; spears?: number; lv?: number[]; folk?: number } | null = null;
+    let s: { v: number; qi?: number; done?: string[]; kills: number; stone?: number; reserve?: number; dig?: number; wave?: number; iron?: number; wood?: number; spears?: number; lv?: number[]; folk?: number } | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
     } catch {
@@ -2569,9 +2579,6 @@ export class Game {
     for (const q of this.quests) if (done.has(q.id)) this.completeQuest(true, q);
     if (done.has('load')) this.stats.delivered = 1;
     if (done.has('cash')) this.stats.collected = 1;
-    this.wallet = s.wallet ?? 0;
-    // nobody gets stuck short of the quarry
-    if (!done.has('quarry')) this.wallet = Math.max(this.wallet, 15);
     this.stats.kills = s.kills ?? 0;
     this.stone = s.stone ?? 80;
     this.reserve = s.reserve ?? 10000;

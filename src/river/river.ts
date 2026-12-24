@@ -12,6 +12,7 @@ import { buildPad, buildGoalArrow } from '../game/models';
 import { groundPlane } from '../game/world';
 import { Vfx, waterMaterial } from '../game/vfx';
 import { Batcher } from '../game/batch';
+import { purse } from '../game/purse';
 import { mat, rbox, clamp, damp, lerp, dampAngle, rand, pick, seeded } from '../game/util';
 import { V, Tag, Belt, buildTruck, pineParts, dressTraveller, type TruckType } from '../forest/models';
 import {
@@ -196,7 +197,13 @@ export class River {
   camera = new THREE.PerspectiveCamera(45, 1, 0.5, 260);
   running = false;
   time = 0;
-  wallet = 0;
+  /** coins: the same wallet in every game */
+  get wallet() {
+    return purse.coins;
+  }
+  set wallet(n: number) {
+    purse.coins = n;
+  }
   sat = 0.7;
   private batch = new Batcher(this.scene);
   private vfx: Vfx;
@@ -1696,17 +1703,18 @@ export class River {
   /* ---------------------------------------------------------------- save */
 
   save() {
+    purse.save();
     try {
       const lv: Record<string, number> = {};
       for (const it of this.items) if (it.n) lv[it.id] = it.n;
-      localStorage.setItem(SAVE, JSON.stringify({ v: 1, t: Date.now(), lv, tut: this.tut, wallet: Math.floor(this.wallet), sat: Math.round(this.sat * 100) / 100, stats: this.stats, store: Object.fromEntries(this.store), king: this.kingDone }));
+      localStorage.setItem(SAVE, JSON.stringify({ v: 1, t: Date.now(), lv, tut: this.tut, sat: Math.round(this.sat * 100) / 100, stats: this.stats, store: Object.fromEntries(this.store), king: this.kingDone }));
     } catch {
       /* no storage: progress lasts this visit */
     }
   }
 
   private load() {
-    type Save = { lv?: Record<string, number>; tut?: number; wallet?: number; sat?: number; stats?: { landed: number; sold: number; best: number }; store?: Record<string, number>; king?: boolean };
+    type Save = { lv?: Record<string, number>; tut?: number; sat?: number; stats?: { landed: number; sold: number; best: number }; store?: Record<string, number>; king?: boolean };
     let s: Save | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
@@ -1720,7 +1728,6 @@ export class River {
     // the belt and ice house first: other things join onto them
     const order = [...this.items].sort((a, b) => Number(b.id === 'belt' || b.id === 'ice') - Number(a.id === 'belt' || a.id === 'ice'));
     for (const it of order) for (let i = 0, n = Math.min(it.max, s.lv?.[it.id] ?? 0); i < n; i++) this.buyItem(it, true);
-    this.wallet = s.wallet ?? 0;
     this.sat = s.sat ?? 0.7;
     Object.assign(this.stats, s.stats);
     if (this.storeCap) for (const [k, n] of Object.entries(s.store ?? {})) if (k in FISH) this.store.set(k as FishKind, Math.max(0, n));

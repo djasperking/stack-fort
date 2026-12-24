@@ -4,6 +4,7 @@ import { loadKit } from './game/kit';
 import { dressScene } from './game/surfaces';
 import { Forest } from './forest/forest';
 import { River } from './river/river';
+import { purse } from './game/purse';
 import { Quality } from './game/batch';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -42,6 +43,10 @@ const trade = () => (chosen === 'fort' ? null : made[chosen] ?? null);
 const kept = localStorage.getItem('sf.pick');
 let chosen: Pick = kept === 'forest' || kept === 'river' ? kept : 'fort';
 let playing = false;
+/** the shared coins, on the start screen */
+function drawPurse() {
+  $('purse').querySelector('b')!.textContent = Math.floor(purse.coins).toLocaleString('en-US');
+}
 const choose = (g: Pick) => {
   chosen = g;
   try {
@@ -62,6 +67,7 @@ const choose = (g: Pick) => {
   const saved = g === 'fort' ? game.hasSave : TRADE[g].hasSave;
   playLabel.textContent = saved ? 'Continue' : 'Play';
   restart.classList.toggle('hidden', !saved);
+  drawPurse();
   for (const b of document.querySelectorAll<HTMLButtonElement>('#pick button')) b.setAttribute('aria-selected', String(b.dataset.g === g));
 };
 for (const b of document.querySelectorAll<HTMLButtonElement>('#pick button')) b.addEventListener('click', () => choose(b.dataset.g as Pick));
@@ -115,6 +121,8 @@ async function sync(fromLoad: boolean) {
       if (fromLoad && sessionStorage.getItem('sf.synced')) return;
       sessionStorage.setItem('sf.synced', '1');
       Game.writeLocal({ ...remote.data, t: remote.updated });
+      purse.coins = Math.max(purse.coins, Number(remote.data.wallet) || 0);
+      purse.save();
       location.reload();
     }
   } else if (local && (!remote || localT > remote.updated)) {
@@ -192,6 +200,7 @@ if (import.meta.env.DEV && !matchMedia('(pointer: coarse)').matches) {
 
 const quality = new Quality(game.renderer);
 let last = performance.now();
+let idle = 0;
 function frame(now: number) {
   quality.tick(now - last);
   const dt = Math.min(0.05, (now - last) / 1000);
@@ -199,7 +208,7 @@ function frame(now: number) {
   const g = trade() ?? game;
   g.update(dt);
   g.render();
-  void playing;
+  if (!playing && ++idle % 30 === 0) drawPurse();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
