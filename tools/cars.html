@@ -1,0 +1,19 @@
+<!doctype html><title>Lorries</title><body style="margin:0"><script type="module">
+import * as THREE from 'three';
+import { loadKit } from '/src/game/kit.ts';
+import { TRUCKS, buildTruck } from '/src/forest/models.ts';
+import { itemMesh, Stack } from '/src/game/items.ts';
+await loadKit();
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(1600, 1100); r.shadowMap.enabled = true; document.body.append(r.domElement);
+const s = new THREE.Scene(); s.background = new THREE.Color(0xa8b8a0);
+s.add(new THREE.HemisphereLight(0xeaf6ff, 0x7a8a6a, 1.55));
+const d = new THREE.DirectionalLight(0xfff0d0, 2.4); d.position.set(-9, 22, 8); d.castShadow = true; Object.assign(d.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30 }); s.add(d);
+const f = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ color: 0xb8a888 })); f.rotation.x = -Math.PI / 2; f.receiveShadow = true; s.add(f);
+const extra = [{ name: 'FISH VAN', len: 4.7, body: 0x2f7fb0, model: 'french', size: 4.7, sign: 'FRESH FISH' }, { name: 'ICE', len: 6.4, body: 0xe8eef0, model: 'lct07', size: 6.2, sign: 'ICE & FISH' }, { name: 'HARBOUR', len: 8.6, body: 0x2f8f6a, box: true, model: 'lct95', size: 6.2, sign: 'HARBOUR CO' }, { name: 'BIG', len: 12, body: 0xb03a30, box: true, model: 'semi', size: 6, sign: 'GRAND HOTEL' }];
+[...TRUCKS, ...extra].forEach((T, i) => {
+  const b = buildTruck(T); b.g.position.set((i % 3) * 13 - 13, 0, Math.floor(i / 3) * 5 - 8); s.add(b.g);
+  if (T.cargo === 'plank') { const c = Math.max(1, Math.floor(b.bedL / 1.1)); const st = new Stack(b.bedG, T.want, (i, o) => { const p = c * 3, q = i % p; return o.set(-b.bedL / 2 + 0.6 + Math.floor(q / 3) * 1.1, 0.03 + Math.floor(i / p) * 0.07, ((q % 3) - 1) * 0.6); }); for (let k = 0; k < T.want; k++) st.addNow('plank'); }
+});
+const cam = new THREE.PerspectiveCamera(36, 1600 / 1100, 0.5, 200); cam.position.set(10, 26, 32); cam.lookAt(1, 0, 0); r.render(s, cam); document.title = 'done';
+</script>

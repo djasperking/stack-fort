@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { registerItem, type FishKind } from '../game/items';
 import { mat, rbox, canvasTex, mergeByMaterial, part } from '../game/util';
+import { thing } from '../game/kit';
 import { signBoard, wood } from '../forest/models';
 
 export interface FishType {
@@ -76,13 +77,54 @@ function fishGeometry(t: FishType) {
   return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))!;
 }
 
+/** The real fish: Sherman Denton's 1896 plates wrapped round light bodies (tools/market.ts); null when they did not load. */
+let real: Map<string, THREE.Mesh> | null = null;
+function realFish(k: FishKind) {
+  if (!real?.size) {
+    real = new Map();
+    for (const n of ['fish', 'shark']) thing(n)?.traverse((o) => (o as THREE.Mesh).isMesh && real!.set(o.name, o as THREE.Mesh));
+  }
+  return real.get(k);
+}
+const shape = (k: FishKind) => {
+  const r = realFish(k), L = FISH[k].len;
+  return r ? r.geometry.clone().scale(L * 1.08, L * 1.08, L * 1.08) : fishGeometry(FISH[k]);
+};
+const skin = (k: FishKind) => (realFish(k)?.material as THREE.MeshStandardMaterial | undefined) ?? fishMat;
+/** the same skin in another colour */
+export function tintedSkin(k: FishKind, color: number) {
+  const m = skin(k).clone();
+  m.color.set(color);
+  return m;
+}
+
+/** Water dulls everything, so a swimming fish wears its colour more loudly than one on the table. */
+const wetColor: Record<FishKind, number> = { roach: 0xe4f0ff, trout: 0xffa04a, salmon: 0xff7058, pike: 0xb4f03c, sturgeon: 0x8fa6e8, smoked: 0xffffff };
+const wet = new Map<FishKind, THREE.Material>();
+function wetSkin(k: FishKind) {
+  let m = wet.get(k);
+  if (!m) {
+    const base = skin(k), w = base.clone();
+    if (base.map) {
+      w.color.set(wetColor[k]).multiplyScalar(1.9);
+      w.emissiveMap = base.map;
+      w.emissive.set(wetColor[k]);
+      w.emissiveIntensity = 0.28;
+    }
+    wet.set(k, (m = w));
+  }
+  return m;
+}
+
 const swimGeo = new Map<FishKind, THREE.BufferGeometry>();
 const flatGeo = new Map<FishKind, THREE.BufferGeometry>();
 /** a fish the right way up, for the river */
 export function swimmer(k: FishKind) {
   let g = swimGeo.get(k);
-  if (!g) swimGeo.set(k, (g = fishGeometry(FISH[k])));
-  const m = new THREE.Mesh(g, fishMat);
+  if (!g) swimGeo.set(k, (g = shape(k)));
+  const m = new THREE.Mesh(g, wetSkin(k));
+  // turned about its own length first, so it can show its flank to the camera
+  m.rotation.order = 'YXZ';
   m.receiveShadow = true;
   return m;
 }
@@ -90,8 +132,8 @@ for (const k of Object.keys(FISH) as FishKind[])
   registerItem(k, () => {
     // caught fish lie on their sides
     let g = flatGeo.get(k);
-    if (!g) flatGeo.set(k, (g = fishGeometry(FISH[k]).rotateX(Math.PI / 2 - 0.12)));
-    const m = new THREE.Mesh(g, fishMat);
+    if (!g) flatGeo.set(k, (g = shape(k).rotateX(-Math.PI / 2 + 0.12)));
+    const m = new THREE.Mesh(g, skin(k));
     m.castShadow = m.receiveShadow = true;
     return m;
   });

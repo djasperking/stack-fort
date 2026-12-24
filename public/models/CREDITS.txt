@@ -22,6 +22,18 @@ a_*.glb     Duck and goose: Microsoft Rocketbox, same licence.
 o_*.glb     Props by Poly Haven (https://polyhaven.com), CC0: treasure_chest, wooden_crate_01, wine_barrel_01,
             lifebuoy, wooden_bucket_01, wicker_basket_01, street_lamp_01, dutch_ship_medium, boulder_01,
             tree_stump_01, wooden_picnic_table, ocean_buoy.
+f_fish.glb  Roach, trout, salmon, pike and smoked fish: paintings by Sherman F. Denton, 1896 (New York State Fisheries,
+            Game and Forest Commission), public domain, from Wikimedia Commons, wrapped round new shapes by tools/market.ts.
+            The roach is Denton's whitefish. The sturgeon is a picture of this model:
+              "Atlantic Sturgeon" by zoofun, CC BY 4.0, https://sketchfab.com/3d-models/atlantic-sturgeon-ac7a0b99c8c64c65802e8a3d3fa12c11
+f_shark.glb and v_*.glb  Models from Sketchfab under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), changed by
+            tools/market.ts: resized, joined into fewer parts, interiors removed, pictures shrunk, repainted in the game.
+              "Great White Shark" by Mateus Schwaab, CC BY 4.0, https://sketchfab.com/3d-models/great-white-shark-e4f107a6d87b424fb165aba9a53d0665  (shark.glb)
+              "French delivery van - Low poly model" by Daniel Zhabotinsky, CC BY 4.0, https://sketchfab.com/3d-models/french-delivery-van-low-poly-model-a350a422d200485ea57778dc42139edc  (v_french.glb)
+              "LCT 3000 '07- Low poly model" by Daniel Zhabotinsky, CC BY 4.0, https://sketchfab.com/3d-models/lct-3000-07-low-poly-model-3be03b6a43aa41898c9ca806b8787052  (v_lct07.glb)
+              "LCT 3000 '95 - Low poly model" by Daniel Zhabotinsky, CC BY 4.0, https://sketchfab.com/3d-models/lct-3000-95-low-poly-model-663a0953c038434a918cb85725c88ffa  (v_lct95.glb)
+              "Semi Truck" by Burhan, CC BY 4.0, https://sketchfab.com/3d-models/semi-truck-0b777f18e4e64173a4a8b69b65023581  (v_semi.glb)
+              "Conquer '89 Pickup - Low poly model" by Daniel Zhabotinsky, CC BY 4.0, https://sketchfab.com/3d-models/conquer-89-pickup-low-poly-model-6c48c94be8974dc7a5932f697c0ba68f  (v_pickup.glb)
 ../fx/face_*.webp  Portraits of the cast, made by tools/faces.ts.
 
 MIT License

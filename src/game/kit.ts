@@ -44,8 +44,8 @@ export const kit: { people: Map<string, Person>; worker?: WorkerKit; walker?: Ba
 export const props: { cannon?: THREE.Group; fort?: Map<string, THREE.Object3D>; gate?: THREE.Group } = {};
 
 const PEOPLE = ['hero', 'jack', 'smith', 'hauler', 'driver', 'sawyer', 'maker', 'fisher', 'carrier', 'chef', 'tam', 'archer', 'wren', 'elin', 'folk1', 'folk2', 'folk3', 'folk4', 'folk5', 'folk6', 'folk7', 'folk8'];
-/** small things to stand about the place, by file name (o_*.glb), and birds (a_*.glb) */
-const THINGS = ['o_treasure_chest', 'o_wooden_crate_01', 'o_wine_barrel_01', 'o_lifebuoy', 'o_wooden_bucket_01', 'o_wicker_basket_01', 'o_street_lamp_01', 'o_dutch_ship_medium', 'o_boulder_01', 'o_tree_stump_01', 'o_wooden_picnic_table', 'o_ocean_buoy', 'a_duck', 'a_goose'];
+/** small things to stand about the place, by file name (o_*.glb), birds (a_*.glb), fish (f_*.glb) and vehicles (v_*.glb) */
+const THINGS = ['o_treasure_chest', 'o_wooden_crate_01', 'o_wine_barrel_01', 'o_lifebuoy', 'o_wooden_bucket_01', 'o_wicker_basket_01', 'o_street_lamp_01', 'o_dutch_ship_medium', 'o_boulder_01', 'o_tree_stump_01', 'o_wooden_picnic_table', 'o_ocean_buoy', 'a_duck', 'a_goose', 'f_fish', 'f_shark', 'v_french', 'v_lct07', 'v_lct95', 'v_semi', 'v_pickup'];
 const things = new Map<string, THREE.Object3D>();
 /** A copy of a small thing, standing at a place; null when its file did not load. */
 export function thing(name: string, x = 0, y = 0, z = 0, turn = 0, size = 1) {

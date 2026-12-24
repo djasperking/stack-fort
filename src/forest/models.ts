@@ -3,6 +3,7 @@
  * the warehouse and the furniture factory. All built from simple shapes and the shared wood,
  * bark and steel surfaces.
  */
+import { buildCar, type CarModel } from '../game/cars';
 import * as THREE from 'three';
 import { itemMesh } from '../game/items';
 import { surface } from '../game/surfaces';
@@ -372,19 +373,25 @@ export interface TruckType {
   cargo: Cargo;
   box?: boolean;
   semi?: boolean;
+  /** the real model it is drawn with, how big its cab is, and what is painted on its sides */
+  model?: CarModel;
+  size?: number;
+  sign?: string;
 }
 export const TRUCKS: TruckType[] = [
-  { name: 'PICKUP', want: 12, len: 4.4, body: 0x2f6fa5, pat: 95, cargo: 'plank' },
-  { name: 'FLATBED', want: 24, len: 6.2, body: 0xb8322a, pat: 130, cargo: 'plank' },
-  { name: 'LORRY', want: 40, len: 8.4, body: 0xd9a21f, pat: 175, cargo: 'plank' },
-  { name: 'TIMBER SEMI', want: 80, len: 11.5, body: 0x3a6b3a, pat: 240, cargo: 'plank', semi: true },
-  { name: 'BOX VAN', want: 8, len: 6.2, body: 0xe8e4dc, pat: 140, cargo: 'good', box: true },
-  { name: 'FURNITURE TRUCK', want: 18, len: 8.6, body: 0x6b4fa0, pat: 200, cargo: 'good', box: true },
-  { name: 'LOG TRUCK', want: 30, len: 9.4, body: 0x5a3d24, pat: 190, cargo: 'log' },
+  { name: 'PICKUP', want: 12, len: 4.4, body: 0x2f6fa5, pat: 95, cargo: 'plank', model: 'pickup', size: 4.8 },
+  { name: 'FLATBED', want: 24, len: 6.2, body: 0xb8322a, pat: 130, cargo: 'plank', model: 'lct95', size: 5.6 },
+  { name: 'LORRY', want: 40, len: 8.4, body: 0xd9a21f, pat: 175, cargo: 'plank', model: 'lct95', size: 6 },
+  { name: 'TIMBER SEMI', want: 80, len: 11.5, body: 0x3a6b3a, pat: 240, cargo: 'plank', semi: true, model: 'semi', size: 6 },
+  { name: 'BOX VAN', want: 8, len: 6.2, body: 0xe8e4dc, pat: 140, cargo: 'good', box: true, model: 'lct07', size: 6, sign: 'TABLES & CHAIRS' },
+  { name: 'FURNITURE TRUCK', want: 18, len: 8.6, body: 0x6b4fa0, pat: 200, cargo: 'good', box: true, model: 'lct95', size: 6.2, sign: 'FINE FURNITURE' },
+  { name: 'LOG TRUCK', want: 30, len: 9.4, body: 0x5a3d24, pat: 190, cargo: 'log', model: 'lct95', size: 6 },
 ];
 
 /** A truck facing +x: cab at the front, a bed (or a closed box) behind. */
 export function buildTruck(T: TruckType) {
+  const real = T.model && buildCar({ model: T.model, len: T.len, size: T.size ?? T.len, color: T.body, box: T.box, sign: T.sign });
+  if (real) return real;
   const L = T.len;
   const g = new THREE.Group();
   const add = adder(g);

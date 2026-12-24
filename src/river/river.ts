@@ -17,7 +17,7 @@ import { purse } from '../game/purse';
 import { mat, rbox, clamp, damp, lerp, dampAngle, rand, pick, seeded } from '../game/util';
 import { V, Tag, Belt, buildTruck, pineParts, firTint, dressTraveller, type TruckType } from '../forest/models';
 import {
-  FISH, swimmer, buildJetty, buildCrateBox, buildFishTable, buildBoat, buildSmokehouse, buildIceHouse, buildHook, buildRod,
+  FISH, swimmer, tintedSkin, buildJetty, buildCrateBox, buildFishTable, buildBoat, buildSmokehouse, buildIceHouse, buildHook, buildRod,
   windowMat,
 } from './models';
 import { CHAPTERS, Village, buildChest, type TaskId } from './village';
@@ -52,11 +52,14 @@ const DROP = V(-2.2, -5.2);
 const MAX_FISHERS = 10, MAX_CARRIERS = 10;
 
 const VANS: TruckType[] = [
-  { name: 'FISH VAN', want: 12, len: 5.2, body: 0x2f7fb0, pat: 110, cargo: 'good', box: true },
-  { name: 'ICE LORRY', want: 26, len: 7.2, body: 0xe8eef0, pat: 170, cargo: 'good', box: true },
-  { name: 'HARBOUR TRUCK', want: 48, len: 9.4, body: 0x2f8f6a, pat: 250, cargo: 'good', box: true },
+  { name: 'FISH VAN', want: 12, len: 4.7, body: 0x2f7fb0, pat: 110, cargo: 'good', box: true, model: 'french', size: 4.7, sign: 'FRESH FISH' },
+  { name: 'ICE LORRY', want: 26, len: 6.6, body: 0xe8eef0, pat: 170, cargo: 'good', box: true, model: 'lct07', size: 6, sign: 'ICE & FISH' },
+  { name: 'HARBOUR TRUCK', want: 48, len: 8.8, body: 0x2f8f6a, pat: 250, cargo: 'good', box: true, model: 'lct95', size: 6, sign: 'HARBOUR CO' },
 ];
 const FISHER: Look = { ...MINER, vest: 0x2f7fb0, hat: 0xf2d24a, shirt: 0x49606e, as: 'fisher' };
+
+/** how far a swimming fish rolls its flank towards the camera, so you can tell what it is from above */
+const LEAN = 0.35;
 
 interface Swim {
   k: FishKind;
@@ -202,7 +205,6 @@ const ZONES: { z0: number; z1: number; mix: [FishKind, number][] }[] = [
 /** a usual fish of each kind, in kilos */
 const KILOS: Record<FishKind, number> = { roach: 0.4, trout: 1.1, salmon: 4.5, pike: 6, sturgeon: 24, smoked: 1 };
 const GOLD = new THREE.MeshStandardMaterial({ color: 0xffc83a, metalness: 0.85, roughness: 0.22, emissive: 0xffa010, emissiveIntensity: 0.55, side: THREE.DoubleSide });
-const THIEF = new THREE.MeshStandardMaterial({ vertexColors: true, color: 0xff9a8a, roughness: 0.45, side: THREE.DoubleSide });
 const roll = (mix: [FishKind, number][]) => {
   let r = Math.random();
   for (const [k, p] of mix) if ((r -= p) <= 0) return k;
@@ -276,6 +278,7 @@ export class River {
   private chestT = 12;
   private thief: { m: THREE.Mesh; p: THREE.Vector3; yaw: number; gone: boolean; t: number; tag: Tag } | null = null;
   private thiefSeen = false;
+  private thiefSkin: THREE.MeshStandardMaterial | null = null;
   /** did you ease off for the whole of this run? */
   private slip = 0;
   private boost = 0;
@@ -306,6 +309,7 @@ export class River {
   store = new Map<FishKind, number>();
   private storeCap = 0;
   private storeResv = 0;
+  private shareN = 0;
   private shelf: THREE.Mesh[] = [];
   private storeTag: Tag | null = null;
   private dropPad: THREE.Group;
@@ -527,7 +531,7 @@ export class River {
     m.scale.setScalar(s);
     this.scene.add(m);
     const right = Math.random() < 0.5;
-    const f: Swim = { k, m, p: V(anywhere ? rand(-24, 24) : right ? 27 : -27, rand(Z.z1, Z.z0), WATER_Y - 0.28), yaw: right ? Math.PI : 0, want: right ? Math.PI : 0, turnT: rand(1, 6), zone: zi, held: -1, size: s };
+    const f: Swim = { k, m, p: V(anywhere ? rand(-24, 24) : right ? 27 : -27, rand(Z.z1, Z.z0), WATER_Y - 0.16), yaw: right ? Math.PI : 0, want: right ? Math.PI : 0, turnT: rand(1, 6), zone: zi, held: -1, size: s };
     this.swim.push(f);
     return f;
   }
@@ -1298,7 +1302,7 @@ export class River {
       if (!this.fishing || this.thiefSeen || this.frenzy > 0 || this.caught.length < 2 || prey.king || d < 5 || Math.random() > dt * odds) return;
       this.thiefSeen = true;
       const m = swimmer('pike');
-      m.material = THIEF;
+      m.material = this.thiefSkin ??= tintedSkin('pike', 0xff7a66);
       m.scale.setScalar(1.9);
       this.scene.add(m);
       const p = V(this.hook.x + (Math.random() < 0.5 ? -7 : 7), Math.max(FAR + 2, this.hook.z - 5), WATER_Y - 0.15);
@@ -1319,6 +1323,7 @@ export class River {
     T.yaw = dampAngle(T.yaw, Math.atan2(-dz, dx), 6, dt);
     T.m.position.copy(T.p);
     T.m.rotation.y = T.yaw + Math.sin(this.time * 14) * 0.2;
+    T.m.rotation.x = -LEAN * Math.cos(T.yaw);
     T.tag.sprite.visible = !T.gone;
     T.tag.sprite.position.set(T.p.x, 1.3, T.p.z);
     T.tag.draw('THIEF', null, '#ff6a5a');
@@ -1403,6 +1408,7 @@ export class River {
         f.yaw = dampAngle(f.yaw, Math.atan2(-(this.hook.z - f.p.z), this.hook.x - f.p.x), 10, dt);
         f.m.position.set(f.p.x, WATER_Y - 0.12, f.p.z);
         f.m.rotation.y = f.yaw + Math.sin(this.time * (this.surge > 0 ? 26 : 9) + f.held) * (this.surge > 0 ? 0.6 : 0.2);
+        f.m.rotation.x = -LEAN * Math.cos(f.yaw);
         continue;
       }
       f.turnT -= dt;
@@ -1430,6 +1436,7 @@ export class River {
       f.p.z -= Math.sin(f.yaw) * sp * dt;
       f.m.position.copy(f.p);
       f.m.rotation.y = f.yaw + Math.sin(this.time * (5 + sp * 3) + f.p.y * 9 + f.zone) * 0.16;
+      f.m.rotation.x = -LEAN * Math.cos(f.yaw);
     }
     for (const w of this.drift) {
       w.p.x += w.v * dt;
@@ -1488,6 +1495,7 @@ export class River {
       const e = c.pop();
       if (e) {
         this.scene.add(e.m);
+        this.share(e.m);
         this.main.insert(e.m, e.k, this.main.sAt(V(DROP.x, MAIN_Z)));
         this.fort.sfx.drop(c.count);
       }
@@ -1690,6 +1698,14 @@ export class River {
     });
   }
 
+  /** The ice house gets its fair share of what goes on the belt: the tables let those fish pass. */
+  private share(m: THREE.Object3D) {
+    const full = this.storeCount() / (this.storeCap || 1);
+    this.shareN += !this.storeCap ? 0 : full < 0.3 ? 0.5 : full < 0.7 ? 0.34 : 0.2;
+    m.userData.ice = this.shareN >= 1;
+    if (this.shareN >= 1) this.shareN--;
+  }
+
   private updateBelts(dt: number) {
     const mb = this.main, sb = this.side;
     this.smokeT -= dt;
@@ -1705,6 +1721,7 @@ export class River {
         if (!e) continue;
         c.t = 0;
         this.scene.add(e.m);
+        this.share(e.m);
         c.belt.insert(e.m, e.k, c.beltS);
       }
       const joinS = mb.sAt(V(TURN_X, MAIN_Z + 0.5));
@@ -1720,6 +1737,7 @@ export class River {
         if (it) {
           this.smokeT = 2.2 / L;
           const m = itemMesh('smoked');
+          m.userData.ice = it.m.userData.ice;
           this.scene.add(m);
           it.m.removeFromParent();
           it.m = m;
@@ -1728,11 +1746,12 @@ export class River {
       }
       if (L && Math.random() < dt * 5 && this.batch.sees(V(TURN_X, 0), 5)) this.vfx.smoke(V(TURN_X + 0.75, -0.4, 4), 1, 0.9, 0.75, 2.2);
       // each table takes a fish as it passes, unless a table further along is shorter
+      const room = this.storeCount() < this.storeCap;
       for (let ti = 0; ti < this.tables.length; ti++) {
         const t = this.tables[ti];
         if (t.stock.count >= 12) continue;
         if (this.tables.some((o, oi) => oi > ti && o.stock.count + 2 <= t.stock.count)) continue;
-        const it = mb.items.find((x) => Math.abs(x.s - t.beltS) < 0.2);
+        const it = mb.items.find((x) => Math.abs(x.s - t.beltS) < 0.2 && !(x.m.userData.ice && room));
         if (!it) continue;
         mb.remove(it);
         this.hop(it.m as THREE.Mesh, t.stock, it.k as Kind, 0.4, 0.4);
