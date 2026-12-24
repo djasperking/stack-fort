@@ -13,7 +13,9 @@
 import * as THREE from 'three';
 import type { Game } from '../game/game';
 import { Stack, itemMesh, type Kind } from '../game/items';
-import { buildWorker, animateRig, PLAYER, WOODCUTTER, HELPER, type Rig } from '../game/characters';
+import { buildWorker, animateRig, PLAYER, WOODCUTTER, FOLK, roleOf, type Rig } from '../game/characters';
+import { TIMBER } from '../game/story';
+import { thing } from '../game/kit';
 import { BuyPad } from '../game/pads';
 import { buildPad, buildGoalArrow } from '../game/models';
 import { groundPlane } from '../game/world';
@@ -444,6 +446,9 @@ export class Forest {
   // goals
   private items: Item[];
   private tut = 0;
+  /** how much of the valley's story has been told, and the wait before the next part */
+  private tale = 0;
+  private taleT = 6;
   private stats = { logs: 0, sawn: 0, stocked: 0, sold: 0 };
   private marker = buildGoalArrow();
   private bounds = { x0: -50, x1: 61, z0: -48, z1: 14.6 };
@@ -478,6 +483,15 @@ export class Forest {
     this.trunks = trunks;
     this.leaves = leaves;
     this.buildBorder();
+    // the camp's odds and ends
+    for (const [name, x, z, turn, size] of [
+      ['wooden_picnic_table', -14.5, 13.5, 0.4, 1], ['wine_barrel_01', -13.4, 9.6, 1, 1], ['wine_barrel_01', -14.2, 9.1, 2, 1], ['wooden_crate_01', -13.6, 7.9, 0.3, 1.3],
+      ['tree_stump_01', -13.2, 3.4, 0, 0.8], ['tree_stump_01', 14.6, -8, 2, 0.8], ['tree_stump_01', -13.6, -9, 4, 0.8], ['tree_stump_01', 14.2, -17, 1, 0.8], ['tree_stump_01', -13.4, -18, 3, 0.8],
+      ['boulder_01', -15.5, 5.5, 1, 1.2], ['boulder_01', 14.9, -3.6, 3, 0.9], ['street_lamp_01', -12.6, 11, 0, 1], ['street_lamp_01', 12.5, 15.6, 0, 1], ['street_lamp_01', 30, 15.6, 0, 1],
+    ] as const) {
+      const g = thing(name, x, 0, z, turn, size);
+      if (g) s.add(g);
+    }
     this.buildRopes();
 
     // the first saw bench, a stack of offcuts beside it, and the spare log pile
@@ -862,7 +876,7 @@ export class Forest {
   /** A new worker: they arrive on the crew bus (or, when loading a save, are already at work). */
   private hire(job: Job, instant: boolean, slot: number) {
     if (this.workers.length >= MAX_WORKERS) return;
-    const look = job === 'jack' ? WOODCUTTER : job === 'staff' || job === 'sawyer' ? PLAYER : HELPER;
+    const look = job === 'jack' ? WOODCUTTER : roleOf(job === 'staff' ? 'maker' : job === 'sawyer' ? 'sawyer' : job === 'hauler' ? 'hauler' : 'carrier');
     const rig = buildWorker(look);
     rig.carryMoves = true;
     rig.workMove = job === 'jack' ? 'chop' : 'work';
@@ -1062,7 +1076,8 @@ export class Forest {
       this.fort.hud.showStory(
         'Timber Camp',
         'The Timber Works',
-        'Logs dropped at the log pile ride the conveyor to the sawmills; planks ride on into the warehouse, and trucks back up to its docks. Buy more sawmills, docks and forklifts as the trucks come thicker, and keep the lumberjacks felling.',
+        'You cannot rebuild a valley one plank at a time, Rowan. So here is a proper works. Logs dropped at the log pile ride the conveyor to the sawmills; planks ride on into the warehouse, and trucks back up to its docks. Buy more sawmills, docks and forklifts as the trucks come thicker.',
+        'tam',
       );
     }
   }
@@ -1125,8 +1140,9 @@ export class Forest {
         () =>
           this.fort.hud.showStory(
             'Timber Camp',
-            'The Clearing',
-            'The road out of the valley runs through the old pine forest. Everyone heading for the coast needs timber. Start with an axe, a saw and a stall by the road, and build it into a timber works: sawmills, conveyors, a warehouse, forklifts, a furniture factory and fifty workers.',
+            'What the Dead Left Us',
+            'The dead are gone, and so is nearly everything else. There is not a roof in this valley without a hole in it. But the pines are still standing. I have one axe, one saw and a table by the road. Every house we lost is in this forest, waiting to be cut.',
+            'hero',
           ),
         3000,
       );
@@ -1138,6 +1154,7 @@ export class Forest {
     this.frame++;
     if (this.running) {
       this.movePlayer(dt);
+      this.tellTale(dt);
       this.chop(dt);
       this.interact(dt);
     }
@@ -1700,7 +1717,7 @@ export class Forest {
         }
       }
       if (st) {
-        const rig = buildWorker(HELPER);
+        const rig = buildWorker(FOLK);
         rig.carryMoves = true;
         dressTraveller(rig);
         const pos = V(ARRIVE_X, WALK_Z);
@@ -2603,6 +2620,20 @@ export class Forest {
   }
 
   /** the next thing to aim for: a tutorial step, or the cheapest price tile on show */
+  /** the planks you sell become something: a roof, a school, a road to the river */
+  private tellTale(dt: number) {
+    this.taleT -= dt;
+    const t = TIMBER[this.tale];
+    if (!t || this.tut < 4 || this.taleT > 0 || this.stats.sold < t.sold) return;
+    this.tale++;
+    this.taleT = 45;
+    this.wallet += t.coins;
+    this.fort.sfx.build();
+    this.fort.hud.showBanner(t.tag.toUpperCase(), `Built with your planks · +${t.coins} coins`, 3.4);
+    this.fort.hud.showStory(t.tag, t.title, t.text, t.who);
+    this.save();
+  }
+
   private goal(): { text: string; at: THREE.Vector3 | null; prog: number | null; num: number } {
     if (this.tut < 4) {
       const at = [
@@ -2641,7 +2672,9 @@ export class Forest {
       this.moodEl.classList.toggle('low', this.sat < 0.35);
     }
     if (this.worksEl && this.frame % 10 === 0) {
+      const next = TIMBER[this.tale];
       const rows: [string, string][] = [
+        ...(next && this.tut >= 4 ? [[next.tag.toUpperCase(), `${Math.min(next.sold, Math.floor(this.stats.sold))}/${next.sold}`] as [string, string]] : []),
         ['WORKERS', `${this.workers.length}/${MAX_WORKERS}`],
         ['FORKLIFTS', `${this.lifts.length}/20`],
         ['SAWS', `${this.saws.length + this.mills.length}/14`],
@@ -2690,7 +2723,7 @@ export class Forest {
         SAVE,
         JSON.stringify({
           v: 2, t: Date.now(), lv, tut: this.tut, sold: this.stats.sold, sat: Math.round(this.sat * 100) / 100,
-          store: [this.store.planks, this.store.goods, this.store.logs], logs: this.logPile, spare: this.spare,
+          store: [this.store.planks, this.store.goods, this.store.logs], logs: this.logPile, spare: this.spare, tale: this.tale,
         }),
       );
     } catch {
@@ -2699,7 +2732,7 @@ export class Forest {
   }
 
   private load() {
-    type Save = { done?: string[]; lv?: Record<string, number>; tut?: number; sold?: number; sat?: number; store?: number[]; logs?: number; spare?: number };
+    type Save = { done?: string[]; lv?: Record<string, number>; tut?: number; sold?: number; sat?: number; store?: number[]; logs?: number; spare?: number; tale?: number };
     let s: Save | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
@@ -2725,6 +2758,7 @@ export class Forest {
       for (let i = 0; i < n; i++) this.buyItem(it, true);
     }
     this.stats.sold = s.sold ?? 0;
+    this.tale = s.tale ?? 0;
     this.sat = s.sat ?? 0.7;
     if (this.yard && s.store) {
       this.store.planks = Math.min(this.store.cap, s.store[0] ?? 0);

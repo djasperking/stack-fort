@@ -11,7 +11,7 @@ import { purse } from './purse';
 import { Stack, itemMesh, pileLayout, coinLayout, type Kind } from './items';
 import { buildPress, buildFurnace, buildPad, buildWarnSign, buildGoalArrow } from './models';
 import { buildWeapon, boltMesh, cannonBall, arrowMesh, type WType, type WeaponModel } from './weapons';
-import { buildWorker, animateRig, HELPER, MINER, WOODCUTTER, type Rig } from './characters';
+import { buildWorker, animateRig, FOLK, roleOf, MINER, WOODCUTTER, type Rig } from './characters';
 import { BuyPad } from './pads';
 import { canvasTex, roundRect, clamp, damp, dampAngle, easeOutBack, rand, mat, rbox } from './util';
 
@@ -716,7 +716,7 @@ export class Game {
     s.add(this.marker.arrow, this.marker.ring);
 
     this.helpers = [V(-1.5, 3.4), V(12.2, 3.4), V(32.2, 3.2), V(48.5, 3.2)].map((home) => {
-      const rig = buildWorker(HELPER);
+      const rig = buildWorker(roleOf('carrier'));
       rig.root.visible = false;
       s.add(rig.root);
       const h: Helper = { rig, pos: home.clone(), home, yaw: Math.PI, walk: 0, carry: null!, active: false, goal: 'get', dest: null, tick: 0 };
@@ -1526,7 +1526,7 @@ export class Game {
 
   private tellChapter(i: number) {
     const c = CHAPTERS[i];
-    if (c) this.hud.showStory(c.tag, c.title, c.text);
+    if (c) this.hud.showStory(c.tag, c.title, c.text, c.who);
   }
 
   /** A tall lookout of poles with a thatched roof and a flag, in the first yard. */
@@ -1566,7 +1566,7 @@ export class Game {
     flag.name = 'flag';
     g.add(flag);
     // the lookout, watching the valley
-    const rig = buildWorker(HELPER);
+    const rig = buildWorker(roleOf('archer'));
     rig.root.position.y = 3.56;
     rig.root.rotation.y = Math.PI;
     g.add(rig.root);
@@ -1619,7 +1619,7 @@ export class Game {
     if (this.survivor || this.inWave) return;
     const spots = [V(-8.6, 11.6), V(8.6, 11.8), V(-8.5, 7.4), V(8.6, 7.3)];
     const pos = spots[this.rescues % spots.length].clone();
-    const rig = buildWorker(HELPER);
+    const rig = buildWorker(FOLK);
     this.tint(rig, this.rescues);
     rig.root.position.copy(pos);
     this.scene.add(rig.root);
@@ -1638,6 +1638,7 @@ export class Game {
 
   /** Each person a slightly different shade, so the builder model does not look like one man many times over. */
   private tint(rig: Rig, i: number) {
+    if (rig.person) return;
     const shades = [0xffffff, 0xe6ecff, 0xfff0dc, 0xe8ffe8, 0xffe6e6, 0xf0e6ff];
     rig.root.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -1655,7 +1656,7 @@ export class Game {
       return;
     }
     if (!rig) {
-      rig = buildWorker(HELPER);
+      rig = buildWorker(FOLK);
       this.tint(rig, this.villagers);
       this.scene.add(rig.root);
     }

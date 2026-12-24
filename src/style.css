@@ -372,6 +372,18 @@ body.playing #hud {
   transform: translate(-50%, 0);
   pointer-events: auto;
 }
+#story img {
+  float: left;
+  width: 92px;
+  height: 112px;
+  margin: 0 16px 8px 0;
+  border-radius: 8px;
+  object-fit: cover;
+  background: #2a3038;
+}
+#story img.hidden {
+  display: none;
+}
 #story small {
   font: 700 11px/1 var(--body);
   letter-spacing: 0.16em;
@@ -908,5 +920,27 @@ body.forest.playing #works {
   }
   #boss {
     top: calc(max(12px, env(safe-area-inset-top)) + 176px);
+  }
+}
+/* story cards on a phone: a smaller picture and text, so the game stays in view */
+@media (max-width: 640px) {
+  #story {
+    padding: 12px 14px;
+  }
+  #story img {
+    width: 62px;
+    height: 76px;
+    margin: 0 12px 4px 0;
+  }
+  #story h3 {
+    font-size: 20px;
+    margin: 4px 0 5px;
+  }
+  #story p {
+    font-size: 13.5px;
+    line-height: 1.38;
+  }
+  #story button {
+    margin-top: 8px;
   }
 }

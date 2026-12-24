@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { itemMesh } from '../game/items';
 import { surface } from '../game/surfaces';
-import type { Rig } from '../game/characters';
+import { buildWorker, roleOf, type Rig } from '../game/characters';
 import { mat, rbox, clamp, canvasTex, seeded, roundRect, mergeByMaterial } from '../game/util';
 
 export const V = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
@@ -490,6 +490,27 @@ export function buildTruck(T: TruckType) {
   return { g, bedG, bedL, bedX, wheels };
 }
 
+/** One of the cast at the wheel: hips and knees bent, hands forward. False when the people did not load. */
+function seatDriver(g: THREE.Group) {
+  const rig = buildWorker(roleOf('driver'));
+  if (!rig.person || !rig.bone) return false;
+  rig.mix?.stopAllAction();
+  rig.root.updateMatrixWorld(true);
+  const turn = (name: string, x: number, y: number) => {
+    const b = rig.bone!(name), w = b.getWorldQuaternion(new THREE.Quaternion()), up = b.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
+    b.quaternion.copy(up.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, 0, 'XYZ')).multiply(w)));
+    b.updateMatrixWorld(true);
+  };
+  for (const [s, k] of [['Left', 1], ['Right', -1]] as const) {
+    turn(`${s}UpLeg`, -1.45, 0);
+    turn(`${s}Leg`, 1.35, 0);
+    turn(`${s}Arm`, 0.6, -1.25 * k);
+  }
+  rig.root.position.set(0, 0.1, -0.42);
+  g.add(rig.root);
+  return true;
+}
+
 /** A yellow forklift facing +z, with a seated driver and a fork carriage that lifts. */
 export function buildForklift() {
   const g = new THREE.Group();
@@ -505,11 +526,13 @@ export function buildForklift() {
   const wheel = add(new THREE.TorusGeometry(0.14, 0.02, 6, 16), black, 0, 1.18, 0.12);
   wheel.rotation.x = -0.9;
   // a simple seated driver in a hard hat and a hi-vis vest
-  add(rbox(0.42, 0.5, 0.26, 0.08), mat(0xff7417, 0.7), 0, 1.25, -0.38);
-  add(new THREE.SphereGeometry(0.13, 12, 10), mat(0xd9a27a, 0.8), 0, 1.65, -0.36);
-  add(new THREE.SphereGeometry(0.15, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat(0xffcb2e, 0.5), 0, 1.7, -0.36);
+  const seated = seatDriver(g);
+  const doll = seated ? new THREE.Group() : g;
+  add(rbox(0.42, 0.5, 0.26, 0.08), mat(0xff7417, 0.7), 0, 1.25, -0.38, doll);
+  add(new THREE.SphereGeometry(0.13, 12, 10), mat(0xd9a27a, 0.8), 0, 1.65, -0.36, doll);
+  add(new THREE.SphereGeometry(0.15, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat(0xffcb2e, 0.5), 0, 1.7, -0.36, doll);
   for (const x of [-0.25, 0.25]) {
-    const arm = add(rbox(0.1, 0.42, 0.1, 0.03), mat(0x4d6a8a, 0.8), x, 1.25, -0.12);
+    const arm = add(rbox(0.1, 0.42, 0.1, 0.03), mat(0x4d6a8a, 0.8), x, 1.25, -0.12, doll);
     arm.rotation.x = -1.0;
   }
   // the mast and the fork carriage
@@ -690,6 +713,8 @@ export function logPileSlots() {
 
 /** Travellers look different from your crew: a wide hat and a pack on the back. */
 export function dressTraveller(rig: Rig) {
+  // the cast already look like themselves
+  if (rig.person) return;
   const felt = mat([0x4a3a2a, 0x2e3440, 0x5a4632, 0x3a4a3a][Math.floor(Math.random() * 4)], 0.95);
   const canvasMat = mat([0x8a7a5a, 0x6a5a48, 0x5a6a5a][Math.floor(Math.random() * 3)], 0.95);
   rig.root.updateMatrixWorld(true);

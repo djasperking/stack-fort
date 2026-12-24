@@ -230,6 +230,8 @@ export function buildIceHouse() {
   return { g, slots };
 }
 
+/** the village's windows: dark until its first supper */
+export const windowMat = new THREE.MeshStandardMaterial({ color: 0x3a4450, roughness: 0.4 });
 /** A cottage for the far bank. */
 export function buildCottage(wall: number, roof: number) {
   const g = new THREE.Group();
@@ -238,7 +240,7 @@ export function buildCottage(wall: number, roof: number) {
   part(r, mat(roof, 0.85), 0, 3.0, 0, g);
   part(rbox(0.4, 1.2, 0.4, 0.03), mat(0x8a4a3a, 0.9), 0.9, 3.2, -0.3, g);
   part(rbox(0.7, 1.3, 0.08, 0.02), mat(0x4a2e1a, 0.8), 0, 0.65, 1.42, g);
-  for (const x of [-1.1, 1.1]) part(rbox(0.6, 0.6, 0.08, 0.02), mat(0xffe2a0, 0.4, 0, 0xffc860, 0.5), x, 1.3, 1.42, g);
+  for (const x of [-1.1, 1.1]) part(rbox(0.6, 0.6, 0.08, 0.02), windowMat, x, 1.3, 1.42, g);
   mergeByMaterial(g);
   return g;
 }

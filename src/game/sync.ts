@@ -71,7 +71,7 @@ const newMarks = (uid: string): Marks => ({
 function progress(s: Save | null) {
   if (!s) return -1;
   const lv = s.lv && !Array.isArray(s.lv) ? Object.values(s.lv as Record<string, number>).reduce((a, b) => a + b, 0) : 0;
-  return ((s.done as unknown[] | undefined)?.length ?? 0) + lv + Number(s.tut ?? 0) + (s.king ? 5 : 0) + Number(s.wave ?? 0) / 1000;
+  return ((s.done as unknown[] | undefined)?.length ?? 0) + lv + Number(s.tut ?? 0) + (s.king ? 5 : 0) + Number(s.ch ?? 0) * 4 + Number(s.tale ?? 0) * 2 + Number(s.wave ?? 0) / 1000;
 }
 
 const slotOf = (g: GameId, m: Marks | null): Slot => {

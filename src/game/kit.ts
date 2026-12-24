@@ -28,8 +28,13 @@ export interface WorkerKit {
   fit: number;
 }
 
+/** One of the cast: a Rocketbox person on the worker's skeleton (tools/people.ts), sharing the worker's moves. */
+export interface Person extends WorkerKit {
+  clips: Map<string, THREE.AnimationClip>;
+}
+
 /** Filled in by loadKit(); empty when the models could not be loaded (the game then draws its own figures). */
-export const kit: { worker?: WorkerKit; walker?: Baked; walker2?: Baked; brute?: Baked; boss?: Baked; dog?: Baked } = {};
+export const kit: { people: Map<string, Person>; worker?: WorkerKit; walker?: Baked; walker2?: Baked; brute?: Baked; boss?: Baked; dog?: Baked } = { people: new Map() };
 
 /**
  * Photo-scanned props from Poly Haven (CC0; see tools/convert.ts ?ph): the cannon on its carriage,
@@ -37,6 +42,54 @@ export const kit: { worker?: WorkerKit; walker?: Baked; walker2?: Baked; brute?:
  * Each is missing when its file could not be loaded (the game then builds its own).
  */
 export const props: { cannon?: THREE.Group; fort?: Map<string, THREE.Object3D>; gate?: THREE.Group } = {};
+
+const PEOPLE = ['hero', 'jack', 'smith', 'hauler', 'driver', 'sawyer', 'maker', 'fisher', 'carrier', 'chef', 'tam', 'archer', 'wren', 'elin', 'folk1', 'folk2', 'folk3', 'folk4', 'folk5', 'folk6', 'folk7', 'folk8'];
+/** small things to stand about the place, by file name (o_*.glb), and birds (a_*.glb) */
+const THINGS = ['o_treasure_chest', 'o_wooden_crate_01', 'o_wine_barrel_01', 'o_lifebuoy', 'o_wooden_bucket_01', 'o_wicker_basket_01', 'o_street_lamp_01', 'o_dutch_ship_medium', 'o_boulder_01', 'o_tree_stump_01', 'o_wooden_picnic_table', 'o_ocean_buoy', 'a_duck', 'a_goose'];
+const things = new Map<string, THREE.Object3D>();
+/** A copy of a small thing, standing at a place; null when its file did not load. */
+export function thing(name: string, x = 0, y = 0, z = 0, turn = 0, size = 1) {
+  const src = things.get(name);
+  if (!src) return null;
+  const g = src.clone();
+  g.position.set(x, y, z);
+  g.rotation.y = turn;
+  g.scale.multiplyScalar(size);
+  return g;
+}
+
+/** The worker's moves for one person: their own hip height, and still fingers (closed for those who hold tools). */
+function movesFor(worker: GLTF, scene: THREE.Object3D, grips: boolean) {
+  const names = new Set<string>();
+  scene.traverse((o) => names.add(o.name));
+  const hipsOf = (o: THREE.Object3D) => {
+    let y = 0;
+    o.traverse((c) => {
+      if (!y && /Hips$/.test(c.name)) y = c.position.y;
+    });
+    return y;
+  };
+  const k = hipsOf(scene) / (hipsOf(worker.scene) || 1);
+  const finger = /Hand(Thumb|Index|Middle|Ring|Pinky)\d/;
+  const pose = clipNamed(worker, grips ? 'Chop' : 'Idle');
+  for (const t of pose?.tracks ?? []) {
+    const [n, p] = t.name.split('.');
+    if (finger.test(n) && p === 'quaternion') scene.getObjectByName(n)?.quaternion.fromArray(t.values);
+  }
+  const out = new Map<string, THREE.AnimationClip>();
+  for (const name of ['Idle', 'Walk', 'Run', 'Work', 'Chop', 'CarryIdle', 'CarryWalk', 'Dig']) {
+    const c = clipNamed(worker, name)?.clone();
+    if (!c) continue;
+    c.tracks = c.tracks.filter((t) => {
+      const [n, p] = t.name.split('.');
+      return names.has(n) && !finger.test(n) && (p === 'quaternion' || /Hips$/.test(n)) && p !== 'scale';
+    });
+    for (const t of c.tracks) if (t.name.endsWith('.position')) t.values = t.values.map((v) => v * k);
+    out.set(name, c);
+  }
+  return out;
+}
+
 
 
 const TEX_W = 1024;
@@ -239,6 +292,23 @@ export async function loadKit() {
       }
     }),
   );
+  const soft = async (n: string) => {
+    try {
+      return await get(n + '.glb');
+    } catch (e) {
+      console.warn(`${n} model not loaded`, e);
+      return null;
+    }
+  };
+  const castLoad = Promise.all(PEOPLE.map((p) => soft('p_' + p)));
+  const thingsLoad = Promise.all(
+    THINGS.map(async (n) => {
+      const g = await soft(n);
+      if (!g) return;
+      shade(g.scene);
+      things.set(n.slice(2), g.scene);
+    }),
+  );
   try {
     const [worker, cop, girl, war, para, dog] = await Promise.all(
       ['worker.glb', 'copzombie.glb', 'zombiegirl.glb', 'warzombie.glb', 'parasite.glb', 'dog.glb'].map(get),
@@ -260,9 +330,13 @@ export async function loadKit() {
     kit.dog = bake(dog, { idle: ['Idle', 10, true], walk: ['Walk', 14, true], run: ['Run', 10, true], attack: ['Headbutt', 10, true], death: ['Death', 12, false], climb: ['Jump_Start', 6, false], hit: ['Idle', 4, false] }, 0.72);
     const box = new THREE.Box3().setFromObject(worker.scene, true);
     kit.worker = { gltf: worker, fit: HUMAN_H / (box.max.y - box.min.y) };
+    (await castLoad).forEach((g, i) => {
+      if (g) kit.people.set(PEOPLE[i], { gltf: g, fit: 0.95, clips: movesFor(worker, g.scene, /hero|jack|smith|fisher|archer/.test(PEOPLE[i])) });
+    });
   } catch (e) {
     console.warn('3D models not loaded; using built-in figures', e);
-    for (const k of Object.keys(kit) as (keyof typeof kit)[]) delete kit[k];
+    kit.people.clear();
+    for (const k of ['worker', 'walker', 'walker2', 'brute', 'boss', 'dog'] as const) delete kit[k];
   }
-  await propsLoad;
+  await Promise.all([propsLoad, thingsLoad]);
 }

@@ -14,12 +14,17 @@ export interface Look {
   skin: number;
   hair: number;
   glove: number;
+  /** who plays this part (see kit.people); 'folk' is anybody from the town */
+  as?: string;
 }
-export const PLAYER: Look = { vest: 0xff7417, hat: 0xffcb2e, shirt: 0x4d6a8a, pants: 0x2f4472, skin: 0xe6b089, hair: 0x3b2a1e, glove: 0x8a6a3a };
-export const MINER: Look = { vest: 0x2f6fd6, hat: 0xf2c230, shirt: 0x5c5f66, pants: 0x34302b, skin: 0xc98d62, hair: 0x2a1e16, glove: 0x6b5a44 };
-export const ARCHER: Look = { vest: 0x3f6b2e, hat: 0x6b4a2a, shirt: 0x7a5a36, pants: 0x4a3a2a, skin: 0xe0a982, hair: 0x5a3a1e, glove: 0x5a3e24 };
-export const WOODCUTTER: Look = { vest: 0xb8322a, hat: 0x3a5a2a, shirt: 0x8a2a22, pants: 0x3a3a46, skin: 0xd9a27a, hair: 0x6a3a1e, glove: 0x5a3e24 };
-export const HELPER: Look = { vest: 0x2fb35a, hat: 0xf3f3f3, shirt: 0x6b4f3a, pants: 0x3a3f4a, skin: 0x9a6a48, hair: 0x1d1612, glove: 0x5a4a3a };
+export const PLAYER: Look = { vest: 0xff7417, hat: 0xffcb2e, shirt: 0x4d6a8a, pants: 0x2f4472, skin: 0xe6b089, hair: 0x3b2a1e, glove: 0x8a6a3a, as: 'hero' };
+export const MINER: Look = { vest: 0x2f6fd6, hat: 0xf2c230, shirt: 0x5c5f66, pants: 0x34302b, skin: 0xc98d62, hair: 0x2a1e16, glove: 0x6b5a44, as: 'smith' };
+export const ARCHER: Look = { vest: 0x3f6b2e, hat: 0x6b4a2a, shirt: 0x7a5a36, pants: 0x4a3a2a, skin: 0xe0a982, hair: 0x5a3a1e, glove: 0x5a3e24, as: 'archer' };
+export const WOODCUTTER: Look = { vest: 0xb8322a, hat: 0x3a5a2a, shirt: 0x8a2a22, pants: 0x3a3a46, skin: 0xd9a27a, hair: 0x6a3a1e, glove: 0x5a3e24, as: 'jack' };
+export const HELPER: Look = { vest: 0x2fb35a, hat: 0xf3f3f3, shirt: 0x6b4f3a, pants: 0x3a3f4a, skin: 0x9a6a48, hair: 0x1d1612, glove: 0x5a4a3a, as: 'hauler' };
+/** customers, villagers, survivors: ordinary people of the valley */
+export const FOLK: Look = { ...HELPER, as: 'folk' };
+export const roleOf = (as: string, base: Look = HELPER): Look => ({ ...base, as });
 
 export interface Rig {
   root: THREE.Group;
@@ -48,6 +53,8 @@ export interface Rig {
   carryMoves?: boolean;
   /** which work move to swing: 'work' (overhead) or 'chop' (side swing at a trunk) */
   workMove?: 'work' | 'chop';
+  /** set when a real person from the cast plays this rig */
+  person?: string;
   /** the real model's bones by name ending (e.g. 'LeftForeArm') */
   bone?: (...names: string[]) => THREE.Object3D;
 }
@@ -65,7 +72,9 @@ function attachTo(bone: THREE.Object3D) {
 
 /** The worker model, dressed in a job's colours. */
 function buildModelWorker(look: Look): Rig {
-  const k = kit.worker!;
+  const who = look.as === 'folk' ? `folk${1 + Math.floor(Math.random() * 8)}` : look.as;
+  const person = who ? kit.people.get(who) : undefined;
+  const k = person ?? kit.worker!;
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -80,7 +89,7 @@ function buildModelWorker(look: Look): Rig {
     if (!m.isMesh) return;
     m.castShadow = true;
     const src = m.material as THREE.MeshStandardMaterial;
-    const c = paint[src.name];
+    const c = person ? undefined : paint[src.name];
     if (c !== undefined) {
       m.material = src.clone();
       (m.material as THREE.MeshStandardMaterial).color.set(c);
@@ -108,7 +117,7 @@ function buildModelWorker(look: Look): Rig {
   const mix = new THREE.AnimationMixer(model);
   const acts: Record<string, THREE.AnimationAction> = {};
   for (const [key, name] of [['idle', 'Idle'], ['walk', 'Walk'], ['run', 'Run'], ['work', 'Work'], ['chop', 'Chop'], ['cidle', 'CarryIdle'], ['cwalk', 'CarryWalk']] as const) {
-    const c = clipNamed(k.gltf, name);
+    const c = person ? person.clips.get(name) : clipNamed(k.gltf, name);
     if (c) acts[key] = mix.clipAction(c);
   }
   acts.idle?.play();
@@ -120,7 +129,7 @@ function buildModelWorker(look: Look): Rig {
     root, body, head, carry,
     legL: dummy(), legR: dummy(), kneeL: dummy(), kneeR: dummy(),
     armL: dummy(), armR: dummy(), elbowL: dummy(), elbowR: hand,
-    mix, acts, cur: 'idle', work: 0, handY: 0, headTop: top, bone,
+    mix, acts, cur: 'idle', work: 0, handY: 0, headTop: top, bone, person: person ? who : undefined,
   };
 }
 

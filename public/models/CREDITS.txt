@@ -14,3 +14,34 @@ cannon.glb  "Cannon 01" by Poly Haven (https://polyhaven.com/a/cannon_01), CC0.
 fort.glb    "Modular Fort 01" by Poly Haven (https://polyhaven.com/a/modular_fort_01), CC0.
 gate.glb    "Large Castle Door" by Poly Haven (https://polyhaven.com/a/large_castle_door), CC0.
             All three converted by tools/convert.ts (?ph): rig dropped, pictures shrunk.
+
+p_*.glb     The cast: Microsoft Rocketbox avatars (https://github.com/microsoft/Microsoft-Rocketbox),
+            Copyright (c) 2020 Microsoft, MIT License (text below). Rebuilt by tools/people.ts on the Mixamo
+            worker's skeleton so they share its motion-captured moves. The list of who is who is CAST in that file.
+a_*.glb     Duck and goose: Microsoft Rocketbox, same licence.
+o_*.glb     Props by Poly Haven (https://polyhaven.com), CC0: treasure_chest, wooden_crate_01, wine_barrel_01,
+            lifebuoy, wooden_bucket_01, wicker_basket_01, street_lamp_01, dutch_ship_medium, boulder_01,
+            tree_stump_01, wooden_picnic_table, ocean_buoy.
+../fx/face_*.webp  Portraits of the cast, made by tools/faces.ts.
+
+MIT License
+
+Copyright (c) 2020 Microsoft
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

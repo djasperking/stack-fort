@@ -1,3 +1,4 @@
+import { SPEAKER, type Who } from './story';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 /** On-screen panels: coins, current goal, fence health, banners, off-screen goal arrow. */
@@ -38,6 +39,7 @@ export class Hud {
   private bannerT = 0;
   private story = $('story');
   private storyT = 0;
+  private waiting: [string, string, string, Who?][] = [];
 
   setCoins(n: number) {
     const v = Math.floor(n);
@@ -131,7 +133,18 @@ export class Hud {
   }
 
   /** A story card at the bottom of the screen; it goes after a while or when tapped. */
-  showStory(tag: string, title: string, text: string) {
+  showStory(tag: string, title: string, text: string, who?: Who) {
+    // one at a time: the next waits until this one has been read
+    if (this.storyT > 0) {
+      this.waiting.push([tag, title, text, who]);
+      return;
+    }
+    const face = this.story.querySelector('img')!;
+    face.classList.toggle('hidden', !who);
+    if (who) {
+      face.src = `${import.meta.env.BASE_URL}fx/face_${who}.webp`;
+      tag = `${SPEAKER[who]} · ${tag}`;
+    }
     this.story.querySelector('small')!.textContent = tag;
     this.story.querySelector('h3')!.textContent = title;
     this.story.querySelector('p')!.textContent = text;
@@ -142,6 +155,8 @@ export class Hud {
   hideStory() {
     this.story.classList.remove('on');
     this.storyT = 0;
+    const next = this.waiting.shift();
+    if (next) setTimeout(() => this.showStory(...next), 700);
   }
 
   showBanner(title: string, sub = '', secs = 2.6) {

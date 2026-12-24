@@ -147,6 +147,19 @@ export class Sfx {
     this.tone(420, 0.13, 'sine', 0.12, 140);
     this.noise(0.16, 0.12, 1500);
   }
+  /** the village bell */
+  bell() {
+    if (!this.gate('bell', 0.5)) return;
+    for (let i = 0; i < 3; i++) {
+      this.tone(587, 0.9, 'sine', 0.08, undefined, i * 0.55);
+      this.tone(1480, 0.5, 'sine', 0.025, undefined, i * 0.55);
+    }
+  }
+  /** a run of rising notes: something rare */
+  sparkle() {
+    if (!this.gate('sparkle', 0.4)) return;
+    [880, 1175, 1480, 1976].forEach((f, i) => this.tone(f, 0.14, 'triangle', 0.06, undefined, i * 0.06));
+  }
   horn() {
     if (!this.gate('horn', 1)) return;
     this.tone(330, 0.32, 'square', 0.04);
