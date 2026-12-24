@@ -165,6 +165,9 @@ export function buildShelter() {
 
 /* ------------------------------------------------------------------ the works */
 
+/** what an order pays when you accept it yourself */
+const BONUS = (pay: number) => Math.round((pay * 1.2) / 5) * 5;
+
 export class Works {
   open = false;
   goods = new Map<Good, number>();
@@ -330,6 +333,17 @@ export class Works {
     for (const o of this.orders) if (o.state !== 'out') for (const l of o.lines) if (l.k === k) n += this.left(o, k);
     return this.isGood(k) ? 0 : n;
   }
+  /** the packed goods with most to spare, once the lorries' share and a small reserve are set aside */
+  surplus(leaving: (k: FishKind) => number): { k: Good; n: number } | null {
+    let best: { k: Good; n: number } | null = null;
+    const keep = Math.floor((this.cap / Math.max(1, this.plants.length)) * 0.25);
+    for (const [k, have] of this.goods) {
+      let n = have - keep - leaving(k);
+      for (const o of this.orders) if (o.state !== 'out') n -= Math.max(0, this.left(o, k));
+      if (n > (best?.n ?? 0)) best = { k, n };
+    }
+    return best;
+  }
   /** each works has its own share of the shelves, so one cannot crowd out the others */
   private roomFor(P: Plant) {
     const k = P.T.makes, coming = this.out!.items.filter((e) => e.k === k).length + P.out.count + P.hands.filter((h) => h.busy).length;
@@ -412,18 +426,21 @@ export class Works {
     return a / b;
   }
 
-  accept(id: number) {
+  /** a lorry sent for by you or the office pays more than one that simply turns up */
+  accept(id: number, own = true) {
     const i = this.offers.findIndex((o) => o.id === id);
     const lane = Array.from({ length: this.lanes }, (_, k) => k).find((k) => !this.orders.some((o) => o.lane === k && !(o.state === 'out' && o.pos.x < 34)));
     if (i < 0 || lane === undefined) return;
     const O = this.offers.splice(i, 1)[0], T = LORRIES[O.tier];
+    if (own) O.pay = BONUS(O.pay);
     const b = buildTruck({ ...T, body: BUYERS.find(([n]) => n === O.who)![1], sign: O.who });
     b.g.rotation.y = Math.PI;
     this.r.scene.add(b.g);
     this.orders.push({ ...O, left: O.secs, order: true, lane, g: b.g, wheels: b.wheels, pos: V(104, LANE(lane).z), len: T.len, state: 'in', got: new Map(), resv: new Map(), won: false, tag: new Tag(this.r.scene, 2.5) });
     this.key = '';
     this.r.sfx.pay();
-    if (!this.office && innerWidth > 700) this.show(true);
+    if (own && !this.office && innerWidth > 700) this.show(true);
+    if (!own) this.r.banner('LORRY ON ITS WAY', `${O.who.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())} is coming for ${O.lines.map((l) => `${l.n} ${FISH[l.k].name.toLowerCase()}`).join(', ')}`);
   }
 
   /** the player's hands: load what a lorry still needs, or feed a works */
@@ -611,6 +628,11 @@ export class Works {
       const best = this.offers.reduce<Offer | null>((a, o) => (this.ready(o) > (a ? this.ready(a) : 0.34) ? o : a), null);
       if (best) this.accept(best.id);
     }
+    if (!this.office && this.r.lvl('carrier') > 0) {
+      // left alone for a while, a lorry comes anyway, if most of its load is on the shelves
+      const o = this.offers.find((q) => q.left < 64 && this.ready(q) >= 0.6);
+      if (o) this.accept(o.id, false);
+    }
     for (const o of [...this.orders]) {
       const tx = o.state === 'out' ? -76 : LANE(o.lane).x - o.len / 2, d = o.pos.x - tx;
       const s = o.state === 'load' ? 0 : Math.min(Math.max(0, d), (o.state === 'in' ? Math.min(11, d * 1.2 + 0.4) : 8) * dt);
@@ -670,7 +692,7 @@ export class Works {
     const btn = this.office ? `ORDERS <b>${live.length}</b>` : `ORDERS <b>${this.offers.length}</b>`;
     const list = !this.shown ? '' : [
       ...live.map((o) => `<div class="ord live"><h4>${o.who}<i>${time(Math.max(0, o.left))}</i></h4><ul>${o.lines.map((l) => name(l, `${o.got.get(l.k) ?? 0}/${l.n}`)).join('')}</ul><p>${o.state === 'in' ? 'Lorry on its way' : 'Loading in the yard'} · ${o.pay} coins</p></div>`),
-      ...this.offers.map((o) => `<div class="ord"><h4>${o.who}</h4><ul>${o.lines.map((l) => name(l, `${l.n}${this.have(l.k) >= l.n ? '' : ` <em>have ${this.have(l.k)}</em>`}`)).join('')}</ul>${this.office ? '<p>The sales office is handling this</p>' : `<button type="button" data-id="${o.id}"${free ? '' : ' disabled'}>${free ? `Accept for ${o.pay} coins` : 'Lorry yard is full'}</button>`}</div>`),
+      ...this.offers.map((o) => `<div class="ord"><h4>${o.who}</h4><ul>${o.lines.map((l) => name(l, `${l.n}${this.have(l.k) >= l.n ? '' : ` <em>have ${this.have(l.k)}</em>`}`)).join('')}</ul>${this.office ? '<p>The sales office is handling this</p>' : `<button type="button" data-id="${o.id}"${free ? '' : ' disabled'}>${free ? `Accept now for ${BONUS(o.pay)} coins` : 'Lorry yard is full'}</button>`}</div>`),
     ].join('') || '<p class="none">No orders yet. The next one will ring the bell.</p>';
     const key = btn + list;
     if (key === this.key) return;

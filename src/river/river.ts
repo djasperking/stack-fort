@@ -599,7 +599,7 @@ export class River {
       I('ice', 'ICE HOUSE', 1, 950, 1, V(ICE.x, 6), 'Keeps spare fish cold, and brings vans that buy by the load', () => has('belt') && has('table', 2), (_, i) => this.buildIce(i)),
       I('cold', 'MORE COLD ROOM', 4, 550, 2.4, slot(3, 2), 'Room for 80 more fish in the ice house', () => has('ice'), () => (this.storeCap += 80)),
       I('bay', 'VAN BAY', 2, 850, 3.5, slot(4, 2), 'Another bay: more vans, and bigger ones', () => has('ice'), (n) => this.addBay(n + 1)),
-      I('depot', 'WAREHOUSE', 1, 3000, 1, V(DEPOT.x, 6), 'Storage for packed goods. Shops and inns start sending orders for lorries', () => has('ice') && has('boat'), (_, i) => this.works.buildDepot(i)),
+      I('depot', 'WAREHOUSE', 1, 3000, 1, V(DEPOT.x, 6), 'Storage for packed goods. Goods are sold at the market, to the vans, and to lorries that come for big orders', () => has('ice') && has('boat'), (_, i) => this.works.buildDepot(i)),
       I('cannery', 'CANNERY', 1, 4000, 1, V(WX[0], 6), 'What roach are for: two of them make a tray of tins', () => has('depot'), (_, i) => this.works.buildPlant(0, i)),
       I('fillets', 'FILLET HOUSE', 1, 7500, 1, V(WX[1], 6), 'What pike are for: boned, boxed and put on ice', () => has('cannery'), (_, i) => this.works.buildPlant(1, i)),
       I('caviar', 'CAVIAR ROOM', 1, 15000, 1, V(WX[2], 6), 'What sturgeon are for: the most precious thing in the river', () => has('fillets'), (_, i) => this.works.buildPlant(2, i)),
@@ -607,7 +607,7 @@ export class River {
       I('room', 'BIGGER WAREHOUSE', 4, 2000, 1.9, V(48.4, 10.9), 'Room for 40 more boxes', () => has('cannery'), () => (this.works.cap += 40)),
       I('lorry', 'BIGGER LORRIES', 2, 4500, 2.4, V(60.4, 10.3), 'Bigger orders, worth far more', () => has('cannery'), () => this.works.tier++),
       I('lane', 'SECOND LORRY LANE', 1, 6000, 1, V(67.9, 10.3), 'Load two lorries at once', () => has('fillets'), () => this.works.addLane(1)),
-      I('office', 'SALES OFFICE', 1, 12000, 1, V(76.4, 6), 'Accepts the orders you can fill, all by itself', () => has('lorry') && has('lane'), (_, i) => this.buildOffice(i)),
+      I('office', 'SALES OFFICE', 1, 12000, 1, V(76.4, 6), 'Accepts the orders you can fill at once, for a better price', () => has('lorry') && has('lane'), (_, i) => this.buildOffice(i)),
     ];
   }
 
@@ -2013,8 +2013,16 @@ export class River {
       this.works.book(j.o, j.k, j.n);
       return take(j.from, j.o, j.n, j.k);
     };
+    // packed goods the lorries have not asked for: the vans and the market sell them too
+    const spare = this.works.surplus((k) => this.carriers.reduce((a, c) => a + (c.src === 'goods' && c.k === k ? c.n : 0), 0));
+    const packs = spare && spare.n >= 3 ? spare : null;
     const van = () => {
       const v = this.vans.find((q) => q.state === 'load' && q.want - q.got - q.reserved > 0), have = this.spare();
+      if (v && packs && (packs.n > have || Math.random() < 0.5)) {
+        const n = Math.min(8, packs.n, v.want - v.got - v.reserved);
+        v.reserved += n;
+        return take('goods', v, n, packs.k);
+      }
       if (!v || !have) return false;
       const n = Math.min(8, have, v.want - v.got - v.reserved);
       v.reserved += n;
@@ -2025,6 +2033,7 @@ export class River {
     const table = () => {
       const due = (t: Table) => t.stock.count + this.carriers.reduce((a, c) => a + (c.dst === t ? c.n + c.carry.count : 0), 0);
       const t = this.tables.reduce((a, b) => (due(b) < due(a) ? b : a)), low = due(t);
+      if (packs && low < 9 && (packs.n > 16 || Math.random() < 0.5)) return take('goods', t, Math.min(8, packs.n), packs.k);
       if (crate && waiting >= (this.main ? 3 : 1) && low < (this.main ? 9 : 14)) return take(crate, t, Math.min(8, waiting));
       // the ice house helps out only when it can spare it
       if (this.main && low < 4 && this.spare() > 24) return take('store', t, 8);
