@@ -117,6 +117,8 @@ interface Customer {
   want: number;
   /** a particular fish, or null for any */
   only: FishKind | null;
+  /** will ask for one kind on reaching the table, if there is a choice */
+  fussy: boolean;
   got: number;
   worth: number;
   carry: Stack;
@@ -1876,12 +1878,9 @@ export class River {
         rig.carryMoves = true;
         dressTraveller(rig);
         this.scene.add(rig.root);
-        // some want one kind of fish: one that is on some table already, so it can be had
-        const kinds = [...new Set(this.tables.flatMap((t) => t.stock.items.map((e) => e.k as FishKind)))];
-        const only = this.tut >= 4 && kinds.length > 1 && Math.random() < 0.3 ? pick(kinds) : null;
         const max = this.tut < 4 ? 170 : rand(65, 100);
         this.customers.push({
-          table: tb, queued: false, rig, pos: V(ROAD_X - 6, WALK_Z), yaw: -Math.PI / 2, st: { walk: 0, amt: 0 }, only, want: only ? 1 + Math.floor(Math.random() * 2) : 2 + Math.floor(Math.random() * 4),
+          table: tb, queued: false, rig, pos: V(ROAD_X - 6, WALK_Z), yaw: -Math.PI / 2, st: { walk: 0, amt: 0 }, only: null, fussy: this.tut >= 4 && Math.random() < 0.3, want: 2 + Math.floor(Math.random() * 4),
           got: 0, worth: 0, leaving: false, t: 0, carry: new Stack(rig.carry, 6, (i, o) => o.set(0, 0.1 + i * 0.14, 0)), patience: max, max, tag: new Tag(this.scene, 1.35), angry: false,
         });
       }
@@ -1901,6 +1900,16 @@ export class River {
         if (q === 0 && near(c.pos, spot, 0.4)) {
           c.yaw = dampAngle(c.yaw, Math.PI, 8, dt);
           c.t += dt;
+          const here = t.stock.items.filter((e) => !e.fly).map((e) => e.k as FishKind);
+          if (c.fussy && here.length) {
+            // choosing at the table, from what lies on it: nobody holds up the line for a fish that is not there
+            c.fussy = false;
+            if (new Set(here).size > 1) {
+              const k = (c.only = pick([...new Set(here)]));
+              c.want = Math.min(1 + Math.floor(Math.random() * 2), here.filter((x) => x === k).length);
+            }
+          }
+          if (c.only && c.got < c.want && !here.includes(c.only)) c.only = null; // it went elsewhere: any fish will do
           if (c.t > 0.16 && c.got < c.want) {
             c.t = 0;
             const i = t.stock.items.findIndex((e) => !e.fly && (!c.only || e.k === c.only));
