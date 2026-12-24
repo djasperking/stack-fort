@@ -16,7 +16,8 @@ import { thing } from '../game/kit';
 import { V, Tag, Belt, buildTruck, signBoard, wood, type TruckType } from '../forest/models';
 import { FISH } from './models';
 import type { River } from './river';
-import type { Ride } from './roads';
+import type { Ride } from '../game/roads';
+import { wayIn, wayOut } from './roads';
 
 export const DEPOT = V(47, 4.2);
 export const DEPOT_PAD = V(48, 8);
@@ -437,7 +438,7 @@ export class Works {
     if (own) O.pay = BONUS(O.pay);
     const b = buildTruck({ ...T, body: BUYERS.find(([n]) => n === O.who)![1], sign: O.who });
     this.r.scene.add(b.g);
-    const ride = this.r.traffic.add(b.g, b.wheels, T.len, this.r.traffic.wayIn(LANE(lane).x - T.len / 2, LANE(lane).z));
+    const ride = this.r.traffic.add(b.g, b.wheels, T.len, wayIn(LANE(lane).x - T.len / 2, LANE(lane).z));
     this.orders.push({ ...O, ride, left: O.secs, order: true, lane, g: b.g, wheels: b.wheels, pos: ride.pos, len: T.len, state: 'in', got: new Map(), resv: new Map(), won: false, tag: new Tag(this.r.scene, 2.5) });
     this.key = '';
     this.r.sfx.pay();
@@ -660,8 +661,7 @@ export class Works {
 
   private send(o: Order, got: number, total: number) {
     o.state = 'out';
-    o.ride.route = this.r.traffic.wayOut(o.pos);
-    o.ride.s = 0;
+    this.r.traffic.turn(o.ride, wayOut(o.pos));
     o.won = got >= total;
     const at = o.pos.clone();
     if (o.won) {

@@ -16,7 +16,8 @@ import { Batcher } from '../game/batch';
 import { purse } from '../game/purse';
 import { mat, rbox, clamp, damp, lerp, dampAngle, rand, pick, seeded } from '../game/util';
 import { V, Tag, Belt, buildTruck, pineParts, firTint, dressTraveller, signBoard, type TruckType } from '../forest/models';
-import { buildRoads, Traffic, walkIn, walkOut, atKerb, type Ride } from './roads';
+import { buildRoads, walkIn, walkOut, atKerb, wayIn, wayOut, wayPast, CROSSING } from './roads';
+import { Traffic, type Ride } from '../game/roads';
 import { Works, DEPOT, DEPOT_PAD, PLANTS, WX, buildShelter, type Good, type Order } from './works';
 import {
   FISH, swimmer, tintedSkin, buildJetty, buildCrateBox, buildFishTable, buildBoat, buildPunt, buildTrawler, buildSmokehouse, buildIceHouse, buildHook, buildRod,
@@ -374,7 +375,7 @@ export class River {
     this.water = waterMaterial(fort.renderer);
     this.buildLand();
     this.village = new Village(s, this.vfx, () => fort.sfx.boom());
-    this.traffic = new Traffic(s, VANS);
+    this.traffic = new Traffic(s, VANS, wayPast);
     this.works = new Works(this);
     const stop = buildShelter();
     stop.position.set(3, 0, 28.3);
@@ -2168,7 +2169,9 @@ export class River {
     const shortest = () => {
       let tb = this.tables[0], best = 1e9;
       for (const t of this.tables) {
-        const score = (waiting.get(t) ?? 0) - Math.min(t.stock.count, 8) / 4;
+        const n = waiting.get(t) ?? 0;
+        // a full line only when every line is full
+        const score = n - Math.min(t.stock.count, 8) / 4 + (n >= this.queueMax ? 100 : 0);
         if (score < best) {
           best = score;
           tb = t;
@@ -2181,7 +2184,7 @@ export class River {
       this.spawnT = (rand(1.6, 2.8) * lerp(2, 0.55, this.sat) * [1, 0.85, 0.7][this.queueMax - 3]) / (1 + 0.55 * (this.tables.length - 1)) / (1 + (this.ch > 0 ? 0.12 : 0) + (this.ch > 3 ? 0.18 : 0));
       // it is a fair walk from the road, so as many set out as there will be room for
       const free = this.tables.reduce((a, t) => a + Math.max(0, this.queueMax - (waiting.get(t) ?? 0)), 0);
-      if (coming < free + Math.ceil(this.tables.length * 1.2) && this.customers.length < 90) {
+      if (free && coming < free + Math.floor(this.tables.length * 0.6) && this.customers.length < 90) {
         const path = walkIn(this.tut < 4 || this.openT < 14);
         const rig = buildWorker({ ...FOLK, vest: pick([0x8a5a3a, 0x4a6a8a, 0x6a7a4a, 0x9a4a4a, 0x7a5a8a]), shirt: pick([0xd8cbb0, 0x9fb0b8, 0xc09a6a]), skin: pick([0xe6b089, 0xc98d62, 0x9a6a48]) });
         rig.carryMoves = true;
@@ -2194,7 +2197,7 @@ export class River {
         });
       }
     }
-    const qi = new Map<Table, number>(), road = this.traffic.clear();
+    const qi = new Map<Table, number>(), road = this.traffic.clear(CROSSING.x, CROSSING.z);
     this.traffic.walkers.length = 0;
     this.traffic.walkers.push(this.pos);
     for (const c of [...this.customers]) {
@@ -2294,7 +2297,7 @@ export class River {
       const b = buildTruck(T);
       const max = T.pat * lerp(0.85, 1.15, this.sat);
       this.scene.add(b.g);
-      const ride = this.traffic.add(b.g, b.wheels, T.len, this.traffic.wayIn(BAY(bay).x + 2.7 - T.len / 2, BAY(bay).z));
+      const ride = this.traffic.add(b.g, b.wheels, T.len, wayIn(BAY(bay).x + 2.7 - T.len / 2, BAY(bay).z));
       this.vans.push({ g: b.g, ride, type: T, pos: ride.pos, bay, want: T.want, got: 0, worth: 0, reserved: 0, patience: max, max, state: 'in', tag: new Tag(this.scene, 2.2), wheels: b.wheels });
     });
     for (const v of [...this.vans]) {
@@ -2309,8 +2312,7 @@ export class River {
         const full = v.got >= v.want;
         if (full || v.patience <= 0) {
           v.state = 'out';
-          v.ride.route = this.traffic.wayOut(v.pos);
-          v.ride.s = 0;
+          this.traffic.turn(v.ride, wayOut(v.pos));
           this.bayT[v.bay] = rand(5, 11) * lerp(1.6, 0.6, this.sat);
           if (v.got) this.payCoins(Math.round(v.worth * this.price * (full ? 1.25 : 0.9)), v.pos.clone());
           this.stats.sold += v.got;

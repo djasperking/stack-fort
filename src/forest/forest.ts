@@ -22,6 +22,8 @@ import { groundPlane } from '../game/world';
 import { Vfx } from '../game/vfx';
 import { mat, rbox, clamp, damp, lerp, dampAngle, rand, canvasTex, seeded } from '../game/util';
 import { Batcher } from '../game/batch';
+import { Traffic, type Ride } from '../game/roads';
+import { buildRoads, buildDockYard, wayToDock, wayToBay, wayFromDock, wayFromBay, busIn, busOut, wayPast, walkIn, walkOut, atKerb, inStreet, CROSSING, type Leg } from './roads';
 import { purse } from '../game/purse';
 import {
   V, Tag, Belt, TRUCKS, buildTruck, buildForklift, buildBus, buildSawBench, cutPieces, buildWarehouse, buildFactory, bundleMesh,
@@ -64,13 +66,12 @@ const STALL_POS = (i: number) => V(4.6 + 2.9 * i, 5.6);
 const BELT_Z = 4.0;
 const END_POS = V(48.8, BELT_Z);
 /** the path customers walk along, in front of the queues */
-const WALK_Z = 10.0;
-const ARRIVE_X = 52, LEAVE_X = 54;
+const WALK_Z = 9.6;
 const SPARE = V(-7.9, 3.4);
 const STORE_OUT = V(31, 17.0);
-const BUS_STOP = V(38, 13.4);
+const BUS_X = 42;
 /** the roadside loading bay's lane */
-const LANE_Z = 11.6;
+const LANE_Z = 12;
 /** up to 20 lumberjacks and 30 log haulers, plus the sawyers and the factory crew */
 const MAX_WORKERS = 80;
 
@@ -161,6 +162,8 @@ interface Stall {
 
 interface Customer {
   stall: Stall;
+  /** the way still to walk: in to the market, or home and out of sight */
+  path: THREE.Vector3[];
   /** reached the queue: patience only runs out once they are standing in it */
   queued: boolean;
   patience: number;
@@ -227,9 +230,10 @@ interface Truck {
   bed: Stack;
   dock: Dock;
   state: 'in' | 'load' | 'out';
-  path: { p: THREE.Vector3; rev: boolean }[];
+  /** the stretches still to drive after this one */
+  legs: Leg[];
+  ride: Ride;
   pos: THREE.Vector3;
-  head: number;
   patience: number;
   max: number;
   tag: Tag;
@@ -263,11 +267,8 @@ interface Lift {
 }
 
 interface Bus {
-  g: THREE.Group;
+  ride: Ride;
   pos: THREE.Vector3;
-  head: number;
-  wheels: THREE.Object3D[];
-  path: THREE.Vector3[];
   state: 'in' | 'drop' | 'out';
   riders: Worker[];
   t: number;
@@ -397,6 +398,9 @@ export class Forest {
   private stalls: Stall[] = [];
   private customers: Customer[] = [];
   private spawnT = 2;
+  private traffic: Traffic;
+  /** how long the camp has been open today */
+  private openT = 0;
   private queueMax = 8;
   private price = 3;
   private warnT = -99;
@@ -451,7 +455,7 @@ export class Forest {
   private taleT = 6;
   private stats = { logs: 0, sawn: 0, stocked: 0, sold: 0 };
   private marker = buildGoalArrow();
-  private bounds = { x0: -50, x1: 61, z0: -48, z1: 14.6 };
+  private bounds = { x0: -50, x1: 77, z0: -48, z1: 47 };
   private moodEl = document.getElementById('mood');
   private moodFill = document.getElementById('mood-fill');
   private moodN = document.getElementById('mood-n');
@@ -479,6 +483,7 @@ export class Forest {
     fort.renderer.localClippingEnabled = true;
 
     this.buildGround();
+    this.traffic = new Traffic(s, TRUCKS.filter((T) => T.cargo !== 'log'), wayPast);
     const { trunks, leaves } = this.buildTrees();
     this.trunks = trunks;
     this.leaves = leaves;
@@ -487,7 +492,7 @@ export class Forest {
     for (const [name, x, z, turn, size] of [
       ['wooden_picnic_table', -14.5, 13.5, 0.4, 1], ['wine_barrel_01', -13.4, 9.6, 1, 1], ['wine_barrel_01', -14.2, 9.1, 2, 1], ['wooden_crate_01', -13.6, 7.9, 0.3, 1.3],
       ['tree_stump_01', -13.2, 3.4, 0, 0.8], ['tree_stump_01', 14.6, -8, 2, 0.8], ['tree_stump_01', -13.6, -9, 4, 0.8], ['tree_stump_01', 14.2, -17, 1, 0.8], ['tree_stump_01', -13.4, -18, 3, 0.8],
-      ['boulder_01', -15.5, 5.5, 1, 1.2], ['boulder_01', 14.7, -12.6, 3, 0.8], ['street_lamp_01', -12.6, 11, 0, 1], ['street_lamp_01', 12.5, 15.6, 0, 1], ['street_lamp_01', 30, 15.6, 0, 1],
+      ['boulder_01', -15.5, 5.5, 1, 1.2], ['boulder_01', 14.7, -12.6, 3, 0.8], ['street_lamp_01', -12.6, 11, 0, 1], ['street_lamp_01', 13.6, 16.6, 0, 1], ['street_lamp_01', 27.5, 16.6, 0, 1],
     ] as const) {
       const g = thing(name, x, 0, z, turn, size);
       if (g) s.add(g);
@@ -578,10 +583,10 @@ export class Forest {
     groundPlane(s, 'dirt', 58, 8.6, 37, 10.6, 0.012, 0xd8c8a8);
     // the row of stalls
     groundPlane(s, 'dirt', 52, 4.4, 24, 4.8, 0.011, 0xd8c8a8);
-    groundPlane(s, 'dirt', 14, 28, 51, 28, 0.013, 0xd8c8a8);
     groundPlane(s, 'sand', 10, 4.5, -1, 3, 0.015, 0xe8d2a0);
     // the timber works yard
     groundPlane(s, 'gravel', 58, 31, 13, 31, 0.009, 0xc8c4b8);
+    buildRoads(s);
   }
 
   private buildTrees() {
@@ -612,8 +617,8 @@ export class Forest {
     const spots: [number, number, number][] = [];
     for (let i = 0; i < 9000 && spots.length < 620; i++) {
       const x = -92 + r() * 196, z = -76 + r() * 146;
-      const inside = x > -53 && x < 62 && z > -50 && z < 50;
-      const road = z > 5.5 && z < 15 && x > 8;
+      const inside = x > -53 && x < 63.5 && z > -50 && z < 50;
+      const road = x > 62 && x < 78.5;
       if (inside || road) continue;
       if (spots.some(([a, b]) => Math.abs(a - x) < 2.6 && Math.hypot(a - x, b - z) < 2.6)) continue;
       spots.push([x, z, 0.9 + r() * 0.6]);
@@ -1011,7 +1016,7 @@ export class Forest {
   /** The timber works: a log drop with a conveyor to a row of sawmills, a plank belt into a warehouse, and its first dock. */
   private buildYard(instant: boolean) {
     this.yard = true;
-    this.bounds.z1 = 47;
+    buildDockYard(this.scene, this.docks.filter((d) => !d.road).map((d) => d.z));
     this.yardFence.visible = false;
     this.dropPad.visible = true;
     this.storePad.visible = true;
@@ -1166,6 +1171,7 @@ export class Forest {
     this.updateTrucks(dt);
     this.updateLifts(dt);
     this.updateBus(dt);
+    this.traffic.update(dt);
     this.updateWorkers(dt);
     this.updateFlyers(dt);
     this.updateFloats(dt);
@@ -1223,6 +1229,11 @@ export class Forest {
     const b = this.bounds;
     p.x = clamp(p.x, b.x0, b.x1);
     p.z = clamp(p.z, b.z0, b.z1);
+    // the timber works land is fenced off until it is bought
+    if (!this.yard && p.z > 15.7 && p.x < 43.2) {
+      if (43.2 - p.x < p.z - 15.7) p.x = 43.2;
+      else p.z = 15.7;
+    }
     GROVES.forEach((g, gi) => {
       if (this.open[gi]) return;
       const x0 = g.x0 - 0.9, x1 = g.x1 + 0.9, z0 = g.z0 - 0.9, z1 = g.z1 + 0.9;
@@ -1701,31 +1712,43 @@ export class Forest {
   private updateStall(dt: number) {
     const depth = this.queueMax / 4;
     const waiting = new Map<Stall, number>();
-    for (const c of this.customers) if (!c.leaving) waiting.set(c.stall, (waiting.get(c.stall) ?? 0) + 1);
-    this.spawnT -= dt;
-    if (this.spawnT <= 0) {
-      // a happy camp draws a big crowd, and every stall draws its own
-      this.spawnT = (rand(2.4, 4.2) * lerp(2.0, 0.5, this.sat) * (this.queueMax > 12 ? 0.7 : this.queueMax > 8 ? 0.85 : 1)) / (1 + 0.5 * (this.stalls.length - 1));
-      // a stall with room in its queue: the shortest queue, and planks on the counter, win
-      let st: Stall | null = null, best = 1e9;
+    let coming = 0;
+    for (const c of this.customers) {
+      if (c.leaving) continue;
+      if (c.path.length) coming++;
+      else waiting.set(c.stall, (waiting.get(c.stall) ?? 0) + 1);
+    }
+    this.openT += dt;
+    /** the shortest queue, and planks on the counter, win */
+    const shortest = () => {
+      let st = this.stalls[0], best = 1e9;
       for (const s of this.stalls) {
         const n = waiting.get(s) ?? 0;
-        const score = n - Math.min(s.stock.count, 10) / 5;
-        if (n < depth && score < best) {
+        // a full queue only when every queue is full
+        const score = n - Math.min(s.stock.count, 10) / 5 + (n >= depth ? 100 : 0);
+        if (score < best) {
           best = score;
           st = s;
         }
       }
-      if (st) {
+      return st;
+    };
+    this.spawnT -= dt;
+    if (this.spawnT <= 0) {
+      // a happy camp draws a big crowd, and every stall draws its own
+      this.spawnT = (rand(2.4, 4.2) * lerp(2.0, 0.5, this.sat) * (this.queueMax > 12 ? 0.7 : this.queueMax > 8 ? 0.85 : 1)) / (1 + 0.5 * (this.stalls.length - 1));
+      // it is a fair walk from the highway, so as many set out as there will be room for
+      const free = this.stalls.reduce((a, s) => a + Math.max(0, depth - (waiting.get(s) ?? 0)), 0);
+      if (free && coming < free + Math.floor(this.stalls.length * 0.6) && this.customers.length < 90) {
         const rig = buildWorker(FOLK);
         rig.carryMoves = true;
         dressTraveller(rig);
-        const pos = V(ARRIVE_X, WALK_Z);
+        const path = walkIn(this.tut < 4 || this.openT < 14), pos = path[0].clone();
         rig.root.position.copy(pos);
         this.scene.add(rig.root);
         const max = this.tut < 4 ? 150 : rand(70, 105);
         this.customers.push({
-          stall: st, queued: false, rig, pos, yaw: -Math.PI / 2, st: { walk: 0, amt: 0 }, want: 3 + Math.floor(Math.random() * 6), got: 0, leaving: false, takeT: 0,
+          stall: this.stalls[0], path: path.slice(1), queued: false, rig, pos, yaw: -Math.PI / 2, st: { walk: 0, amt: 0 }, want: 3 + Math.floor(Math.random() * 6), got: 0, leaving: false, takeT: 0,
           carry: new Stack(rig.carry, 10, (i, o) => o.set(0, 0.12 + i * 0.075, 0)),
           patience: max, max, tag: new Tag(this.scene), angry: false,
         });
@@ -1733,14 +1756,24 @@ export class Forest {
     }
     // customers pick their own planks off the table
     const serveGap = 0.1;
-    const qi = new Map<Stall, number>();
+    const qi = new Map<Stall, number>(), T = this.traffic, road = T.clear(CROSSING.x, CROSSING.z, 11);
+    // drivers look out for the player, the forklifts and anyone on the crossing
+    T.walkers.length = 0;
+    T.walkers.push(this.pos, ...this.lifts.map((l) => l.pos));
     for (const c of [...this.customers]) {
+      if (inStreet(c.pos)) T.walkers.push(c.pos);
+      if (c.path.length && near(c.pos, c.path[0], 0.35)) {
+        c.path.shift();
+        if (!c.path.length && !c.leaving) {
+          c.stall = shortest();
+          waiting.set(c.stall, (waiting.get(c.stall) ?? 0) + 1);
+        }
+      }
       const st = c.stall;
       let to: THREE.Vector3;
-      if (c.leaving) {
-        // step out between the queues, then off along the road
-        to = c.pos.z < WALK_Z - 0.2 ? V(st.pos.x + 1.45, WALK_Z) : V(LEAVE_X, WALK_Z);
-      } else {
+      if (c.path.length) to = atKerb(c.pos, c.path[0]) && !road ? c.pos : c.path[0];
+      else if (c.leaving) to = c.pos;
+      else {
         const q = qi.get(st) ?? 0;
         qi.set(st, q + 1);
         to = this.queueSpot(st, q);
@@ -1762,6 +1795,7 @@ export class Forest {
           }
           if (c.got >= c.want) {
             c.leaving = true;
+            c.path = walkOut(st.pos.x);
             this.pay(c);
           }
         }
@@ -1771,7 +1805,7 @@ export class Forest {
       const len = d.length();
       let sp = 0;
       if (len > 0.08) {
-        sp = Math.min(c.angry || len > 8 ? 3.4 : 2.2, len * 2.5);
+        sp = Math.min(c.angry || len > 8 ? 3.7 : 2.2, c.path.length ? 9 : len * 2.5);
         d.multiplyScalar(Math.min(1, (sp * dt) / len));
         c.pos.add(d);
         c.yaw = dampAngle(c.yaw, Math.atan2(d.x, d.z), 10, dt);
@@ -1782,13 +1816,13 @@ export class Forest {
       c.rig.root.position.copy(c.pos);
       c.rig.root.rotation.y = c.yaw;
       c.tag.sprite.position.set(c.pos.x, 2.5, c.pos.z);
-      c.tag.sprite.visible = seen && (!c.leaving || c.angry);
+      c.tag.sprite.visible = seen && (c.leaving ? c.angry : !c.path.length);
       if (c.angry) c.tag.draw('ANGRY', null, '#ff6a5a');
       else if (!c.leaving) {
         const n = c.want - c.got;
         c.tag.draw(`${n} PLANK${n > 1 ? 'S' : ''}`, c.patience / c.max);
       }
-      if (c.leaving && c.pos.x > LEAVE_X - 1) {
+      if (c.leaving && !c.path.length) {
         this.scene.remove(c.rig.root);
         c.tag.dispose();
         this.customers.splice(this.customers.indexOf(c), 1);
@@ -1928,28 +1962,12 @@ export class Forest {
       const per = cols * 3, r = i % per;
       return o.set(-b.bedL / 2 + 0.6 + Math.floor(r / 3) * 1.1, 0.03 + Math.floor(i / per) * 0.07, ((r % 3) - 1) * 0.6);
     });
-    let pos: THREE.Vector3, head: number, path: { p: THREE.Vector3; rev: boolean }[];
-    if (d.road) {
-      pos = V(66, LANE_Z);
-      head = 0;
-      path = [{ p: V(18 - b.bedX, LANE_Z), rev: true }];
-    } else {
-      pos = V(70, 13.4);
-      head = Math.PI;
-      const park = V(40.7 + T.len / 2, d.z);
-      path = [
-        { p: V(51, 13.4), rev: false },
-        { p: V(51, d.z - 3.5), rev: false },
-        { p: V(Math.max(56, park.x + T.len / 2 + 2), d.z), rev: false },
-        { p: park, rev: true },
-      ];
-    }
-    b.g.position.copy(pos);
-    b.g.rotation.y = head;
+    const legs = d.road ? wayToBay(18 - b.bedX) : wayToDock(40.7 + T.len / 2, d.z);
     this.scene.add(b.g);
+    const ride = this.traffic.add(b.g, b.wheels, T.len, legs.shift()!.route);
     const max = T.pat * lerp(0.85, 1.15, this.sat);
     const t: Truck = {
-      g: b.g, type: T, want, len: T.len, bedX: b.bedX, bed, dock: d, state: 'in', path, pos, head, patience: max, max,
+      g: b.g, type: T, want, len: T.len, bedX: b.bedX, bed, dock: d, state: 'in', legs, ride, pos: ride.pos, patience: max, max,
       tag: new Tag(this.scene, 2.2), wheels: b.wheels, reserved: 0,
     };
     d.truck = t;
@@ -1965,41 +1983,30 @@ export class Forest {
       if (d.timer <= 0) this.spawnTruck(d);
     }
     for (const t of [...this.trucks]) {
-      const tgt = t.path[0];
-      if (tgt) {
-        const dx = tgt.p.x - t.pos.x, dz = tgt.p.z - t.pos.z, len = Math.hypot(dx, dz);
-        if (len < 0.08) t.path.shift();
-        else {
-          let sp = tgt.rev ? 3.2 : 7;
-          if (t.path.length === 1 && t.state !== 'out') sp = Math.min(sp, len * 1.6 + 0.4);
-          const step = Math.min(len, sp * dt);
-          t.pos.x += (dx / len) * step;
-          t.pos.z += (dz / len) * step;
-          const want = Math.atan2(-dz, dx) + (tgt.rev ? Math.PI : 0);
-          t.head = dampAngle(t.head, want, 4, dt);
-          for (const w of t.wheels) w.rotation.z -= (tgt.rev ? -step : step) / 0.42;
-        }
+      const left = t.state === 'load' ? 0 : this.traffic.drive(t.ride, dt, t.ride.rev ? 5 : t.state === 'in' ? 13 : 10, t.state === 'in');
+      if (left > 0.06) {
+        // still on its way
+      } else if (t.legs.length) {
+        const leg = t.legs.shift()!;
+        this.traffic.turn(t.ride, leg.route, leg.rev);
       } else if (t.state === 'in') {
         t.state = 'load';
         if (near(this.pos, t.pos, 20)) this.fort.sfx.horn();
       } else if (t.state === 'out') {
-        this.scene.remove(t.g);
+        this.traffic.remove(t.ride);
         t.tag.dispose();
         this.trucks.splice(this.trucks.indexOf(t), 1);
         continue;
       }
-      if (t.state === 'load') t.head = dampAngle(t.head, 0, 4, dt);
-      t.g.position.copy(t.pos);
-      t.g.rotation.y = t.head;
       if (t.state !== 'out') {
-        t.patience -= dt * (t.state === 'load' ? 1 : 0.4);
+        if (t.state === 'load') t.patience -= dt;
         if (t.state === 'load' && t.bed.count >= t.want && !t.bed.items.some((e) => e.fly)) this.truckDone(t, true);
         else if (t.patience <= 0) this.truckDone(t, false);
       }
       const seen = this.inView(t.pos, 40);
       const off = t.len / 2 - 0.85;
-      t.tag.sprite.position.set(t.pos.x + Math.cos(t.head) * off, 3.3, t.pos.z - Math.sin(t.head) * off);
-      t.tag.sprite.visible = seen && (t.state !== 'out' || t.path.length > 1);
+      t.tag.sprite.position.set(t.pos.x + Math.cos(t.g.rotation.y) * off, 3.3, t.pos.z - Math.sin(t.g.rotation.y) * off);
+      t.tag.sprite.visible = seen;
       if (t.state === 'out') t.tag.draw(t.bed.count >= t.want ? 'THANKS!' : 'ANGRY', null, t.bed.count >= t.want ? '#8fe07a' : '#ff6a5a');
       else t.tag.draw(`${t.type.name} ${t.bed.count}/${t.want}`, t.patience / t.max);
     }
@@ -2010,10 +2017,9 @@ export class Forest {
     t.state = 'out';
     const d = t.dock;
     d.truck = null;
-    d.timer = (d.road ? rand(8, 16) : rand(3, 8)) * lerp(1.6, 0.6, this.sat);
-    t.path = d.road
-      ? [{ p: V(72, LANE_Z), rev: false }]
-      : [{ p: V(55, d.z), rev: false }, { p: V(55, 10.2), rev: false }, { p: V(74, 10.2), rev: false }];
+    d.timer = (d.road ? rand(3, 8) : rand(1, 4)) * lerp(1.6, 0.6, this.sat);
+    t.legs = d.road ? wayFromBay(t.pos) : wayFromDock(t.pos);
+    this.traffic.turn(t.ride, t.legs.shift()!.route);
     const per = t.type.cargo === 'good' ? this.goodValue() + 5 : t.type.cargo === 'log' ? this.price : this.price + 1;
     const at = t.pos.clone();
     if (full) {
@@ -2273,26 +2279,14 @@ export class Forest {
       const waiting = this.workers.filter((w) => w.riding);
       if (!waiting.length) return;
       const b = buildBus();
-      const pos = V(72, 13.4);
-      b.g.position.copy(pos);
-      b.g.rotation.y = Math.PI;
       this.scene.add(b.g);
-      this.bus = { g: b.g, pos, head: Math.PI, wheels: b.wheels, path: [BUS_STOP.clone()], state: 'in', riders: waiting.slice(0, 10), t: 0 };
+      const ride = this.traffic.add(b.g, b.wheels, 7, busIn(BUS_X));
+      this.bus = { ride, pos: ride.pos, state: 'in', riders: waiting.slice(0, 10), t: 0 };
     }
     const bus = this.bus;
-    const to = bus.path[0];
-    if (to) {
-      const dx = to.x - bus.pos.x, dz = to.z - bus.pos.z, len = Math.hypot(dx, dz);
-      if (len < 0.1) bus.path.shift();
-      else {
-        const sp = Math.min(8, len * 1.5 + 0.5);
-        const step = Math.min(len, sp * dt);
-        bus.pos.x += (dx / len) * step;
-        bus.pos.z += (dz / len) * step;
-        bus.head = dampAngle(bus.head, Math.atan2(-dz, dx), 4, dt);
-        for (const w of bus.wheels) w.rotation.z -= step / 0.45;
-      }
-    } else if (bus.state === 'in') {
+    const left = bus.state === 'drop' ? 0 : this.traffic.drive(bus.ride, dt, bus.state === 'in' ? 14 : 10, bus.state === 'in');
+    if (left > 0.06) return;
+    if (bus.state === 'in') {
       bus.state = 'drop';
       bus.t = 0;
       if (near(this.pos, bus.pos, 25)) this.fort.sfx.horn();
@@ -2304,21 +2298,18 @@ export class Forest {
         if (w) {
           w.riding = false;
           w.arriving = true;
-          w.pos.set(bus.pos.x - 1.5, 0, bus.pos.z + 1.0);
+          w.pos.set(bus.pos.x - 1.5, 0, bus.pos.z - 1.6);
           w.rig.root.visible = true;
           this.vfx.sparks(w.pos.clone().setY(1.2), 6, 2, 0x7ad36b);
         } else {
           bus.state = 'out';
-          bus.path = [V(32, 13.4), V(30, 11.5), V(33, 10.2), V(76, 10.2)];
+          this.traffic.turn(bus.ride, busOut(BUS_X));
         }
       }
     } else {
-      this.scene.remove(bus.g);
+      this.traffic.remove(bus.ride);
       this.bus = null;
-      return;
     }
-    bus.g.position.copy(bus.pos);
-    bus.g.rotation.y = bus.head;
   }
 
   /* ---------------------------------------------------------------- workers */
