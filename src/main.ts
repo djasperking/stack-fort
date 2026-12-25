@@ -4,6 +4,7 @@ import { loadKit } from './game/kit';
 import { dressScene } from './game/surfaces';
 import { Forest } from './forest/forest';
 import { River } from './river/river';
+import { Town } from './town/town';
 import { Cloud } from './game/cloud';
 import { Sync } from './game/sync';
 import { purse } from './game/purse';
@@ -32,18 +33,19 @@ const play = document.getElementById('play')!;
 const playLabel = document.getElementById('play-label')!;
 const restart = document.getElementById('restart')!;
 /* ---------------------------------------------------------------- choosing a game */
-type Pick = 'fort' | 'forest' | 'river';
+type Pick = 'fort' | 'forest' | 'river' | 'town';
 const GAMES = {
+  town: { kicker: 'Build and run a town', title: ['LANTERN', 'FORD'], tag: 'You are the mayor now. Lay the streets, bring the families in and keep the lamps lit, with the dead on the other side of the wall.' },
   fort: { kicker: 'Survival defence', title: ['STACK', 'FORT'], tag: 'The dead are at the fence. Quarry stone, arm the walls and hold the line, wave after wave.' },
   forest: { kicker: 'Woodland trade', title: ['TIMBER', 'CAMP'], tag: 'Fell the old pines, run them through the saw and sell planks to the travellers on the road.' },
   river: { kicker: 'Life on the water', title: ['RIVER', 'LANDING'], tag: 'Steer the hook, land the fish and sell them by the road. Something old is waiting in the deep water.' },
 };
-/** the trading games, built the first time they are chosen */
-const TRADE = { forest: Forest, river: River };
-const made: { forest?: Forest; river?: River } = {};
+/** the town and the trading games, built the first time they are chosen */
+const TRADE = { forest: Forest, river: River, town: Town };
+const made: { forest?: Forest; river?: River; town?: Town } = {};
 const trade = () => (chosen === 'fort' ? null : made[chosen] ?? null);
 const kept = localStorage.getItem('sf.pick');
-let chosen: Pick = kept === 'forest' || kept === 'river' ? kept : 'fort';
+let chosen: Pick = kept === 'forest' || kept === 'river' || kept === 'town' ? kept : 'fort';
 let playing = false;
 /** the shared coins, on the start screen */
 function drawPurse() {
@@ -57,7 +59,7 @@ const choose = (g: Pick) => {
     /* no storage */
   }
   if (g !== 'fort' && !made[g]) {
-    const t = g === 'forest' ? (made.forest = new Forest(game)) : (made.river = new River(game));
+    const t = g === 'forest' ? (made.forest = new Forest(game)) : g === 'river' ? (made.river = new River(game)) : (made.town = new Town(game));
     dressScene(t.scene);
   }
   const info = GAMES[g];
@@ -70,6 +72,9 @@ const choose = (g: Pick) => {
   playLabel.textContent = saved ? 'Continue' : 'Play';
   restart.classList.toggle('hidden', !saved);
   drawPurse();
+  // the town keeps its own chest
+  $('purse').classList.toggle('hidden', g === 'town');
+  document.querySelector('.how')!.textContent = g === 'town' ? 'Drag to look round, pinch or scroll to zoom, tap to choose.' : 'Drag anywhere to move, or use W A S D.';
   for (const b of document.querySelectorAll<HTMLButtonElement>('#pick button')) b.setAttribute('aria-selected', String(b.dataset.g === g));
 };
 for (const b of document.querySelectorAll<HTMLButtonElement>('#pick button')) b.addEventListener('click', () => choose(b.dataset.g as Pick));
@@ -79,6 +84,7 @@ play.addEventListener('click', () => {
   document.body.classList.add('playing');
   // both trading games share the same panels
   document.body.classList.toggle('forest', chosen !== 'fort');
+  document.body.classList.toggle('town', chosen === 'town');
   playing = true;
   (trade() ?? game).start();
   if (matchMedia('(pointer: coarse)').matches) void document.documentElement.requestFullscreen?.().catch(() => undefined);

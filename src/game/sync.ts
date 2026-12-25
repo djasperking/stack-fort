@@ -11,7 +11,7 @@
 import { Cloud, type CloudSave } from './cloud';
 import { purse } from './purse';
 
-export type GameId = 'fort' | 'forest' | 'river';
+export type GameId = 'fort' | 'forest' | 'river' | 'town';
 type Save = Record<string, unknown>;
 interface Slot {
   t: number;
@@ -36,7 +36,7 @@ interface Marks {
   others: number;
 }
 
-const KEYS: Record<GameId, string> = { fort: 'sf.save', forest: 'sf.forest', river: 'sf.river' };
+const KEYS: Record<GameId, string> = { fort: 'sf.save', forest: 'sf.forest', river: 'sf.river', town: 'sf.town' };
 const IDS = Object.keys(KEYS) as GameId[];
 const MARKS = 'sf.sync';
 /** the database may return a save with its fields in another order */
@@ -62,7 +62,7 @@ function write(k: string, v: unknown) {
 const newMarks = (uid: string): Marks => ({
   uid,
   dev: Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join(''),
-  t: { fort: 0, forest: 0, river: 0 },
+  t: { fort: 0, forest: 0, river: 0, town: 0 },
   gone: {},
   others: 0,
 });
@@ -71,7 +71,7 @@ const newMarks = (uid: string): Marks => ({
 function progress(s: Save | null) {
   if (!s) return -1;
   const lv = s.lv && !Array.isArray(s.lv) ? Object.values(s.lv as Record<string, number>).reduce((a, b) => a + b, 0) : 0;
-  return ((s.done as unknown[] | undefined)?.length ?? 0) + lv + Number(s.tut ?? 0) + (s.king ? 5 : 0) + Number(s.ch ?? 0) * 4 + Number(s.tale ?? 0) * 2 + Number(s.wave ?? 0) / 1000;
+  return ((s.done as unknown[] | undefined)?.length ?? 0) + lv + Number(s.tut ?? 0) + (s.king ? 5 : 0) + Number(s.ch ?? 0) * 4 + Number(s.tale ?? 0) * 2 + Number(s.goal ?? 0) * 4 + Number(s.pop ?? 0) / 10 + Number(s.wave ?? 0) / 1000;
 }
 
 const slotOf = (g: GameId, m: Marks | null): Slot => {
@@ -97,7 +97,8 @@ export class Sync {
     for (const g of IDS) {
       const L = slotOf(g, m), R = remote?.games?.[g] ?? { t: 0, s: null };
       let mine: boolean;
-      if (g === playing) mine = true;
+      // an older copy of the page does not know the newest game: that is no reason to lose it
+      if (g === playing || (remote && !remote.games?.[g])) mine = true;
       else if (first) {
         const d = progress(L.s) - progress(R.s);
         mine = d > 0 || (d === 0 && L.t >= R.t);

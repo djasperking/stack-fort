@@ -1,0 +1,110 @@
+/** The mayor's desk: the build bar, the town's figures, the clock and the card about whatever is selected. */
+import { ROAD_COST, SPEC, type Kind } from './plan';
+
+export type Tool = Kind | 'road' | 'remove' | null;
+const TOOLS: [Exclude<Tool, null>, string][] = [
+  ['road', 'Road'], ['cottage', 'Cottage'], ['well', 'Well'], ['garden', 'Garden'], ['market', 'Market'], ['park', 'Park'], ['house', 'Family house'], ['remove', 'Remove'],
+];
+const ICON: Record<string, string> = {
+  road: '<path d="M10 42 20 6h8l10 36z" fill="#63666a"/><path d="M24 9v6M24 20v7M24 32v8" stroke="#f0ecdf" stroke-width="2.4"/>',
+  remove: '<path d="M14 16h20l-2 24H16z" fill="none" stroke="#ff9a7a" stroke-width="3" stroke-linejoin="round"/><path d="M10 16h28M20 16v-5h8v5M21 23v11M27 23v11" stroke="#ff9a7a" stroke-width="3" stroke-linecap="round"/>',
+};
+const make = (tag: string, cls = '', html = '') => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.innerHTML = html;
+  return e;
+};
+export const safe = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+export interface Figures { people: number; beds: number; happy: number; food: number; fed: number; perDay: number; day: number; hour: number }
+
+export class Desk {
+  private root = make('div');
+  private stats = make('div', 't-stats');
+  private clock = make('div', 't-clock', '<b></b><span></span>');
+  private bar = make('div', 't-bar');
+  private card = make('div', 't-card hidden');
+  private note = make('div', 't-note');
+  private noteT = 0;
+  private keys: Record<string, string> = {};
+  onTool: (t: Tool) => void = () => undefined;
+  onSpeed: (n: number) => void = () => undefined;
+  onView: (zoom: number, turn: number) => void = () => undefined;
+  onCard: (act: string) => void = () => undefined;
+
+  constructor() {
+    this.root.id = 'town';
+    const speeds = this.clock.querySelector('span')!;
+    for (const [n, label, sign] of [[0, 'Pause', 'II'], [1, 'Normal speed', '1x'], [3, 'Fast', '3x']] as const) {
+      const b = make('button', '', sign) as HTMLButtonElement;
+      b.setAttribute('aria-label', label);
+      b.dataset.n = String(n);
+      b.onclick = () => this.onSpeed(n);
+      speeds.append(b);
+    }
+    for (const [id, name] of TOOLS) {
+      const b = make('button', '', `<i>${ICON[id] ? `<svg viewBox="0 0 48 48">${ICON[id]}</svg>` : ''}</i><b>${name}</b><small>${id === 'remove' ? 'half back' : (id === 'road' ? ROAD_COST : SPEC[id].cost) + ' coins'}</small>`) as HTMLButtonElement;
+      b.dataset.id = id;
+      b.onclick = () => this.onTool(b.getAttribute('aria-pressed') === 'true' ? null : id);
+      this.bar.append(b);
+    }
+    const view = make('div', 't-view');
+    for (const [label, sign, z, r] of [['Zoom in', '+', 0.72, 0], ['Zoom out', '−', 1.4, 0], ['Turn the view', '↻', 1, Math.PI / 4]] as const) {
+      const b = make('button', '', sign);
+      b.setAttribute('aria-label', label);
+      b.onclick = () => this.onView(z, r);
+      view.append(b);
+    }
+    this.root.append(this.stats, this.clock, view, this.note, this.card, this.bar);
+    this.card.addEventListener('click', (e) => {
+      const act = (e.target as HTMLElement).closest('button')?.dataset.act;
+      if (act) this.onCard(act);
+    });
+    // a finger on the desk is not a finger on the town
+    for (const ev of ['pointerdown', 'wheel']) for (const e of [this.bar, this.card, this.stats, this.clock, view]) e.addEventListener(ev, (x) => x.stopPropagation());
+    // let the build bar slide sideways although the page itself never scrolls
+    this.bar.addEventListener('touchmove', (e) => e.stopPropagation(), { passive: true });
+    document.getElementById('hud')!.append(this.root);
+  }
+
+  picture(id: Kind, url: string) {
+    const i = this.bar.querySelector<HTMLElement>(`[data-id=${id}] i`);
+    if (i) i.style.backgroundImage = `url(${url})`;
+  }
+  tool(t: Tool) {
+    for (const b of this.bar.querySelectorAll<HTMLElement>('button')) b.setAttribute('aria-pressed', String(b.dataset.id === t));
+  }
+  funds(coins: number) {
+    for (const b of this.bar.querySelectorAll<HTMLElement>('button')) {
+      const id = b.dataset.id as Exclude<Tool, null>;
+      b.classList.toggle('short', id !== 'remove' && coins < (id === 'road' ? ROAD_COST : SPEC[id].cost));
+    }
+  }
+  speed(n: number) {
+    for (const b of this.clock.querySelectorAll<HTMLElement>('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.n) === n));
+  }
+  figures(f: Figures) {
+    const h = Math.floor(f.hour), m = Math.floor((f.hour % 1) * 6) * 10, row = (k: string, v: string, bad = false) => `<div${bad ? ' class="bad"' : ''}><span>${k}</span><b>${v}</b></div>`;
+    this.set('stats', this.stats, row('People', `${f.people} / ${f.beds}`) + row('Happy', `${Math.round(f.happy)}%`, f.people > 0 && f.happy < 45) + row('Food for', `${f.food}`, f.food < f.fed) + row('Each day', `${f.perDay >= 0 ? '+' : ''}${Math.round(f.perDay)}`, f.perDay < 0));
+    this.set('clock', this.clock.querySelector('b')!, `Day ${f.day} <small>${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}</small>`);
+  }
+  show(html: string | null) {
+    this.card.classList.toggle('hidden', html === null);
+    if (html !== null) this.set('card', this.card, html);
+  }
+  say(text: string, bad = false) {
+    this.note.textContent = text;
+    this.note.classList.toggle('bad', bad);
+    this.note.classList.add('on');
+    this.noteT = 3.4;
+  }
+  tick(dt: number) {
+    if (this.noteT > 0 && (this.noteT -= dt) <= 0) this.note.classList.remove('on');
+  }
+  private set(k: string, e: Element, html: string) {
+    if (this.keys[k] === html) return;
+    this.keys[k] = html;
+    e.innerHTML = html;
+  }
+}

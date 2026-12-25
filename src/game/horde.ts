@@ -4,7 +4,7 @@ import { rand, pick, dampAngle } from './util';
 import { kit, type Baked, type ClipKey } from './kit';
 
 /** One instanced mesh drawing every zombie that uses one baked model. */
-class Crowd {
+export class Crowd {
   mesh: THREE.InstancedMesh;
   vat: THREE.InstancedBufferAttribute;
   n = 0;

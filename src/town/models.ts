@@ -1,0 +1,184 @@
+/** Lantern Ford's buildings: each stands in the middle of its square (6 m) and faces +z. */
+import * as THREE from 'three';
+import { buildHouse, pitchedRoof, type HouseLook } from '../game/nature';
+import { surface } from '../game/surfaces';
+import { thing } from '../game/kit';
+import { mat, part, rbox, seeded, mergeByMaterial } from '../game/util';
+import { signBoard, wood } from '../forest/models';
+import type { Kind } from './plan';
+
+/** every window in town; they light up at dusk */
+export const glass = new THREE.MeshStandardMaterial({ color: 0x3a4450, roughness: 0.35, emissive: 0xffb347, emissiveIntensity: 0 });
+/** lamp glass, and the pool of light under each lamp */
+export const lampGlass = new THREE.MeshStandardMaterial({ color: 0xffe8b8, emissive: 0xffc060, emissiveIntensity: 0 });
+
+const COTTAGES: HouseLook[] = [
+  { wall: 0xf3e6c8, roof: 'thatch', paint: 0x3f6b4a, w: 4.2 },
+  { wall: 0xe8d4b4, roof: 'thatch', paint: 0x7a3a2a, frame: true, w: 4.4 },
+  { wall: 0xdfe4dc, roof: 'thatch', paint: 0x35566e, w: 4.0 },
+  { wall: 0xf0dcc0, roof: 'rooftile', paint: 0x4a5a3a, w: 4.2 },
+];
+const HOUSES: HouseLook[] = [
+  { wall: 0xf2e2c4, roof: 'rooftile', paint: 0x2f5a6a, wing: true, w: 5 },
+  { wall: 0xe4d8c8, roof: 'roofgrey', paint: 0x8a3a2c, wing: true, frame: true, w: 5 },
+  { wall: 0xd8e0e2, roof: 'roofgrey', paint: 0x3a4a6a, wing: true, w: 5 },
+];
+
+const stone = () => surface(new THREE.MeshStandardMaterial({ color: 0xd8d2c6, roughness: 1 }), 'stone');
+const STRIPES = [0xc8443a, 0x2f7f6a, 0xd9932f];
+
+function hall() {
+  const g = new THREE.Group(), w = wood(), trim = mat(0x35566e, 0.7), cream = mat(0xefe4cc, 0.9);
+  part(rbox(10.6, 0.5, 8.6, 0.05), mat(0xb9b1a2, 0.95), 0, 0.25, -0.6, g);
+  part(rbox(9.4, 4.6, 5.6, 0.06), cream, 0, 2.8, -1.4, g);
+  const roof = pitchedRoof(9.4, 5.6, 2.2, 'roofgrey', 0.5);
+  roof.position.set(0, 5.1, -1.4);
+  g.add(roof);
+  for (const s of [-1, 1]) part(rbox(0.12, 2.1, 5.4, 0.02), cream, s * 4.6, 5.4, -1.4, g).scale.set(1, 0.6, 0.5);
+  // the porch
+  for (const x of [-2.1, -0.75, 0.75, 2.1]) part(new THREE.CylinderGeometry(0.17, 0.2, 3.1, 12), cream, x, 2.05, 2.6, g);
+  part(rbox(5.2, 0.4, 1.9, 0.04), trim, 0, 3.75, 2.05, g);
+  for (let i = 0; i < 3; i++) part(rbox(4.6 - i * 0.5, 0.17, 0.5, 0.02), mat(0xc6beae, 0.95), 0, 0.09 + i * 0.16, 4.0 - i * 0.42, g);
+  part(rbox(1.5, 2.4, 0.12, 0.02), w, 0, 1.75, 1.42, g);
+  for (const x of [-3.9, -2.7, 2.7, 3.9]) for (const y of [1.9, 3.9]) {
+    part(rbox(0.95, 1.25, 0.12, 0.02), trim, x, y, 1.4, g);
+    part(rbox(0.75, 1.05, 0.16, 0.01), glass, x, y, 1.41, g);
+  }
+  // the clock tower
+  part(rbox(2.1, 3.4, 2.1, 0.05), cream, 0, 7.6, -1.0, g);
+  part(rbox(2.5, 0.2, 2.5, 0.03), trim, 0, 9.35, -1.0, g);
+  part(new THREE.ConeGeometry(1.75, 2.1, 4).rotateY(Math.PI / 4), mat(0x3d4a56, 0.8), 0, 10.5, -1.0, g);
+  for (let s = 0; s < 4; s++) {
+    const f = new THREE.Group();
+    f.rotation.y = (s * Math.PI) / 2;
+    f.position.set(0, 8.2, -1.0);
+    part(new THREE.CylinderGeometry(0.68, 0.68, 0.08, 24).rotateX(Math.PI / 2), lampGlass, 0, 0, 1.06, f);
+    part(rbox(0.07, 0.5, 0.05, 0.01), mat(0x20262c), 0, 0.2, 1.12, f);
+    part(rbox(0.36, 0.07, 0.05, 0.01), mat(0x20262c), 0.15, 0, 1.12, f);
+    g.add(f);
+  }
+  part(new THREE.CylinderGeometry(0.035, 0.05, 2.2, 7), mat(0x9aa3ab, 0.4, 0.5), 0, 12.4, -1.0, g);
+  part(rbox(1.3, 0.75, 0.04, 0.01), mat(0xe8a33d, 0.8), 0.68, 13.0, -1.0, g);
+  const sign = signBoard('TOWN HALL', 3.4, 0.55);
+  sign.position.set(0, 4.35, 1.46);
+  g.add(sign);
+  // the first pump, and somewhere to sit
+  part(rbox(0.4, 1.2, 0.4, 0.04), mat(0x35566e, 0.5, 0.3), 4.5, 0.9, 3.6, g);
+  part(rbox(0.7, 0.1, 0.1, 0.02), mat(0x35566e, 0.5, 0.3), 4.2, 1.3, 3.6, g);
+  return g;
+}
+
+function well() {
+  const g = new THREE.Group(), st = stone(), w = wood();
+  part(new THREE.CylinderGeometry(2.3, 2.3, 0.08, 28), mat(0xb9b1a2, 0.95), 0, 0.05, 0, g);
+  part(new THREE.CylinderGeometry(1.05, 1.12, 0.9, 20, 1, true), st, 0, 0.5, 0, g);
+  part(new THREE.TorusGeometry(1.0, 0.13, 8, 24).rotateX(Math.PI / 2), st, 0, 0.95, 0, g);
+  part(new THREE.CylinderGeometry(0.95, 0.95, 0.05, 20), mat(0x2a5f78, 0.1), 0, 0.6, 0, g);
+  for (const x of [-1.0, 1.0]) part(rbox(0.16, 2.2, 0.16, 0.03), w, x, 1.5, 0, g);
+  part(new THREE.CylinderGeometry(0.1, 0.1, 2.0, 10).rotateZ(Math.PI / 2), w, 0, 1.9, 0, g);
+  const r = pitchedRoof(2.3, 1.9, 0.8, 'rooftile', 0.15);
+  r.position.y = 2.5;
+  g.add(r);
+  for (const [n, x, z] of [['wooden_bucket_01', 1.5, 0.9], ['wooden_bucket_01', -1.4, 1.1]] as const) {
+    const b = thing(n, x, 0.08, z, x, 1.1);
+    if (b) g.add(b);
+  }
+  return g;
+}
+
+function garden(seed: number) {
+  const g = new THREE.Group(), r = seeded(seed), w = wood(), soil = mat(0x5a3f2a, 1);
+  const crops = [[0x4f8f3a, 0xd84a34], [0x6aa84a, 0xf0a030], [0x3f7a44, 0xb8d86a], [0x5a9a3a, 0x8a4aa0]];
+  const leaf = new THREE.IcosahedronGeometry(0.2, 0), fruit = new THREE.IcosahedronGeometry(0.075, 0);
+  for (let i = 0; i < 5; i++) {
+    const x = -2 + i, [a, b] = crops[(i + seed) % crops.length];
+    part(rbox(0.7, 0.24, 4.5, 0.08), soil, x, 0.1, -0.2, g);
+    for (let z = -2.2; z < 1.95; z += 0.5) {
+      const l = part(leaf, mat(a, 0.9), x + (r() - 0.5) * 0.1, 0.36, z, g);
+      l.scale.setScalar(0.85 + r() * 0.5);
+      l.rotation.y = r() * 6;
+      part(fruit, mat(b, 0.6), x + 0.14, 0.42, z + 0.1, g);
+    }
+  }
+  // the fence, open at the front, and somebody made of straw
+  for (const [x0, z0, x1, z1] of [[-2.8, -2.75, 2.8, -2.75], [-2.8, -2.75, -2.8, 2.6], [2.8, -2.75, 2.8, 2.6], [-2.8, 2.6, -0.8, 2.6], [0.8, 2.6, 2.8, 2.6]]) {
+    const l = Math.hypot(x1 - x0, z1 - z0), n = Math.round(l / 1.4);
+    for (let i = 0; i <= n; i++) part(rbox(0.1, 0.8, 0.1, 0.02), w, x0 + ((x1 - x0) * i) / n, 0.4, z0 + ((z1 - z0) * i) / n, g);
+    for (const y of [0.35, 0.65]) part(rbox(x1 === x0 ? 0.05 : l, 0.08, z1 === z0 ? 0.05 : l, 0.01), w, (x0 + x1) / 2, y, (z0 + z1) / 2, g);
+  }
+  part(rbox(0.09, 1.7, 0.09, 0.02), w, 0.5, 0.95, -0.4, g);
+  part(rbox(1.2, 0.08, 0.08, 0.02), w, 0.5, 1.35, -0.4, g);
+  part(rbox(0.5, 0.65, 0.26, 0.1), mat(0x35566e, 0.95), 0.5, 1.2, -0.4, g);
+  part(new THREE.SphereGeometry(0.17, 10, 8), mat(0xe0c078, 1), 0.5, 1.75, -0.4, g);
+  part(new THREE.ConeGeometry(0.32, 0.32, 12), mat(0xb8893a, 1), 0.5, 1.98, -0.4, g);
+  return g;
+}
+
+function market() {
+  const g = new THREE.Group(), w = wood();
+  part(rbox(5.8, 0.07, 5.8, 0.02), mat(0xb5ab98, 0.95), 0, 0.035, 0, g);
+  [[-1.5, -1.5, 0], [1.5, -1.5, 1], [-1.6, 1.2, 2]].forEach(([x, z, c]) => {
+    for (const a of [-1, 1]) for (const b of [-1, 1]) part(rbox(0.09, 2.1, 0.09, 0.02), w, x + a * 1.1, 1.08, z + b * 0.75, g);
+    part(rbox(2.3, 0.1, 1.1, 0.02), w, x, 0.92, z, g);
+    part(rbox(2.2, 0.8, 0.08, 0.02), w, x, 0.5, z + 0.5, g);
+    for (let i = 0; i < 6; i++) {
+      const s = part(rbox(0.44, 0.06, 2.1, 0.02), mat(i % 2 ? 0xf2ead8 : STRIPES[c], 0.85), x - 1.1 + i * 0.44, 2.22, z, g);
+      s.rotation.x = 0.16;
+    }
+    // what is for sale
+    for (let i = 0; i < 9; i++) part(new THREE.IcosahedronGeometry(0.11, 0), mat([0xd84a34, 0xe8a030, 0x7ab84a][(i + c) % 3], 0.7), x - 0.85 + (i % 5) * 0.4, 1.04, z - 0.2 + (i > 4 ? 0.35 : 0), g);
+  });
+  for (const [n, x, z, t] of [['wine_barrel_01', 2.3, 2.2, 0], ['wooden_crate_01', 1.2, 1.6, 0.4], ['wooden_crate_01', 2.2, 1.1, 1.1], ['wicker_basket_01', 0.5, 2.3, 0]] as const) {
+    const b = thing(n, x, 0.07, z, t, 1.1);
+    if (b) g.add(b);
+  }
+  return g;
+}
+
+function park(seed: number) {
+  const g = new THREE.Group(), r = seeded(seed), w = wood(), path = mat(0xcdb98a, 1), hedge = mat(0x3f7038, 1);
+  part(rbox(5.9, 0.06, 5.9, 0.02), mat(0x6f9f45, 1), 0, 0.03, 0, g);
+  part(rbox(1.0, 0.04, 5.9, 0.01), path, 0, 0.065, 0, g);
+  part(rbox(5.9, 0.04, 1.0, 0.01), path, 0, 0.065, 0, g);
+  part(new THREE.CylinderGeometry(1.3, 1.3, 0.05, 24), path, 0, 0.075, 0, g);
+  // a little fountain
+  part(new THREE.CylinderGeometry(0.85, 0.9, 0.4, 20), stone(), 0, 0.25, 0, g);
+  part(new THREE.CylinderGeometry(0.72, 0.72, 0.05, 20), mat(0x4aa0bf, 0.1), 0, 0.45, 0, g);
+  part(new THREE.CylinderGeometry(0.12, 0.2, 0.9, 10), stone(), 0, 0.8, 0, g);
+  part(new THREE.SphereGeometry(0.2, 10, 8), stone(), 0, 1.3, 0, g);
+  for (const a of [-1, 1]) for (const b of [-1, 1]) {
+    // round trees, flowers and benches
+    const x = a * 1.95, z = b * 1.95;
+    part(new THREE.CylinderGeometry(0.1, 0.15, 1.4, 8), w, x, 0.7, z, g);
+    for (let i = 0; i < 4; i++) part(new THREE.IcosahedronGeometry(0.55 + r() * 0.25, 1), mat([0x5f9440, 0x6fa348, 0x558a3a][i % 3], 1), x + (r() - 0.5) * 0.7, 1.75 + r() * 0.6, z + (r() - 0.5) * 0.7, g);
+    for (let i = 0; i < 7; i++) part(new THREE.IcosahedronGeometry(0.09, 0), mat([0xe85a7a, 0xf2c030, 0xf4f0e8, 0x8a6ad8][Math.floor(r() * 4)], 0.9), a * (0.8 + r() * 0.6), 0.16, b * (0.8 + r() * 1.8), g);
+    part(rbox(2.0, 0.55, 0.3, 0.1), hedge, x, 0.3, b * 2.75, g);
+  }
+  for (const a of [-1, 1]) {
+    part(rbox(0.35, 0.07, 1.3, 0.02), w, a * 1.75, 0.45, 0.75, g);
+    part(rbox(0.07, 0.45, 1.3, 0.02), w, a * 1.95, 0.7, 0.75, g);
+    for (const z of [0.25, 1.25]) part(rbox(0.3, 0.42, 0.07, 0.01), mat(0x2a3038, 0.6), a * 1.75, 0.24, z, g);
+  }
+  return g;
+}
+
+const made = new Map<string, THREE.Group>();
+/** a building's looks: the same few shapes again and again, so a whole town is cheap to draw */
+export function model(kind: Kind, seed: number) {
+  const n = kind === 'cottage' ? seed % COTTAGES.length : kind === 'house' ? seed % HOUSES.length : kind === 'garden' || kind === 'park' ? seed % 2 : 0, key = kind + n;
+  let g = made.get(key);
+  if (!g) {
+    g = kind === 'cottage' ? buildHouse(COTTAGES[n], glass) : kind === 'house' ? buildHouse(HOUSES[n], glass) : kind === 'hall' ? hall() : kind === 'well' ? well() : kind === 'garden' ? garden(n + 3) : kind === 'market' ? market() : park(n + 5);
+    if (kind === 'cottage') g.position.z = -0.4;
+    if (kind === 'house') {
+      g.position.z = -0.95;
+      g.scale.setScalar(0.95);
+    }
+    const box = new THREE.Group();
+    box.add(g);
+    mergeByMaterial(g);
+    g = box;
+    made.set(key, g);
+  }
+  return g.clone();
+}

@@ -133,7 +133,7 @@ function vatMaterial<M extends THREE.Material>(m: M, pos: THREE.Texture, nrm: TH
  * Bake a skinned model. spec: clip key -> [clip name, frames, loops]. The result stands on y=0,
  * HEIGHT tall in its first clip's first frame, facing +Z like everything else in the game.
  */
-function bake(g: GLTF, spec: Record<ClipKey, [string, number, boolean]>, height: number): Baked {
+export function bake(g: GLTF, spec: Record<ClipKey, [string, number, boolean]>, height: number): Baked {
   const root = g.scene;
   root.updateMatrixWorld(true);
   const meshes: THREE.Mesh[] = [];

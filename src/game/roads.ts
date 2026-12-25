@@ -60,7 +60,7 @@ export const arrowX = (x: number, z: number, d: number) => [
 ];
 
 let looks: { tar: THREE.Material; slab: THREE.Material; paint: THREE.Material } | null = null;
-export function paver(s: THREE.Scene) {
+export function paver(s: THREE.Object3D) {
   if (!looks) {
     const tar = speckled('#54565a', ['#46484c', '#63666a', '#5b5d61', '#3e4043', '#74777a'], 9000, false);
     tar.repeat.set(1 / 5, 1 / 5);
