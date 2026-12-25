@@ -9,7 +9,8 @@
  *
  * As it grows it wants a school, a clinic and buses (buses.ts), taller homes and a proper market hall.
  *
- * Stage 4 of five. The council and the finance office come later.
+ * From 60 people it elects a council (council.ts), which votes on laws and big plans; a finance team keeps the books.
+ * The last of the big plans is the Great Lantern, and the last of the story is the night everything outside sees it.
  */
 import * as THREE from 'three';
 import type { Game } from '../game/game';
@@ -18,10 +19,12 @@ import { Vfx } from '../game/vfx';
 import { clamp, damp, easeOutBack, lerp, pick, rand } from '../game/util';
 import { Tag, V } from '../forest/models';
 import type { Who } from '../game/story';
-import { ALL_GOODS, BRIDGE_COST, CELL, DAY, GATE, GOODS, GROWN, GROWN_LATE, H, HALF_X, HALF_Z, HALL_COST, HALL_SERVES, LEARNED, NEEDS, Plan, RATES, ROAD_COST, SCHOOL_AGE, SPEC, TITLES, W, WAGE, at, cellAt, grown, idx, priceOf, riverX, wet, type Building, type Kind, type Need } from './plan';
+import { ALL_GOODS, BRIDGE_COST, CELL, DAY, GATE, GOODS, GROWN, GROWN_LATE, H, HALF_X, HALF_Z, HALL_COST, HALL_SERVES, LEARNED, NEEDS, Plan, RATES, ROAD_COST, SCHOOL_AGE, SPEC, TITLES, W, WAGE, at, cellAt, cx, cz, grown, idx, priceOf, riverX, wet, type Building, type Kind, type Need } from './plan';
 import { Land } from './land';
 import { Works } from './works';
 import { Buses } from './buses';
+import { COUNCIL_AT, Council, type Host } from './council';
+import { LIGHT } from './landmarks';
 import { Siege, type SavedSiege } from './siege';
 import { LEVELS, PIECES, SIDES } from './wall';
 import { Folk, Outside, PEOPLE, doorOf, family, someone, type Agent } from './folk';
@@ -34,9 +37,9 @@ const MORNING = 7.5, START = 900;
 const HALL = idx(8, 10);
 
 /** the day's accounts */
-const LINES = ['taxes', 'timber', 'fish', 'market', 'wages', 'upkeep', 'fares'] as const;
+const LINES = ['taxes', 'timber', 'fish', 'market', 'wages', 'upkeep', 'fares', 'council'] as const;
 type Books = Record<(typeof LINES)[number], number>;
-const clean = (): Books => ({ taxes: 0, timber: 0, fish: 0, market: 0, wages: 0, upkeep: 0, fares: 0 });
+const clean = (): Books => ({ taxes: 0, timber: 0, fish: 0, market: 0, wages: 0, upkeep: 0, fares: 0, council: 0 });
 
 /** a camp is not worth building with fewer trees than this around it */
 const TREES = 10;
@@ -75,14 +78,26 @@ const GOALS: Goal[] = [
   { id: 'bus', tool: 'garage', text: 'Build a bus garage, and a bus stop by the homes', done: (t) => (works(t, 'garage') ? 0.5 : 0) + (works(t, 'stop') ? 0.5 : 0), coins: 500, story: ['All aboard', 'The Number One', 'It is red, it is loud, and it is only ever a little bit late. I rode it all the way round, twice. People wave at it! Put a stop near the far homes and another by the school, and nobody has to walk across town in the rain.', 'wren'] },
   { id: 'rides', text: 'Give 50 bus rides', done: (t) => t.buses.rides / 50, coins: 600 },
   { id: 'p80', text: 'Grow to 80 people', done: (t) => t.plan.people / 80, coins: 1000, story: ['Lantern Ford', 'A Real Town', 'Eighty people, and I do not know all their names any more. That is what makes it a town. They have a school and a doctor and a bus, and now they are asking for a say in things. So would I, I think. Soon we will have to give them one.', 'hero'] },
+  { id: 'council', text: 'Give the town a council: tap Council and call the first election', done: (t) => (t.council.open ? 1 : t.council.poll >= 0 ? 0.5 : 0), coins: 800, story: ['The first council', 'Five Chairs', 'I put out five chairs, and then I sat in every one of them to see what it was like. They argued about ducks for an hour. It was wonderful, Rowan. Nobody has argued about ducks since before the bell stopped.', 'elin'] },
+  { id: 'law', text: 'Get a law through the council', done: (t) => t.council.laws.length, coins: 500 },
+  { id: 'team', text: 'Hire a finance team: Council, then Finance', done: (t) => t.council.seated / 3, coins: 800, story: ['The counting room', 'It Adds Up', 'You were keeping the town money in a boot, Rowan. I am not cross. I am only saying that there is now a ledger, and a person whose whole job is the ledger, and that the boot is yours again.', 'tam'] },
   { id: 's1500', text: 'Earn 1,500 coins from sales in one day', done: (t) => t.sales / 1500, coins: 1500 },
   { id: 'brace', text: 'Brace the whole wall: tap the wall to see how', done: (t) => t.siege.level, coins: 500 },
   { id: 'hall', text: 'Tap a market and build a market hall over it', done: (t) => t.plan.list.filter((b) => b.kind === 'market' && b.level).length, coins: 600 },
   { id: 'flats', text: 'Tap a family house and turn it into town flats', done: (t) => t.plan.count('flats'), coins: 600 },
+  { id: 'tower', text: 'Build a water tower: Council, then Big plans', done: (t) => t.council.built('tower') ? 1 : 0, coins: 800 },
+  { id: 'kept', text: 'Keep a promise you made before an election', done: (t) => t.council.keptAll, coins: 1000 },
   { id: 'held8', text: 'Hold the wall through 8 night attacks', done: (t) => t.siege.held / 8, coins: 2000, story: ['Eight nights', 'The Lamps Stayed Lit', 'I used to lie awake and listen to them. Last night I slept, Rowan. All the way through. When I woke up the lamps were still lit and someone was singing on the wall. I think that is what safe sounds like.', 'elin'] },
   { id: 'learn', text: 'Teach the town: reach 60% learning', done: (t) => t.plan.learn / 0.6, coins: 1500 },
+  { id: 'power', text: 'Build a power house: Council, then Big plans', done: (t) => t.council.built('power') ? 1 : 0, coins: 1500, story: ['A switch on the wall', 'Click', 'There is a switch, and you press it, and there is a light. I pressed it forty-one times. Then I was asked to stop. Mum says that when she was my age nobody even noticed it.', 'wren'] },
+  { id: 'stage', text: 'Build a theatre: Council, then Big plans', done: (t) => t.council.built('stage') ? 1 : 0, coins: 1500 },
+  { id: 'lantern', text: 'Build the Great Lantern: Council, then Big plans', done: (t) => t.council.built('lantern') ? 1 : 0, coins: 1000, story: ['The Great Lantern', 'Where There Is a Light', 'I told Wren once to wait where there is a light. She waited three years, on a wall, with a candle. Now look at it. There are people on every road in this valley tonight, and all of them can see where to go. So can the dead. Isla says they have all turned round. Every one. They will be here tomorrow night.', 'elin'] },
+  { id: 'long', text: 'Hold the wall through the Long Night', done: (t) => (t.siege.long === 2 ? 1 : 0), coins: 10000, story: ['The end of the story', 'Morning in Lantern Ford', 'They came from everywhere, and they broke on the wall like rain. When the sun came up there was nothing moving out there but the grass. Nobody cheered. We just stood along the wall, all of us, and looked at how far we could see. Then somebody opened the bakery. They asked me if I will stand again next time. I said I would think about it. I have thought about it. Yes.', 'hero'] },
+  { id: 'roads', text: 'Open all 5 roads out of the valley: Council, then Big plans', done: (t) => t.council.roads / 5, coins: 5000 },
   { id: 'p160', text: 'Grow to 160 people', done: (t) => t.plan.people / 160, coins: 3000, story: ['The lamps, from the hill', 'You Can See It From Harrow', 'The driver from Harrow says you can see our lamps from the top of the pass now. A whole hill of them. She said people stop there on the road, just to look. Mayor, I do not think we are hiding any more.', 'hero'] },
 ];
+/** and before there was a council */
+const OLD4 = ['homes', 'well', 'garden', 'p12', 'market', 'park', 'bridge', 'camp', 'mill', 'dock', 'smoke', 'depot', 'post', 'yard', 'held', 's500', 'p40', 'happy', 'school', 'clinic', 'pupils', 'bus', 'rides', 'p80', 's1500', 'brace', 'hall', 'flats', 'held8', 'learn', 'p160'];
 /** and before there were schools and buses */
 const OLD3 = ['homes', 'well', 'garden', 'p12', 'market', 'park', 'bridge', 'camp', 'mill', 'dock', 'smoke', 'depot', 'post', 'yard', 'held', 's500', 'p40', 'happy', 'p80', 's1500', 'brace', 'held8'];
 /** the order of the goals before there were businesses, to bring older saves along */
@@ -92,7 +107,7 @@ const OLD = ['homes', 'well', 'garden', 'p12', 'market', 'park', 'bridge', 'p40'
 
 interface View { b: Building; g: THREE.Group; t: number; tag: Tag | null; blade: THREE.Object3D | null }
 
-export class Town {
+export class Town implements Host {
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(35, 1, 1, 700);
   plan = new Plan();
@@ -103,6 +118,13 @@ export class Town {
   private works: Works;
   siege: Siege;
   buses: Buses;
+  council: Council;
+  /** the council's card is open */
+  private meeting = false;
+  private beam: THREE.Group | null = null;
+  private beamMat = new THREE.MeshBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0, vertexColors: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+  /** seconds of fireworks left */
+  private party = 0;
   /** which of the town's names it has earned so far */
   private title = 0;
   /** the stretch of wall being looked at, or -1 */
@@ -197,7 +219,7 @@ export class Town {
     this.folk.onVisit = (b, p) => {
       if (b.kind === 'clinic') return this.cure(p);
       if (b.kind !== 'market') return;
-      const n = b.level ? 3 : 1;
+      const n = (b.level ? 3 : 1) * this.plan.fx.visit;
       this.fund += n;
       this.books.market += n;
       if (this.dist < 90) this.vfx.sparks(p.clone().setY(1.9), 3, 1.2, 0xffd25a);
@@ -230,12 +252,14 @@ export class Town {
       if (this.dist < 90) this.vfx.sparks(p.clone().setY(2.6), 3, 1.2, 0xffd25a);
     };
     this.folk.wait = (b) => Buses.spot(this.plan, b);
+    this.council = new Council(this);
     this.raids();
     this.wire();
     if (!this.load()) {
       this.found();
       this.siege.restore();
     }
+    this.council.reckon();
     this.refresh();
     this.resize();
     addEventListener('resize', () => this.resize());
@@ -263,6 +287,8 @@ export class Town {
     S.onEnd = (won, killed, wrecked) => {
       const n = won ? 20 + killed * 6 : 0;
       this.fund += n;
+      if (!won) this.council.lost++;
+      if (won && this.siege.long === 2 && this.goal < GOALS.length) this.party = 14;
       if (!won && this.plan.people > 12) {
         const hurt = this.fall(2 + Math.floor(Math.random() * 3) + wrecked);
         setTimeout(() => this.desk.say(`${hurt} people were hurt. ${this.plan.count('clinic') ? 'The clinic will see to them' : 'There is no doctor to see them'}`, true), 3800);
@@ -308,6 +334,24 @@ export class Town {
       pool.renderOrder = 3;
       g.add(pool);
     }
+    if (b.kind === 'lantern') {
+      // two long arms of light that go round all night
+      const beam = new THREE.Group(), L = 95;
+      for (const s of [0, Math.PI]) {
+        // one cone inside another, each fading to nothing at the far end
+        for (const [r, k] of [[7.5, 0.4], [4.2, 0.6]]) {
+          const cone = new THREE.CylinderGeometry(r, 0.7, L, 24, 10, true).translate(0, L / 2, 0), at = cone.attributes.position, c = new Float32Array(at.count * 3);
+          for (let i = 0; i < at.count; i++) c.fill(k * (1 - at.getY(i) / L) ** 2, i * 3, i * 3 + 3);
+          cone.setAttribute('color', new THREE.BufferAttribute(c, 3));
+          const m = new THREE.Mesh(cone.rotateX(Math.PI / 2 + 0.06), this.beamMat);
+          m.rotation.y = s;
+          beam.add(m);
+        }
+      }
+      beam.position.y = LIGHT;
+      g.add(beam);
+      this.beam = beam;
+    }
     this.scene.add(g);
     this.views.set(b, { b, g, t: instant ? 1 : 0, tag: null, blade: g.getObjectByName('blade') ?? null });
   }
@@ -317,6 +361,7 @@ export class Town {
     v?.tag?.dispose();
     this.views.delete(b);
     if (this.picked === b) this.select(null);
+    if (b.kind === 'lantern') this.beam = null;
   }
   /** something was built or cleared: redraw the streets and work out who can reach what */
   private refresh() {
@@ -352,16 +397,23 @@ export class Town {
   private build(kind: Kind, k: number) {
     const spot = this.plan.fit(kind, k);
     if (spot < 0) return this.refuse(k >= 0 && wet(k) ? 'Only a road can cross the river' : kind === 'dock' && this.plan.free(k) ? 'A dock has to stand on the river bank' : SPEC[kind].size > 1 && this.plan.free(k) ? 'It needs four empty squares' : 'There is something here already');
+    if (this.council.agreed.includes(kind) && this.plan.count(kind)) return this.refuse('The town has one already');
     if (kind === 'camp' && this.land.timber(spot, SPEC.camp.reach!).length < TREES) return this.refuse('There are too few trees here');
     k = spot;
     const cost = SPEC[kind].cost;
-    if (cost > this.fund) return this.refuse(`A ${SPEC[kind].name.toLowerCase()} costs ${cost} coins`);
+    if (cost > this.fund) return this.refuse(`${kind === 'lantern' ? '' : 'A '}${SPEC[kind].name.toLowerCase()} costs ${cost} coins`);
     this.fund -= cost;
     const b = this.plan.add(kind, k);
     this.raise(b);
     this.vfx.dust(this.plan.middle(b), 12, 2.2);
     this.fort.sfx.build();
     this.refresh();
+    if (b.kind === 'lantern' || b.kind === 'stage' || b.kind === 'power' || b.kind === 'tower') {
+      this.party = b.kind === 'lantern' ? 14 : 6;
+      this.council.cheer = Math.min(15, this.council.cheer + 8);
+      this.setTool(null);
+      this.fort.hud.showBanner(SPEC[kind].name.toUpperCase(), 'The whole town came out to watch', 3);
+    }
     if (!b.linked) this.desk.say('It needs a road that leads to the gate', true);
     this.save();
   }
@@ -444,14 +496,15 @@ export class Town {
     this.picked = b;
     this.piece = piece;
     this.follow = who;
-    this.money = false;
+    this.money = this.meeting = false;
     if (!b && !who && piece < 0 && !this.tool) this.desk.show(null);
     this.card();
     this.mark();
   }
   private card() {
     const b = this.picked, a = this.follow;
-    if (this.money) this.accounts();
+    if (this.meeting) this.desk.show(this.council.card(), true);
+    else if (this.money) this.accounts();
     else if (this.piece >= 0) this.wallCard(this.piece);
     else if (a) {
       const place = a.to ? SPEC[a.to.kind].name.toLowerCase() : 'streets';
@@ -520,15 +573,16 @@ export class Town {
   }
   /** what came in and went out, today's prices, and the taxes */
   private accounts() {
-    const now = this.books, was = this.before, day = Math.floor(this.clock), names: Books | Record<string, string> = { taxes: 'Taxes', timber: 'Timber', fish: 'Fish', market: 'Market', wages: 'Wages', upkeep: 'Running costs', fares: 'Bus fares' };
+    const now = this.books, was = this.before, day = Math.floor(this.clock), names: Books | Record<string, string> = { taxes: 'Taxes', timber: 'Timber', fish: 'Fish', market: 'Market', wages: 'Wages', upkeep: 'Running costs', fares: 'Bus fares', council: 'Council and finance' };
     const c = (n: number) => `${n > 0 ? '+' : ''}${Math.round(n)}`, sum = (o: Books) => LINES.reduce((a, l) => a + o[l], 0);
-    const rows = (['taxes', 'timber', 'fish', 'market', 'fares', 'wages', 'upkeep'] as const).filter((l) => l !== 'fares' || this.plan.count('garage')).map((l) => `<tr><td>${names[l]}</td><td>${c(was[l])}</td><td>${c(now[l])}</td></tr>`).join('');
+    const rows = (['taxes', 'timber', 'fish', 'market', 'fares', 'wages', 'upkeep', 'council'] as const).filter((l) => (l !== 'fares' || this.plan.count('garage')) && (l !== 'council' || this.council.open)).map((l) => `<tr><td>${names[l]}</td><td>${c(was[l])}</td><td>${c(now[l])}</td></tr>`).join('');
     const prices = ALL_GOODS.map((g) => {
       const p = priceOf(g, day), up = p >= priceOf(g, day - 1);
       return `<tr><td>${GOODS[g].name.charAt(0).toUpperCase() + GOODS[g].name.slice(1)}</td><td class="${up ? 'up' : 'warn'}">${up ? '▲' : '▼'} ${p.toFixed(1)}</td></tr>`;
     }).join('');
     const up = TITLES[this.title + 1];
-    this.desk.show(`<h4>Town money</h4><p>${TITLES[this.title][1]} of ${this.plan.people} people.${up ? ` At ${up[0]} it becomes a ${lower(up[1])}, and gains ${up[2]} coins.` : ''}</p><table><tr class="dim"><td></td><td>Yesterday</td><td>Today</td></tr>${rows}<tr class="sum"><td>Total</td><td>${c(sum(was))}</td><td>${c(sum(now))}</td></tr></table><h5>Taxes</h5><div>${RATES.map((r, i) => `<button data-act="tax${i}" aria-pressed="${i === this.plan.rate}">${r.name}</button>`).join('')}</div><p class="dim">${['People like it, and the chest gets less.', 'Nobody minds.', 'More coins, but people are less happy.'][this.plan.rate]}</p><h5>Buyers pay today</h5><table>${prices}</table><div><button data-act="done" class="soft">Close</button></div>`);
+    const weak = this.council.weak;
+    this.desk.show(`<h4>Town money</h4><p>${TITLES[this.title][1]} of ${this.plan.people} people.${up ? ` At ${up[0]} it becomes a ${lower(up[1])}, and gains ${up[2]} coins.` : ''}</p><table><tr class="dim"><td></td><td>Yesterday</td><td>Today</td></tr>${rows}<tr class="sum"><td>Total</td><td>${c(sum(was))}</td><td>${c(sum(now))}</td></tr></table><h5>Taxes</h5><div>${RATES.map((r, i) => `<button data-act="tax${i}" aria-pressed="${i === this.plan.rate}"${weak && i ? ' disabled' : ''}>${r.name}</button>`).join('')}</div><p class="dim">${weak ? 'The town voted for low taxes until the next election.' : ['People like it, and the chest gets less.', 'Nobody minds.', 'More coins, but people are less happy.'][this.plan.rate]}</p><h5>Buyers pay today</h5><table>${prices}</table><div><button data-act="done" class="soft">Close</button></div>`);
   }
   /** the better of yesterday's sales and today's so far */
   get sales() {
@@ -536,6 +590,8 @@ export class Town {
   }
   private thought(a: Agent) {
     const h = a.home.has;
+    if (this.siege.long === 1) return 'Everybody is on the wall tonight. Everybody.';
+    if (this.council.voting(this.clock)) return ['I have voted. I am not telling you who for.', 'There is a queue at the hall. I love a queue.', 'My mother says I am too young to vote. I am forty.'][Math.floor(a.speed * 97) % 3];
     if (a.home.down) return 'They wrecked my home. Everything I had was in there.';
     if (!a.home.linked) return 'Nobody can get to my front door.';
     if (this.plan.fear > 5) return 'I did not sleep. They got in, and they could do it again.';
@@ -776,8 +832,27 @@ export class Town {
         this.money = on;
         if (on) this.card();
         else this.desk.show(null);
+      } else if (act === 'council') {
+        const on = !this.meeting;
+        this.setTool(null);
+        this.meeting = on;
+        if (on) this.card();
+        else this.desk.show(null);
+      } else if (act.startsWith('c:')) {
+        const r = this.council.act(act.slice(2));
+        if (r === 'gone') return;
+        if (r === 'ok') this.fort.sfx.tick();
+        else if (r !== 'no') this.refuse(r);
+        this.plan.serve(this.poor);
+        this.card();
+        if (act.startsWith('c:tab')) this.desk.top();
+        this.save();
       } else if (act.startsWith('tax')) {
-        this.plan.rate = Number(act[3]);
+        const to = Number(act[3]);
+        if (this.council.weak && to) return;
+        // people remember a rise for longer than a cut
+        if (to !== this.plan.rate) for (const g of ['timber', 'river', 'wall', 'home'] as const) this.council.trust[g] = clamp(this.council.trust[g] + (to > this.plan.rate ? -7 : 3) * Math.abs(to - this.plan.rate), 0, 100);
+        this.plan.rate = to;
         this.plan.serve(this.poor);
         this.fort.sfx.tick();
         this.card();
@@ -884,16 +959,19 @@ export class Town {
     this.clock += (dt / DAY) * (night ? (this.siege.active ? 0.55 : 1.6) : 1);
     const P = this.plan;
     P.fear -= Math.sign(P.fear) * Math.min(Math.abs(P.fear), dt * 0.04);
-    const B = this.books, k = dt / DAY, tax = P.taxes * k, wage = P.working * WAGE * k, keep = P.upkeep * k;
+    const B = this.books, k = dt / DAY, tax = P.taxes * k, wage = P.working * WAGE * k, keep = P.upkeep * k, extra = this.council.open ? P.fx.cost * k : 0;
     B.taxes += tax;
     B.wages -= wage;
     B.upkeep -= keep;
-    this.fund += tax - wage - keep;
+    B.council -= extra;
+    this.fund += tax - wage - keep - extra;
+    this.council.live(k);
     if (Math.floor(this.clock) !== this.works.day) {
       this.works.day = Math.floor(this.clock);
       this.before = B;
       this.books = clean();
       this.morning();
+      this.council.morning(this.works.day);
       this.plan.reshuffle();
       this.buses.rethink();
     }
@@ -902,6 +980,16 @@ export class Town {
       const poor = this.fund < 0;
       if (poor && !this.poor) this.desk.say('The town is in debt, and people are worried', true);
       this.poor = poor;
+      this.council.look(this.clock);
+      this.council.reckon();
+      this.land.regrow = P.fx.trees;
+      this.folk.voting = this.council.voting(this.clock);
+      if (this.council.built('lantern') && !this.siege.long && !this.siege.active) {
+        // everything out there has seen it
+        this.siege.long = 1;
+        this.siege.next = Math.floor(this.clock) + 1;
+        this.siege.spots = [];
+      }
       P.employ();
       this.buses.rethink();
       P.serve(poor);
@@ -916,7 +1004,7 @@ export class Town {
       }
     }
     if ((this.arriveT -= dt) <= 0) {
-      this.arriveT = rand(4, 8);
+      this.arriveT = rand(4, 8) / P.fx.grow;
       const open = P.list.filter((b) => SPEC[b.kind].beds && b.linked && b.people.length + b.due < SPEC[b.kind].beds! && (P.target.get(b) ?? 0) >= 40);
       if (open.length && (P.people < 8 || P.happy > 42) && this.folk.carsOut < 4 && !this.siege.active) {
         const home = pick(open), n = Math.min(SPEC[home.kind].beds! - home.people.length - home.due, 1 + Math.floor(Math.random() * 4)), who = family(n);
@@ -938,7 +1026,7 @@ export class Town {
     }
   }
   /** some people fall ill, or are hurt */
-  private fall(n: number) {
+  fall(n: number) {
     const well = this.plan.list.flatMap((h) => h.people.filter((p) => !p.sick));
     let i = 0;
     for (; i < n && well.length; i++) well.splice(Math.floor(Math.random() * well.length), 1)[0].sick = 4;
@@ -951,6 +1039,43 @@ export class Town {
     a.who.sick = 0;
     if (this.dist < 90) this.vfx.sparks(at.clone().setY(1.9), 5, 1.2, 0x7af0b0);
   }
+  /* what the council can ask of the town */
+  held(g: keyof typeof GOODS) {
+    return this.plan.list.reduce((a, b) => a + (SPEC[b.kind].room ? b.stock[g] : 0), 0);
+  }
+  give(g: keyof typeof GOODS, n: number) {
+    let left = -n;
+    for (const b of this.plan.list) {
+      if (!SPEC[b.kind].room) continue;
+      const k = Math.min(left, b.stock[g]);
+      b.stock[g] -= k;
+      left -= k;
+    }
+  }
+  welcome(n: number) {
+    const homes = this.plan.list.filter((b) => SPEC[b.kind].beds && b.linked && !b.down).sort(() => Math.random() - 0.5);
+    for (const p of family(n)) {
+      const h = homes.find((b) => b.people.length + b.due < SPEC[b.kind].beds!);
+      if (!h) return;
+      h.people.push(p);
+      this.folk.live(p, h);
+    }
+  }
+  tell(text: string, bad = false) {
+    this.desk.say(text, bad);
+  }
+  cheer(title: string, sub: string, good: boolean) {
+    this.fort.hud.showBanner(title, sub, 4.2);
+    if (good) this.party = 7;
+    (good ? this.fort.sfx.pay : this.fort.sfx.groan).call(this.fort.sfx);
+    this.save();
+  }
+  place(k: Kind) {
+    this.setTool(k);
+  }
+  picture(k: Kind) {
+    return this.desk.art[k] ?? '';
+  }
   /** a new day: children grow, babies are born, and the ill get better or are joined by others */
   private morning() {
     const P = this.plan, news: string[] = [];
@@ -961,7 +1086,7 @@ export class Town {
       if (!h.people.length) continue;
       for (const p of h.people) {
         if (p.sick) p.sick = Math.max(0, p.sick - (h.has.clinic ? 4 : 1));
-        else if ((P.asks || P.count('clinic')) && Math.random() < 0.012 + (h.has.water ? 0 : 0.03) + (h.has.clinic ? 0 : 0.02)) p.sick = 4;
+        else if ((P.asks || P.count('clinic')) && Math.random() < (0.012 + (h.has.water ? 0 : 0.03) + (h.has.clinic ? 0 : 0.02)) * P.fx.ill) p.sick = 4;
         if (!p.kid) continue;
         p.kid++;
         if (p.kid === SCHOOL_AGE) this.folk.live(p, h);
@@ -1020,6 +1145,16 @@ export class Town {
 
   /** new buildings rise out of the ground; homes with a problem say so */
   private grow(dt: number) {
+    if (this.beam) {
+      this.beam.rotation.y += dt * 0.35;
+      this.beamMat.opacity = Math.min(0.2, lampGlass.emissiveIntensity * 0.08);
+      this.beam.visible = this.beamMat.opacity > 0.01;
+    }
+    if (this.party > 0) {
+      const was = this.party;
+      this.party -= dt;
+      if (Math.floor(was * 2.2) !== Math.floor(this.party * 2.2)) this.vfx.sparks(V(cx(8) + rand(-20, 26), cz(10) + rand(-20, 20)).setY(rand(18, 28)), 34, 9, pick([0xffd25a, 0xff7a5a, 0x7ad0ff, 0x9af08a, 0xff9ad0]));
+    }
     const smoke = (this.smokeT -= dt) <= 0;
     if (smoke) this.smokeT = 0.35;
     const lit: Building[] = [];
@@ -1039,18 +1174,21 @@ export class Town {
       let text = '';
       if (b.down) text = 'WRECKED';
       else if (!b.linked) text = 'NO ROAD';
-      else if (b.kind === 'post' || b.kind === 'yard' || b.kind === 'school' || b.kind === 'clinic' || b.kind === 'garage') text = this.plan.staff.get(b) ? '' : b.kind === 'post' ? 'NO GUARDS' : 'NO WORKERS';
+      else if (b.kind === 'post' || b.kind === 'yard' || b.kind === 'school' || b.kind === 'clinic' || b.kind === 'garage' || b.kind === 'power') text = this.plan.staff.get(b) ? '' : b.kind === 'post' ? 'NO GUARDS' : 'NO WORKERS';
       else if (S.beds && b.people.length) {
         const n = (Object.keys(NEEDS) as Need[]).find((k) => !b.has[k] && (NEEDS[k].worth > 20 || ((k === 'school' || k === 'clinic') && this.plan.wants(b, k))));
         if (n) text = NEEDS[n].short;
       } else if (S.jobs) text = this.works.trouble(b);
-      if (v.blade && this.hour > 7 && this.hour < 18 && b.in > 0 && this.plan.staff.get(b)) v.blade.rotation.z -= dt * 14;
+      if (b.kind === 'power' && v.blade && this.plan.staff.get(b)) {
+        v.blade.rotation.z -= dt * 3;
+        if (smoke && this.dist < 170) this.vfx.smoke(V(-3.6, -4).applyAxisAngle(new THREE.Vector3(0, 1, 0), v.g.rotation.y).add(v.g.position).setY(10.8), 1, 1.3, 0.55, 3);
+      } else if (v.blade && this.hour > 7 && this.hour < 18 && b.in > 0 && this.plan.staff.get(b)) v.blade.rotation.z -= dt * 14;
       if (text && !v.tag) v.tag = new Tag(this.scene);
       if (v.tag) {
         const w = clamp(this.dist * 0.042, 1.6, 6);
         v.tag.sprite.visible = !!text && this.running && this.dist < 190;
         v.tag.sprite.scale.set(w, w * 0.375, 1);
-        v.tag.sprite.position.copy(v.g.position).setY(b.kind === 'hall' ? 13 : b.kind === 'flats' ? 12.4 : S.size > 1 ? 7 : 5.4);
+        v.tag.sprite.position.copy(v.g.position).setY(b.kind === 'hall' ? 13 : b.kind === 'flats' ? 12.4 : b.kind === 'power' ? 12 : S.size > 1 ? 7 : 5.4);
         if (text) v.tag.draw(text, null, '#ffb08a');
       }
     }
@@ -1063,7 +1201,7 @@ export class Town {
 
   /** coins a day as things stand: sales count as they went yesterday, or today if that is better */
   private get perDay() {
-    return this.plan.taxes - this.plan.upkeep - this.plan.working * WAGE + this.sales;
+    return this.plan.taxes - this.plan.upkeep - this.plan.working * WAGE + this.sales - (this.council.open ? this.plan.fx.cost : 0);
   }
 
   private light() {
@@ -1137,11 +1275,12 @@ export class Town {
     const food = P.list.reduce((a, b) => a + (b.kind === 'garden' && b.linked ? SPEC.garden.serves! : b.kind === 'hall' ? 12 : 0), 0) + P.supper;
     this.desk.figures({ people: P.people, beds: P.beds, happy: P.happy, food, fed: P.people, working: P.working, jobs: P.jobs, perDay: this.perDay, wall: this.siege.wall, title: TITLES[this.title][1], pupils: P.pupils, kids: P.asks || P.count('school') ? P.kids : 0, ill: P.ill, day: Math.floor(this.clock) + 1, hour: this.hour });
     this.desk.funds(this.fund);
-    if (this.picked || this.follow || this.money || this.piece >= 0) this.card();
+    this.desk.council(this.council.calls, this.council.open || P.people >= COUNCIL_AT / 2);
+    if (this.picked || this.follow || this.money || this.meeting || this.piece >= 0) this.card();
     const size = clamp(this.dist * 0.042, 1.6, 6), S = this.siege, nights = S.next - Math.floor(this.clock);
     this.works.labels(size);
     this.siege.labels(size);
-    this.desk.alert(S.next < 0 ? '' : S.active ? `${S.left} of the dead to stop` : nights <= 0 ? `Attack tonight: ${S.spots.length > 1 ? `${S.spots.length} places` : `${SIDES[PIECES[S.spots[0]]?.side ?? 0]} wall`}` : nights === 1 ? 'Attack tomorrow night' : `Attack in ${nights} nights`, S.active || nights <= 0);
+    this.desk.alert(S.next < 0 ? '' : S.long === 1 && !S.active ? (nights <= 0 ? 'The Long Night is tonight' : nights === 1 ? 'The Long Night is tomorrow' : `The Long Night: ${nights} nights`) : S.active ? `${S.left} of the dead to stop` : nights <= 0 ? `Attack tonight: ${S.spots.length > 1 ? `${S.spots.length} places` : `${SIDES[PIECES[S.spots[0]]?.side ?? 0]} wall`}` : nights === 1 ? 'Attack tomorrow night' : `Attack in ${nights} nights`, S.active || nights <= 0);
   }
 
   render() {
@@ -1161,7 +1300,7 @@ export class Town {
 
   /** little pictures of the buildings for the build bar, taken from the models themselves */
   private portraits() {
-    const r = this.fort.renderer, N = 144, s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(26, 1, 1, 60), sun = new THREE.DirectionalLight(0xfff1d6, 3);
+    const r = this.fort.renderer, N = 144, s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(26, 1, 1, 90), sun = new THREE.DirectionalLight(0xfff1d6, 3);
     this.pics ??= new THREE.WebGLRenderTarget(N, N, { samples: 4 });
     sun.position.set(-4, 9, 7);
     s.add(new THREE.HemisphereLight(0xffffff, 0x8a8a70, 2), sun);
@@ -1169,11 +1308,11 @@ export class Town {
     cv.width = cv.height = N;
     const e0 = glass.emissiveIntensity;
     glass.emissiveIntensity = 0;
-    for (const kind of ['cottage', 'house', 'well', 'garden', 'market', 'park', 'camp', 'mill', 'dock', 'smoke', 'depot', 'post', 'yard', 'school', 'clinic', 'garage', 'stop'] as const) {
-      const g = model(kind, 0), d = SPEC[kind].size > 1 ? 32 : kind === 'clinic' || kind === 'stop' ? 17 : kind === 'well' ? 11 : kind === 'post' ? 19 : kind === 'cottage' || kind === 'house' ? 16 : 15;
+    for (const kind of ['cottage', 'house', 'well', 'garden', 'market', 'park', 'camp', 'mill', 'dock', 'smoke', 'depot', 'post', 'yard', 'school', 'clinic', 'garage', 'stop', 'tower', 'power', 'stage', 'lantern'] as const) {
+      const g = model(kind, 0), d = kind === 'lantern' ? 58 : kind === 'tower' ? 36 : kind === 'power' || kind === 'stage' ? 37 : SPEC[kind].size > 1 ? 32 : kind === 'clinic' || kind === 'stop' ? 17 : kind === 'well' ? 11 : kind === 'post' ? 19 : kind === 'cottage' || kind === 'house' ? 16 : 15;
       s.add(g);
       cam.position.set(d * 0.52, d * 0.6, d * 0.72);
-      cam.lookAt(0, SPEC[kind].size > 1 ? 2 : kind === 'cottage' || kind === 'house' ? 1.7 : kind === 'post' ? 2.5 : kind === 'clinic' ? 1.6 : kind === 'stop' ? 1.2 : 0.8, 0);
+      cam.lookAt(0, kind === 'lantern' ? 11 : kind === 'tower' ? 6 : kind === 'power' || kind === 'stage' ? 3.8 : SPEC[kind].size > 1 ? 2 : kind === 'cottage' || kind === 'house' ? 1.7 : kind === 'post' ? 2.5 : kind === 'clinic' ? 1.6 : kind === 'stop' ? 1.2 : 0.8, 0);
       r.setRenderTarget(this.pics);
       r.setClearColor(0x000000, 0);
       r.clear();
@@ -1203,13 +1342,13 @@ export class Town {
     this.plan.road.forEach((r, k) => r && roads.push(k));
     const b = this.plan.list.map((o) => [o.kind, o.k, o.seed, Math.round(o.happy), o.people.map((p) => [Math.max(0, PEOPLE.indexOf(p.name)), p.look, ...(p.kid || p.sick ? [p.kid ?? 0] : []), ...(p.sick ? [p.sick] : [])]), Math.round(o.in), Math.round(o.out), ALL_GOODS.map((g) => Math.round(o.stock[g])), ...(o.hurt || o.level ? [[Math.round(o.hurt), +o.down, o.level]] : [])]);
     try {
-      localStorage.setItem(SAVE, JSON.stringify({ v: 4, learn: Math.round(this.plan.learn * 1000) / 1000, rides: this.buses.rides, title: this.title, siege: this.siege.saved, fear: Math.round(this.plan.fear), t: Date.now(), fund: Math.round(this.fund * 10) / 10, clock: Math.round(this.clock * 1e4) / 1e4, goal: this.goal, skip: [...this.skip], rate: this.plan.rate, books: [LINES.map((l) => Math.round(this.books[l])), LINES.map((l) => Math.round(this.before[l]))], pop: this.plan.people, roads, b }));
+      localStorage.setItem(SAVE, JSON.stringify({ v: 5, council: this.council.saved, learn: Math.round(this.plan.learn * 1000) / 1000, rides: this.buses.rides, title: this.title, siege: this.siege.saved, fear: Math.round(this.plan.fear), t: Date.now(), fund: Math.round(this.fund * 10) / 10, clock: Math.round(this.clock * 1e4) / 1e4, goal: this.goal, skip: [...this.skip], rate: this.plan.rate, books: [LINES.map((l) => Math.round(this.books[l])), LINES.map((l) => Math.round(this.before[l]))], pop: this.plan.people, roads, b }));
     } catch {
       /* no storage */
     }
   }
   private load() {
-    type Saved = { v?: number; skip?: string[]; rate?: number; books?: number[][]; fund?: number; clock?: number; goal?: number; roads?: number[]; b?: [Kind, number, number, number, [number, number, number?, number?][], number?, number?, number[]?, number[]?][]; siege?: SavedSiege; fear?: number; learn?: number; rides?: number; title?: number };
+    type Saved = { v?: number; skip?: string[]; rate?: number; books?: number[][]; fund?: number; clock?: number; goal?: number; roads?: number[]; b?: [Kind, number, number, number, [number, number, number?, number?][], number?, number?, number[]?, number[]?][]; siege?: SavedSiege; fear?: number; learn?: number; rides?: number; title?: number; council?: unknown };
     let s: Saved | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
@@ -1232,6 +1371,12 @@ export class Town {
       this.goal = 0;
       while (this.goal < GOALS.length && this.skip.has(GOALS[this.goal].id)) this.goal++;
     }
+    if (s.v === 4) {
+      this.skip = new Set([...this.skip, ...OLD4.slice(0, this.goal)]);
+      this.goal = 0;
+      while (this.goal < GOALS.length && this.skip.has(GOALS[this.goal].id)) this.goal++;
+    }
+    this.council.restore(s.council, Math.floor(this.clock));
     this.plan.learn = clamp(Number(s.learn) || 0, 0, 1);
     this.buses.rides = Number(s.rides) || 0;
     this.siege.restore(s.siege);

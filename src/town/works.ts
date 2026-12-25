@@ -55,6 +55,7 @@ const PLACES: Partial<Record<Kind, [number, number, number, number][]>> = {
   depot: [[-3.4, 1.4, -3.4, -2], [0, 1.3, 0, -2], [2.4, 1.6, 3.4, -2]],
   yard: [[-1.6, -0.2, -1.6, -1], [-0.3, -0.2, -0.3, -1], [1.7, 0.2, 1.7, -0.6]],
   garage: [[-1.8, 2.6, -3.6, 1], [1.8, 2.2, 3.6, 0.6]],
+  power: [[-2.2, 2.6, -1.6, 2.2], [3.1, 0.4, 1.4, 0], [-0.2, 2.9, 0, 3.6]],
   camp: [[1.9, 2.0, 1.9, 1.2], [1.1, 1.2, 1.9, 1.2]],
 };
 /** where goods are stacked: x, z of the first pile, the step to the next, and how many */
@@ -312,7 +313,7 @@ export class Works {
         took += n;
         b.stock[g] -= n;
         left -= n;
-        coins += n * priceOf(g, this.day) * (big ? 1.2 : 1);
+        coins += n * priceOf(g, this.day) * (big ? 1.2 : 1) * P.fx.sale;
       }
       if (!coins) return;
       if (line === 'timber' && trip.bed) this.fill(trip.bed, T.len * 0.5, main, took);
@@ -338,7 +339,7 @@ export class Works {
       const s = this.shop(b), men = P.staff.get(b) ?? 0;
       s.tag = !b.linked ? '' : !men ? 'NO WORKERS' : s.full && b.out >= HEAP - 0.5 ? 'STORES FULL' : '';
       if (!b.linked || !men || !open || b.out >= HEAP) continue;
-      let make = (men * S.each! * dt * (1 + LEARNED * P.learn)) / (DAY * (11 / 24));
+      let make = (men * S.each! * dt * (1 + LEARNED * clamp(P.learn + P.fx.learn, 0, 1.2)) * P.fx.work) / (DAY * (11 / 24));
       if (S.from) {
         make = Math.min(make, b.in);
         b.in -= make;

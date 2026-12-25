@@ -23,7 +23,13 @@ export interface Figures { people: number; beds: number; happy: number; food: nu
 
 export class Desk {
   private root = make('div');
+  private left = make('div', 't-left');
   private stats = make('button', 't-stats');
+  private hall = make('button', 't-hall hidden');
+  /** pictures of the buildings, by kind */
+  art: Partial<Record<Kind, string>> = {};
+  /** a finger is down on the card, so it must not be redrawn under it */
+  private busy = false;
   private clock = make('div', 't-clock', '<b></b><span></span>');
   private bar = make('div', 't-bar');
   private card = make('div', 't-card hidden');
@@ -61,14 +67,19 @@ export class Desk {
     }
     this.stats.setAttribute('aria-label', 'Town money and figures');
     this.stats.onclick = () => this.onCard('money');
+    this.hall.onclick = () => this.onCard('council');
+    this.left.append(this.stats, this.hall);
     this.watch.onclick = () => this.onCard('watch');
-    this.root.append(this.stats, this.clock, this.watch, view, this.note, this.card, this.bar);
+    this.root.append(this.left, this.clock, this.watch, view, this.note, this.card, this.bar);
     this.card.addEventListener('click', (e) => {
       const act = (e.target as HTMLElement).closest('button')?.dataset.act;
       if (act) this.onCard(act);
     });
+    this.card.addEventListener('pointerdown', () => (this.busy = true));
+    for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => (this.busy = false), true);
+    this.card.addEventListener('touchmove', (e) => e.stopPropagation(), { passive: true });
     // a finger on the desk is not a finger on the town
-    for (const ev of ['pointerdown', 'wheel']) for (const e of [this.bar, this.card, this.stats, this.clock, this.watch, view]) e.addEventListener(ev, (x) => x.stopPropagation());
+    for (const ev of ['pointerdown', 'wheel']) for (const e of [this.bar, this.card, this.left, this.clock, this.watch, view]) e.addEventListener(ev, (x) => x.stopPropagation());
     // let the build bar slide sideways although the page itself never scrolls
     this.bar.addEventListener('touchmove', (e) => e.stopPropagation(), { passive: true });
     document.getElementById('hud')!.append(this.root);
@@ -85,6 +96,7 @@ export class Desk {
     }
   }
   picture(id: Kind, url: string) {
+    this.art[id] = url;
     const i = this.bar.querySelector<HTMLElement>(`[data-id=${id}] i`);
     if (i) i.style.backgroundImage = `url(${url})`;
   }
@@ -111,9 +123,19 @@ export class Desk {
     this.watch.classList.toggle('now', now);
     this.set('watch', this.watch, text);
   }
-  show(html: string | null) {
+  show(html: string | null, wide = false) {
     this.card.classList.toggle('hidden', html === null);
-    if (html !== null) this.set('card', this.card, html);
+    this.card.classList.toggle('wide', wide);
+    if (html !== null && !this.busy) this.set('card', this.card, html);
+  }
+  top() {
+    this.card.scrollTop = 0;
+  }
+  /** the way to the council; it lights up when somebody is waiting */
+  council(calls: string, shown: boolean) {
+    this.hall.classList.toggle('hidden', !shown);
+    this.hall.classList.toggle('now', !!calls);
+    this.set('hall', this.hall, `Council${calls ? `<small>${calls}</small>` : ''}`);
   }
   say(text: string, bad = false) {
     this.note.textContent = text;

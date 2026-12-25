@@ -247,7 +247,7 @@ export class Buses {
       a.st = 'ride';
       b.on.push(a);
       this.rides++;
-      if (!a.who.kid) paid += FARE;
+      if (!a.who.kid && !this.plan.fx.freeBus) paid += FARE;
     }
     if (paid) this.onFare(paid, b.g.position);
   }

@@ -181,11 +181,12 @@ export class Land {
     this.cut.set(n, { g: -3, to });
   }
   /** trees falling, and growing back over a day */
+  regrow = 1;
   tick(dt: number) {
     if (!this.cut.size) return;
     for (const [n, c] of this.cut) {
       const was = c.g;
-      c.g += c.g < 0 ? dt : dt / 150;
+      c.g += c.g < 0 ? dt : (dt * this.regrow) / 150;
       if (was < 0 && c.g >= 0) c.g = 0.001;
       if (c.g >= 1) this.cut.delete(n);
       this.stand(n);

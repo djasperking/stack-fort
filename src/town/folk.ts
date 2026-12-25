@@ -13,7 +13,7 @@ import { GATE, GATE_X, GROWN, H, HALF_Z, RIVER, SCHOOL_AGE, SPEC, at, idx, river
 export const PEOPLE = [...NAMES, 'Alma', 'Bo', 'Cato', 'Dov', 'Esme', 'Finn', 'Greta', 'Hugo', 'Iris', 'Jude', 'Kit', 'Lena', 'Milo', 'Noor', 'Otto', 'Petra', 'Quinn', 'Rosa', 'Silas', 'Thea', 'Uma', 'Vik', 'Willa', 'Yara', 'Zeb', 'Ada', 'Basil', 'Cora'];
 const LOOKS = ['folk1', 'folk2', 'folk3', 'folk4', 'folk5', 'folk6', 'folk7', 'folk8', 'elin', 'tam', 'wren'];
 /** what people wear at work */
-const TRADES: Partial<Record<Kind, string>> = { camp: 'jack', mill: 'sawyer', dock: 'fisher', smoke: 'chef', depot: 'hauler', post: 'archer', yard: 'smith', garage: 'driver' };
+const TRADES: Partial<Record<Kind, string>> = { camp: 'jack', mill: 'sawyer', dock: 'fisher', smoke: 'chef', depot: 'hauler', post: 'archer', yard: 'smith', garage: 'driver', power: 'smith' };
 /** most work is done by day; the guards sleep then, and leave for their posts in the afternoon */
 const shift = (b: Building, hour: number) => (b.kind === 'post' ? hour > 15.5 || hour < 5.8 : hour > 5 && hour < 17.6);
 const setOff = (b: Building, hour: number) => (b.kind === 'post' ? hour > 15.5 || hour < 2 : hour > 5 && hour < 16);
@@ -263,7 +263,14 @@ export class Folk {
     return [...(cells.length > 1 ? lane(cells, 2.55) : []), to.clone()];
   }
   /** a place to stand that is not inside the stalls, the well or the flower beds */
+  /** it is election day, and everyone has somewhere to be */
+  voting = false;
   private spot(b: Building) {
+    if (b.kind === 'stage') return V(rand(-3.5, 3.5), rand(3.6, 5.2)).applyAxisAngle(UP, (b.turn * Math.PI) / 2);
+    if (b.kind === 'lantern') {
+      const t = rand(0, 6.28);
+      return V(Math.cos(t) * 4.1, Math.sin(t) * 4.1);
+    }
     if (b.kind === 'well') {
       const t = rand(0, 6.28);
       return V(Math.cos(t) * 1.7, Math.sin(t) * 1.7);
@@ -475,7 +482,7 @@ export class Folk {
         const w: [Building, number][] = [];
         for (const b of this.plan.list) {
           if (!b.linked || b === a.home || b === a.to || SPEC[b.kind].jobs) continue;
-          const k = { hall: 0.7, cottage: 0.12, house: 0.12, well: 1, garden: 1, market: 2.2, park: 2, camp: 0, mill: 0, dock: 0, smoke: 0, depot: 0, post: 0, yard: 0, school: 0, clinic: 0, garage: 0, stop: 0, flats: 0.12 }[b.kind], d = this.plan.middle(b).distanceTo(a.pos);
+          const k = { hall: this.voting ? 14 : 0.7, cottage: 0.12, house: 0.12, well: 1, garden: 1, market: 2.2, park: 2, camp: 0, mill: 0, dock: 0, smoke: 0, depot: 0, post: 0, yard: 0, school: 0, clinic: 0, garage: 0, stop: 0, flats: 0.12, tower: 0, power: 0, stage: hour > 14 ? 5 : 0.8, lantern: 2.2 }[b.kind], d = this.plan.middle(b).distanceTo(a.pos);
           w.push([b, k / (1 + d / 30)]);
         }
         let r = Math.random() * w.reduce((s, o) => s + o[1], 0);

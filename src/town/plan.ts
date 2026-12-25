@@ -38,7 +38,7 @@ export const GATE_X = cx(GATE);
 /** how many seconds of play a day lasts */
 export const DAY = 160;
 
-export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park' | 'camp' | 'mill' | 'dock' | 'smoke' | 'depot' | 'post' | 'yard' | 'school' | 'clinic' | 'garage' | 'stop' | 'flats';
+export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park' | 'camp' | 'mill' | 'dock' | 'smoke' | 'depot' | 'post' | 'yard' | 'school' | 'clinic' | 'garage' | 'stop' | 'flats' | 'tower' | 'power' | 'stage' | 'lantern';
 export type Good = 'log' | 'plank' | 'fish' | 'smoked';
 export const GOODS: Record<Good, { name: string; price: number; line: 'timber' | 'fish' }> = {
   log: { name: 'logs', price: 3, line: 'timber' },
@@ -94,6 +94,10 @@ export const SPEC: Record<Kind, Spec> = {
   garage: { name: 'Bus garage', text: 'Runs two buses round every bus stop in town. Build at least one stop.', cost: 500, keep: 20, size: 2, jobs: 2 },
   stop: { name: 'Bus stop', text: 'People living near a stop can use a school, clinic, market or park near any other stop.', cost: 80, keep: 2, size: 1, reach: 4 },
   flats: { name: 'Town flats', text: 'Homes for 18 people.', cost: 1000, keep: 6, size: 1, beds: 18 },
+  tower: { name: 'Water tower', text: 'Clean water for every home on a road, all over town.', cost: 3000, keep: 25, size: 1 },
+  power: { name: 'Power house', text: 'While it runs, every workplace makes a fifth more.', cost: 5000, keep: 60, size: 2, jobs: 3 },
+  stage: { name: 'Theatre', text: 'A play every evening. The whole town is happier for it.', cost: 4500, keep: 40, size: 2 },
+  lantern: { name: 'The Great Lantern', text: 'It can be seen from the top of the pass. People are happier, guards see further, and families follow it here.', cost: 12000, keep: 50, size: 2 },
 };
 /** a market with its hall built serves more people, and they spend more */
 export const HALL_SERVES = 120, HALL_COST = 900;
@@ -156,7 +160,17 @@ export interface Building {
 }
 const nothing = () => ({ water: false, food: false, shop: false, park: false, work: false, school: false, clinic: false });
 
+/** what the council, the budgets and the big plans change; the rest of the town reads these */
+export interface Fx {
+  work: number; sale: number; tax: number; keep: number; mood: number; grow: number; food: number; trees: number; learn: number; shots: number; mend: number; visit: number; ill: number; freeBus: boolean;
+  /** coins a day, on top of the ordinary running costs */
+  cost: number;
+}
+export const plain = (): Fx => ({ work: 1, sale: 1, tax: 1, keep: 1, mood: 0, grow: 1, food: 0, trees: 1, learn: 0, shots: 1, mend: 1, visit: 1, ill: 1, freeBus: false, cost: 0 });
+
 export class Plan {
+  /** what the council, the budgets and the big plans change */
+  fx = plain();
   road = new Uint8Array(W * H);
   /** which building stands on a square */
   on: (Building | null)[] = new Array(W * H).fill(null);
@@ -307,7 +321,7 @@ export class Plan {
     }
     const need = (h: Building) => Math.max(1, h.people.length + h.due);
     // food is carried all over town, oldest homes first
-    let food = this.list.reduce((a, b) => a + (b.kind === 'garden' && b.linked ? SPEC.garden.serves! : b.kind === 'hall' ? 12 : 0), 0) + this.supper;
+    let food = this.list.reduce((a, b) => a + (b.kind === 'garden' && b.linked ? SPEC.garden.serves! : b.kind === 'hall' ? 12 : 0), 0) + this.supper + this.fx.food;
     const idle = this.people < 20;
     for (const h of homes) {
       if (!h.linked) continue;
@@ -318,6 +332,7 @@ export class Plan {
     }
     const line = this.line.map((b) => this.middle(b)), byBus = (p: THREE.Vector3) => line.some((s) => s.distanceTo(p) <= (SPEC.stop.reach! + 0.5) * CELL);
     const stops = new Set(homes.filter((h) => line.length && byBus(this.middle(h))));
+    if (this.list.some((b) => b.kind === 'tower' && b.linked)) for (const h of homes) h.has.water = h.linked;
     for (const n of ['water', 'shop', 'park', 'school', 'clinic'] as const)
       for (const b of this.list) {
         if (!(b.kind === NEEDS[n].from || (n === 'water' && b.kind === 'hall')) || !b.linked) continue;
@@ -343,7 +358,7 @@ export class Plan {
   private wish(h: Building, poor: boolean) {
     if (h.down) return 15;
     if (!h.linked) return 5;
-    let s = 8 + RATES[this.rate].mood;
+    let s = 8 + RATES[this.rate].mood + this.fx.mood;
     for (const n of Object.keys(NEEDS) as Need[]) 
       // a school and a clinic are missed more than they are praised
       if (n === 'school' || n === 'clinic') s += h.has[n] ? 5 : this.wants(h, n) ? -NEEDS[n].worth : 0;
@@ -361,10 +376,10 @@ export class Plan {
   }
   /** coins in and out over a whole day, market visits apart */
   get taxes() {
-    return this.list.reduce((a, b) => a + (b.people.length * RATES[this.rate].tax * b.happy) / 100, 0);
+    return this.list.reduce((a, b) => a + (b.people.length * RATES[this.rate].tax * b.happy) / 100, 0) * this.fx.tax;
   }
   get upkeep() {
-    return this.list.reduce((a, b) => a + SPEC[b.kind].keep, 0) + this.road.reduce((a, b) => a + b, 0) * ROAD_KEEP;
+    return (this.list.reduce((a, b) => a + SPEC[b.kind].keep, 0) + this.road.reduce((a, b) => a + b, 0) * ROAD_KEEP) * this.fx.keep;
   }
 
   /* ---------------------------------------------------------------- work */

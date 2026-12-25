@@ -33,7 +33,7 @@ interface Raider extends Mark {
 interface Arrow { from: THREE.Vector3; to: Mark; t: number; time: number; hurt: number; last: THREE.Vector3 }
 interface Guard { cool: number; yaw: number; busy: number }
 interface Damage { pos: THREE.Vector3; yaw: number; piece: number; b: Building | null }
-export interface SavedSiege { hp?: number[][]; lvl?: number; next?: number; rank?: number; held?: number; spots?: number[] }
+export interface SavedSiege { hp?: number[][]; lvl?: number; next?: number; rank?: number; held?: number; spots?: number[]; long?: number }
 
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), P0 = new THREE.Vector3(), AHEAD = new THREE.Vector3(0, 0, 1), HAND = new THREE.Matrix4(), WHITE = new THREE.Color(1, 1, 1), GREEN = new THREE.Color(0x4f6a48);
 /** where the guards stand on top of their post */
@@ -50,6 +50,8 @@ export class Siege {
   /** how hard they come: up each time the wall holds, down when it does not */
   rank = 0;
   held = 0;
+  /** the last great night, when everything sees the Lantern: 0 not yet, 1 they are coming, 2 it is over */
+  long = 0;
   /** the stretches they will make for */
   spots: number[] = [];
   active = false;
@@ -223,12 +225,13 @@ export class Siege {
     this.next = s.next ?? -1;
     this.rank = s.rank ?? 0;
     this.held = s.held ?? 0;
+    this.long = s.long ?? 0;
     this.spots = (s.spots ?? []).filter((i) => PIECES[i] && !PIECES[i].safe);
     PIECES.forEach((_, i) => this.show(i, true));
     this.sign();
   }
   get saved(): SavedSiege {
-    return { hp: PIECES.map((p, i) => [i, Math.round(p.hp)]).filter(([, hp]) => hp < this.max), lvl: this.level, next: this.next, rank: this.rank, held: this.held, spots: this.spots };
+    return { hp: PIECES.map((p, i) => [i, Math.round(p.hp)]).filter(([, hp]) => hp < this.max), lvl: this.level, next: this.next, rank: this.rank, held: this.held, spots: this.spots, long: this.long };
   }
 
   /* ---------------------------------------------------------------- when they come, and where */
@@ -241,7 +244,7 @@ export class Siege {
   }
   /** towards the smell of supper: the stretch of wall nearest somebody's home */
   private aim() {
-    const homes = this.plan.list.filter((b) => b.people.length), n = 1 + +(this.rank >= 4) + +(this.rank >= 9);
+    const homes = this.plan.list.filter((b) => b.people.length), n = this.long === 1 ? 3 : 1 + +(this.rank >= 4) + +(this.rank >= 9);
     this.spots = [];
     for (let tries = 0; tries < 12 && this.spots.length < n; tries++) {
       const p = homes.length ? this.plan.middle(pick(homes)) : V(-30, 10), bank = Math.sign(p.x - riverX(p.z));
@@ -277,14 +280,15 @@ export class Siege {
   }
   /** how many are coming, for a town of this size */
   get size() {
-    return Math.round(Math.min(MOST, 8 + this.rank * 2.6, 7 + this.plan.people * 0.42));
+    const n = Math.min(MOST, 8 + this.rank * 2.6, 7 + this.plan.people * 0.42);
+    return Math.round(this.long === 1 ? Math.min(MOST, Math.max(40, n * 1.5)) : n);
   }
   private begin() {
     if (!this.spots.length) this.aim();
     if (!this.spots.length) return;
     this.active = true;
     this.t = this.killed = this.broke = this.wrecked = 0;
-    const n = this.size, brutes = this.rank < 3 ? 0 : Math.min(8, Math.floor(this.rank / 3)), boss = this.rank % 10 === 9;
+    const n = this.size, brutes = this.rank < 3 ? 0 : Math.min(8, Math.floor(this.rank / 3)), boss = this.long === 1 || this.rank % 10 === 9;
     for (let i = 0; i < n; i++) {
       const look = boss && i === n - 1 ? 3 : i < brutes ? 2 : Math.random() < 0.5 ? 0 : 1, s = this.spots[i % this.spots.length];
       // the stretch itself or one beside it on the same side
@@ -307,6 +311,7 @@ export class Siege {
     if (won) {
       this.held++;
       this.rank++;
+      if (this.long === 1) this.long = 2;
     } else this.rank = Math.max(0, this.rank - 2);
     this.plan.fear = won ? -4 : 16;
     // one quiet night, then the next
@@ -486,7 +491,7 @@ export class Siege {
         o.busy = LOOSE * 0.5;
         o.yaw = dampAngle(o.yaw, Math.atan2(t.x - m.x, t.z - m.z), 9, dt);
         if (o.cool > 0) continue;
-        o.cool = LOOSE * rand(0.95, 1.1);
+        o.cool = (LOOSE / this.plan.fx.shots) * rand(0.95, 1.1);
         o.busy = LOOSE * 0.5;
         const from = V(m.x + STAND[i][0] + Math.sin(o.yaw) * 0.6, m.z + STAND[i][1] + Math.cos(o.yaw) * 0.6, DECK + 1.4), far = Math.hypot(t.x - from.x, t.z - from.z), hurt = b.level ? 2 : 1;
         t.coming += hurt;
@@ -557,7 +562,7 @@ export class Siege {
     if (!men) return;
     const l = this.damage().slice(0, Math.max(1, Math.ceil(men / 3)));
     if (!l.length) return;
-    let work = (men * MEND * dt) / (DAY * (11 / 24));
+    let work = (men * MEND * this.plan.fx.mend * dt) / (DAY * (11 / 24));
     const want = work / PER_PLANK, store = this.plan.list.filter((b) => SPEC[b.kind].room && b.stock.plank > 0.01).sort((a, b) => b.stock.plank - a.stock.plank)[0];
     if (store) store.stock.plank = Math.max(0, store.stock.plank - want);
     else {

@@ -1094,12 +1094,38 @@ body.town #edge {
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
-.t-stats {
+.t-left {
   position: absolute;
   top: calc(max(12px, env(safe-area-inset-top)) + 52px);
   left: 12px;
   width: 142px;
+  display: grid;
+  gap: 6px;
+}
+.t-stats {
   padding: 7px 11px;
+}
+#town .t-hall {
+  min-height: 38px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font: 700 14px/1.15 var(--head);
+  letter-spacing: 0.03em;
+}
+#town .t-hall.hidden {
+  display: none;
+}
+#town .t-hall small {
+  display: block;
+  margin-top: 2px;
+  font: 600 12px/1.15 var(--head);
+}
+#town .t-hall.now {
+  border-color: #ffd98a;
+  background: var(--amber);
+  color: #15120c;
 }
 .t-stats p {
   margin: 0;
@@ -1362,11 +1388,11 @@ body.town #story {
   #pick {
     grid-template-columns: repeat(2, 1fr);
   }
-  .t-stats,
+  .t-left,
   .t-clock {
     top: calc(max(12px, env(safe-area-inset-top)) + 112px);
   }
-  .t-stats {
+  .t-left {
     width: 128px;
   }
   .t-note {
@@ -1432,5 +1458,155 @@ body.town #story {
   #town .t-watch {
     top: calc(max(12px, env(safe-area-inset-top)) + 214px);
     max-width: 150px;
+  }
+}
+
+/* the council: a wider card that scrolls */
+.t-card.wide {
+  left: 166px;
+  width: 372px;
+  max-width: calc(100vw - 240px);
+  max-height: calc(100vh - 250px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  background: rgba(16, 18, 22, 0.94);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
+}
+.t-card.wide nav {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin-bottom: 9px;
+}
+#town .t-card nav button {
+  padding: 0 4px;
+  font-size: 13px;
+}
+#town .t-card button:disabled {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--mute);
+  cursor: default;
+}
+.t-card section {
+  margin: 0 0 7px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+}
+.t-card section.on {
+  background: rgba(143, 224, 90, 0.13);
+}
+.t-card section > img {
+  float: right;
+  width: 76px;
+  height: 76px;
+  margin-left: 6px;
+}
+.t-card section b,
+.t-card .seats b {
+  font: 700 15px/1.25 var(--head);
+  letter-spacing: 0.02em;
+}
+.t-card section p {
+  margin: 2px 0 4px;
+}
+.t-card small {
+  color: var(--mute);
+  font: 500 13px/1.3 var(--body);
+}
+.t-card section > small {
+  margin-left: 8px;
+}
+.t-card section > small:first-child {
+  margin-left: 0;
+}
+.t-card .odds {
+  display: flex;
+  gap: 12px;
+}
+.t-card .odds b {
+  font: 700 14px/1.3 var(--head);
+}
+.t-card .vote {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 122, 90, 0.18);
+}
+.t-card .vote.won {
+  background: rgba(143, 224, 90, 0.2);
+}
+.t-card .seats {
+  margin: 8px 0;
+}
+.t-card .seats li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 3px 0;
+}
+.t-card .seats li::before {
+  display: none;
+}
+.t-card .seats img,
+.t-card .seats i {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  color: #15120c;
+  font: 700 17px/36px var(--head);
+  text-align: center;
+}
+.t-card .bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.t-card .bar span {
+  flex: 0 0 116px;
+}
+.t-card .bar u {
+  flex: 1;
+  height: 9px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.t-card .bar s {
+  display: block;
+  height: 100%;
+}
+.t-card .man {
+  align-items: center;
+  flex-wrap: nowrap;
+  padding-top: 5px;
+}
+.t-card .man span {
+  flex: 1;
+}
+.t-card .picks {
+  display: grid;
+}
+#town .t-card .picks button {
+  padding: 9px 13px;
+  text-align: left;
+}
+#town .t-card .picks small {
+  display: block;
+  margin-top: 3px;
+  color: #3d3114;
+}
+@media (max-width: 640px) {
+  .t-card.wide {
+    left: 12px;
+    right: 66px;
+    width: auto;
+    max-width: none;
+    max-height: 60vh;
+    z-index: 2;
   }
 }
