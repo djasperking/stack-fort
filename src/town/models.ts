@@ -4,7 +4,7 @@ import { buildHouse, pitchedRoof, type HouseLook } from '../game/nature';
 import { surface } from '../game/surfaces';
 import { thing } from '../game/kit';
 import { mat, part, rbox, seeded, mergeByMaterial } from '../game/util';
-import { signBoard, wood } from '../forest/models';
+import { buildForklift, buildSawBench, signBoard, wood } from '../forest/models';
 import type { Kind } from './plan';
 
 /** every window in town; they light up at dusk */
@@ -162,13 +162,150 @@ function park(seed: number) {
   return g;
 }
 
+/** the lumber camp: a lean-to with bunks and axes, a chopping block, and room at the front for the logs */
+function camp() {
+  const g = new THREE.Group(), w = wood(), dirt = mat(0x9a8058, 1), steel = mat(0xb8bec6, 0.35, 0.4), red = mat(0xb03a2a, 0.7);
+  part(rbox(5.8, 0.06, 5.8, 0.02), dirt, 0, 0.03, 0, g);
+  part(rbox(4.6, 2.3, 0.14, 0.02), w, -0.4, 1.15, -2.6, g);
+  for (const x of [-2.6, 1.8]) {
+    part(rbox(0.14, 2.0, 2.2, 0.02), w, x, 1.0, -1.5, g);
+    part(rbox(0.16, 2.9, 0.16, 0.03), w, x, 1.45, -0.4, g);
+  }
+  const r = pitchedRoof(5.2, 2.6, 0.9, 'thatch', 0.35);
+  r.position.set(-0.4, 2.4, -1.5);
+  g.add(r);
+  const sign = signBoard('LUMBER CAMP', 2.6, 0.5);
+  sign.position.set(-0.4, 2.35, 0.1);
+  g.add(sign);
+  part(rbox(1.9, 0.35, 0.8, 0.05), mat(0x7a8a5a, 1), -1.4, 0.4, -2.0, g);
+  // axes on the wall
+  for (const x of [0.2, 0.7, 1.2]) {
+    part(new THREE.CylinderGeometry(0.03, 0.035, 0.9, 7), w, x, 1.2, -2.48, g);
+    part(rbox(0.24, 0.16, 0.04, 0.01), steel, x + 0.08, 1.6, -2.46, g);
+  }
+  part(new THREE.CylinderGeometry(0.4, 0.44, 0.5, 14), w, 1.9, 0.3, 1.2, g);
+  part(rbox(0.7, 0.5, 0.45, 0.06), red, 2.4, 0.28, -0.1, g);
+  const s = thing('tree_stump_01', 2.4, 0.05, 2.4, 1, 0.8);
+  if (s) g.add(s);
+  return g;
+}
+
+/** the sawmill: a long open shed with the saw running down the middle; logs on the left, planks on the right */
+function mill() {
+  const g = new THREE.Group(), w = wood(), H = 3.4;
+  part(rbox(11.6, 0.1, 11.4, 0.02), mat(0xa99a80, 0.95), 0, 0.05, 0, g);
+  for (const x of [-4.6, 0, 4.6]) for (const z of [-4.6, 1.4]) part(rbox(0.26, H, 0.26, 0.04), w, x, H / 2, z, g);
+  part(rbox(9.4, 2.2, 0.14, 0.02), w, 0, 1.1, -4.7, g);
+  const r = pitchedRoof(9.8, 6.2, 1.7, 'rooftile', 0.4);
+  r.position.set(0, H, -1.6);
+  g.add(r);
+  const sign = signBoard('SAWMILL', 3.6, 0.7);
+  sign.position.set(0, H + 0.1, 1.85);
+  g.add(sign);
+  const saw = buildSawBench();
+  saw.g.position.set(0, 0.1, -0.2);
+  saw.blade.name = 'blade';
+  g.add(saw.g);
+  // sawdust, and a heap of offcuts
+  part(new THREE.ConeGeometry(0.9, 0.6, 14), mat(0xe2c48a, 1), 0.6, 0.35, -2.2, g);
+  for (let i = 0; i < 6; i++) part(rbox(0.9, 0.08, 0.16, 0.01), w, 4.2 + (i % 2) * 0.1, 0.15 + i * 0.08, -3.4, g).rotation.y = i * 0.5;
+  return g;
+}
+
+/** the fishing dock's shed on the bank; the jetty is built out to the water separately */
+function dock() {
+  const g = new THREE.Group(), w = wood(), blue = mat(0x2f6f95, 0.75), white = mat(0xf0ece0, 0.8);
+  part(rbox(5.9, 0.07, 5.9, 0.02), w, 0, 0.035, 0, g);
+  part(rbox(3.2, 2.2, 2.2, 0.04), blue, -1.1, 1.15, -1.4, g);
+  part(rbox(0.9, 1.7, 0.08, 0.02), white, -1.6, 0.95, -0.28, g);
+  part(rbox(0.7, 0.7, 0.08, 0.02), white, -0.4, 1.35, -0.28, g);
+  part(rbox(0.55, 0.55, 0.1, 0.01), glass, -0.4, 1.35, -0.27, g);
+  const r = pitchedRoof(3.2, 2.2, 1.0, 'roofgrey', 0.3);
+  r.position.set(-1.1, 2.25, -1.4);
+  g.add(r);
+  const sign = signBoard('FRESH FISH', 2.2, 0.45);
+  sign.position.set(-1.1, 2.15, -0.2);
+  g.add(sign);
+  // nets drying on a rack
+  const net = new THREE.MeshStandardMaterial({ color: 0x3f8f7a, wireframe: true });
+  for (const x of [1.0, 2.7]) part(rbox(0.1, 1.8, 0.1, 0.02), w, x, 0.9, -2.4, g);
+  part(rbox(1.9, 0.08, 0.08, 0.02), w, 1.85, 1.75, -2.4, g);
+  part(new THREE.PlaneGeometry(1.6, 1.3, 10, 8), net, 1.85, 1.1, -2.36, g);
+  for (const [n, x, z] of [['wine_barrel_01', 2.4, -1.3], ['wicker_basket_01', 1.4, -1.2]] as const) {
+    const b = thing(n, x, 0.07, z, x, 1.1);
+    if (b) g.add(b);
+  }
+  return g;
+}
+
+/** the smokehouse: a brick kiln with a tall chimney, racks of fish and a bench */
+function smoke() {
+  const g = new THREE.Group(), w = wood(), brick = mat(0x9a5240, 0.95), dark = mat(0x3a3230, 0.9);
+  part(rbox(5.9, 0.07, 5.9, 0.02), mat(0xb5ab98, 0.95), 0, 0.035, 0, g);
+  part(rbox(4.2, 2.3, 2.6, 0.05), brick, -0.4, 1.2, -1.3, g);
+  const r = pitchedRoof(4.2, 2.6, 1.3, 'rooftile', 0.3);
+  r.position.set(-0.4, 2.35, -1.3);
+  g.add(r);
+  part(rbox(0.8, 3.0, 0.8, 0.04), brick, -1.8, 3.4, -1.7, g);
+  part(rbox(1.0, 0.2, 1.0, 0.03), dark, -1.8, 4.95, -1.7, g);
+  part(rbox(1.5, 1.7, 0.1, 0.02), dark, -1.1, 0.95, 0.02, g);
+  part(rbox(1.2, 0.35, 0.12, 0.02), mat(0xff7a1a, 0.6, 0, 0xff5a00, 1.4), -1.1, 0.35, 0.04, g);
+  const sign = signBoard('SMOKEHOUSE', 2.4, 0.45);
+  sign.position.set(-0.4, 2.3, 0.1);
+  g.add(sign);
+  // fish hanging on a rack
+  const fish = mat(0xc98a3a, 0.45, 0.2);
+  for (const x of [0.5, 2.6]) part(rbox(0.1, 1.9, 0.1, 0.02), w, x, 0.95, 1.0, g);
+  for (const y of [1.0, 1.8]) {
+    part(rbox(2.2, 0.06, 0.06, 0.01), w, 1.55, y, 1.0, g);
+    for (let i = 0; i < 8; i++) part(new THREE.SphereGeometry(0.1, 7, 6), fish, 0.72 + i * 0.24, y - 0.28, 1.0, g).scale.set(0.45, 2.3, 0.9);
+  }
+  part(rbox(1.6, 0.1, 0.7, 0.02), w, -1.6, 0.85, 1.6, g);
+  for (const x of [-2.3, -0.9]) part(rbox(0.1, 0.8, 0.6, 0.02), w, x, 0.42, 1.6, g);
+  return g;
+}
+
+/** the trading post: a raised store with open doors, and a yard in front with a forklift */
+function depot() {
+  const g = new THREE.Group(), w = wood(), wall = mat(0x8a5a3a, 0.9), steel = mat(0x5a6470, 0.5, 0.3), H = 3.6;
+  part(rbox(11.7, 0.1, 11.7, 0.02), mat(0xa8a598, 0.95), 0, 0.05, 0, g);
+  part(rbox(10.6, H, 0.2, 0.03), wall, 0, H / 2, -5.4, g);
+  for (const x of [-5.3, 5.3]) part(rbox(0.2, H, 5.4, 0.03), wall, x, H / 2, -2.7, g);
+  for (const x of [-3.6, 0, 3.6]) {
+    part(rbox(1.5, 0.9, 0.1, 0.02), w, x, 2.4, -5.5, g);
+    part(rbox(1.3, 0.7, 0.12, 0.01), glass, x, 2.4, -5.52, g);
+  }
+  for (const x of [-5.3, -1.8, 1.8, 5.3]) part(rbox(0.3, H, 0.3, 0.04), w, x, H / 2, 0, g);
+  part(rbox(10.9, 0.5, 0.3, 0.03), w, 0, H - 0.1, 0, g);
+  const r = pitchedRoof(10.8, 5.6, 1.7, 'roofgrey', 0.4);
+  r.position.set(0, H + 0.1, -2.7);
+  g.add(r);
+  const sign = signBoard('TRADING POST', 5.4, 0.85);
+  sign.position.set(0, H + 0.55, 0.3);
+  g.add(sign);
+  for (const x of [-3.55, 0, 3.55]) part(rbox(0.1, 0.1, 5.2, 0.01), steel, x, 0.13, -2.7, g);
+  // parked, with nobody at the wheel
+  const f = buildForklift().g;
+  f.traverse((o) => {
+    if (!(o as THREE.SkinnedMesh).isSkinnedMesh) return;
+    let top: THREE.Object3D = o;
+    while (top.parent && top.parent !== f) top = top.parent;
+    top.visible = false;
+  });
+  for (const c of [...f.children]) if (!c.visible) c.removeFromParent();
+  f.position.set(4.2, 0.1, 2.6);
+  f.rotation.y = -2.4;
+  g.add(f);
+  return g;
+}
+
 const made = new Map<string, THREE.Group>();
 /** a building's looks: the same few shapes again and again, so a whole town is cheap to draw */
 export function model(kind: Kind, seed: number) {
   const n = kind === 'cottage' ? seed % COTTAGES.length : kind === 'house' ? seed % HOUSES.length : kind === 'garden' || kind === 'park' ? seed % 2 : 0, key = kind + n;
   let g = made.get(key);
   if (!g) {
-    g = kind === 'cottage' ? buildHouse(COTTAGES[n], glass) : kind === 'house' ? buildHouse(HOUSES[n], glass) : kind === 'hall' ? hall() : kind === 'well' ? well() : kind === 'garden' ? garden(n + 3) : kind === 'market' ? market() : park(n + 5);
+    g = kind === 'cottage' ? buildHouse(COTTAGES[n], glass) : kind === 'house' ? buildHouse(HOUSES[n], glass) : kind === 'hall' ? hall() : kind === 'well' ? well() : kind === 'garden' ? garden(n + 3) : kind === 'market' ? market() : kind === 'park' ? park(n + 5) : { camp, mill, dock, smoke, depot }[kind]();
     if (kind === 'cottage') g.position.z = -0.4;
     if (kind === 'house') {
       g.position.z = -0.95;

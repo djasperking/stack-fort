@@ -47,6 +47,9 @@ export class Land {
   private leaves!: THREE.InstancedMesh;
   /** the trees inside the wall, by square: they come down when something is built there */
   private trees: { x: number; z: number; s: number; r: number; k: number; up: boolean }[] = [];
+  /** felled trees: how far they have grown back (below 0: still falling), and which way they fell */
+  private cut = new Map<number, { g: number; to: number }>();
+  private inTown: number[] = [];
   private pools: THREE.InstancedMesh;
   private poolMat: THREE.MeshBasicMaterial;
 
@@ -111,8 +114,10 @@ export class Land {
     // woods inside the wall: thick in the corners, thin towards the hall
     for (let k = 0; k < W * H; k++) {
       const p = at(k);
-      if (wet(k) || Math.hypot(p.x + 26, p.z - 14) < 40) continue;
-      const thick = Math.sin(p.x * 0.09 + 2) + Math.cos(p.z * 0.11 - p.x * 0.04);
+      // the edge of the great forest comes in over the west wall
+      const west = k % W < 3;
+      if (wet(k) || (!west && Math.hypot(p.x + 26, p.z - 14) < 40)) continue;
+      const thick = west ? 1 : Math.sin(p.x * 0.09 + 2) + Math.cos(p.z * 0.11 - p.x * 0.04);
       const n = thick > 0.75 ? 3 : thick > 0.1 ? 1 : 0;
       for (let i = 0; i < n; i++) spots.push({ x: p.x + (r() - 0.5) * 4.6, z: p.z + (r() - 0.5) * 4.6, s: 0.6 + r() * 0.45, r: r() * 6, k, up: true });
     }
@@ -125,6 +130,7 @@ export class Land {
       n++;
     }
     this.trees = spots;
+    this.inTown = spots.map((_, i) => i).filter((i) => spots[i].k >= 0);
     const P = firParts(), c = new THREE.Color();
     this.trunks = new THREE.InstancedMesh(P.trunk, P.bark, spots.length);
     this.leaves = new THREE.InstancedMesh(P.leaves, P.needles, spots.length);
@@ -139,9 +145,46 @@ export class Land {
     }
   }
   private stand(i: number) {
-    const t = this.trees[i], s = t.up ? t.s : 0.0001, m = new THREE.Matrix4().compose(new THREE.Vector3(t.x, 0, t.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, t.r, 0)), new THREE.Vector3(s, s, s));
+    const t = this.trees[i], c = t.up ? this.cut.get(i) : undefined, s = t.up ? t.s * (c ? Math.max(0.0001, c.g < 0 ? 1 : c.g) : 1) : 0.0001;
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, t.r, 0));
+    if (c && c.g < 0) {
+      // over it goes, slowly and then all at once
+      const f = Math.min(1, (c.g + 3) / 1.6);
+      q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(Math.cos(c.to), 0, -Math.sin(c.to)), f * f * 1.5));
+    }
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(t.x, 0, t.z), q, new THREE.Vector3(s, s, s));
     this.trunks.setMatrixAt(i, m);
     this.leaves.setMatrixAt(i, m);
+  }
+  /** the trees big enough to cut within so many squares */
+  timber(k: number, reach: number) {
+    const i = k % W, j = Math.floor(k / W);
+    return this.inTown.filter((n) => {
+      const t = this.trees[n];
+      return t.up && !((this.cut.get(n)?.g ?? 1) < 0.7) && Math.abs((t.k % W) - i) <= reach && Math.abs(Math.floor(t.k / W) - j) <= reach;
+    });
+  }
+  tree(n: number) {
+    return this.trees[n];
+  }
+  standing(n: number) {
+    return this.trees[n].up && (this.cut.get(n)?.g ?? 1) >= 0.7;
+  }
+  /** cut one down, falling away from whoever cut it */
+  fell(n: number, to = Math.random() * 6) {
+    this.cut.set(n, { g: -3, to });
+  }
+  /** trees falling, and growing back over a day */
+  tick(dt: number) {
+    if (!this.cut.size) return;
+    for (const [n, c] of this.cut) {
+      const was = c.g;
+      c.g += c.g < 0 ? dt : dt / 150;
+      if (was < 0 && c.g >= 0) c.g = 0.001;
+      if (c.g >= 1) this.cut.delete(n);
+      this.stand(n);
+    }
+    this.trunks.instanceMatrix.needsUpdate = this.leaves.instanceMatrix.needsUpdate = true;
   }
   /** from high up the shadows under a thousand trees cost a great deal and show very little */
   shade(on: boolean) {

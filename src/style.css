@@ -1101,11 +1101,23 @@ body.town #edge {
   width: 142px;
   padding: 7px 11px;
 }
-.t-stats div {
+.t-stats p {
+  margin: 0;
   display: flex;
   justify-content: space-between;
   font: 600 13px/1.65 var(--head);
   letter-spacing: 0.04em;
+}
+.t-stats em {
+  display: block;
+  margin: 5px 0 2px;
+  padding: 6px 0;
+  border-radius: 6px;
+  background: var(--amber);
+  color: #15120c;
+  font: 700 13px/1 var(--head);
+  letter-spacing: 0.03em;
+  text-align: center;
 }
 .t-stats span {
   color: var(--mute);
@@ -1205,6 +1217,44 @@ body.town #edge {
 }
 .t-bar .short small {
   color: #ff9a7a;
+}
+.t-bar .hint {
+  border-color: #8fe05a;
+  animation: t-hint 1.6s ease-in-out infinite;
+}
+@keyframes t-hint {
+  50% {
+    box-shadow: 0 0 0 4px rgba(143, 224, 90, 0.35);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-bar .hint {
+    animation: none;
+  }
+}
+.t-card table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 500 14px/1.55 var(--body);
+}
+.t-card td:last-child {
+  text-align: right;
+  font-weight: 700;
+}
+.t-card tr.sum td {
+  border-top: 1px solid var(--line);
+}
+.t-card .up {
+  color: #8fe05a;
+}
+.t-card h5 {
+  margin: 9px 0 3px;
+  color: var(--mute);
+  font: 600 13px/1.2 var(--head);
+  letter-spacing: 0.04em;
+}
+.t-card button[aria-pressed='false'] {
+  background: rgba(255, 255, 255, 0.12);
 }
 .t-bar button[aria-pressed='true'] {
   border-color: var(--amber);
@@ -1338,4 +1388,13 @@ body.town #story {
 
 .credit a {
   color: inherit;
+}
+#town .t-card button[aria-pressed='false']:not(.soft) {
+  color: var(--ink);
+}
+@media (max-width: 640px) {
+  .t-card {
+    max-height: 56vh;
+    overflow-y: auto;
+  }
 }

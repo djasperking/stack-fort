@@ -3,7 +3,8 @@ import { ROAD_COST, SPEC, type Kind } from './plan';
 
 export type Tool = Kind | 'road' | 'remove' | null;
 const TOOLS: [Exclude<Tool, null>, string][] = [
-  ['road', 'Road'], ['cottage', 'Cottage'], ['well', 'Well'], ['garden', 'Garden'], ['market', 'Market'], ['park', 'Park'], ['house', 'Family house'], ['remove', 'Remove'],
+  ['road', 'Road'], ['remove', 'Remove'], ['cottage', 'Cottage'], ['house', 'Family house'], ['well', 'Well'], ['garden', 'Garden'], ['market', 'Market'], ['park', 'Park'],
+  ['camp', 'Lumber camp'], ['mill', 'Sawmill'], ['dock', 'Fishing dock'], ['smoke', 'Smokehouse'], ['depot', 'Trading post'],
 ];
 const ICON: Record<string, string> = {
   road: '<path d="M10 42 20 6h8l10 36z" fill="#63666a"/><path d="M24 9v6M24 20v7M24 32v8" stroke="#f0ecdf" stroke-width="2.4"/>',
@@ -17,11 +18,11 @@ const make = (tag: string, cls = '', html = '') => {
 };
 export const safe = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
-export interface Figures { people: number; beds: number; happy: number; food: number; fed: number; perDay: number; day: number; hour: number }
+export interface Figures { people: number; beds: number; happy: number; food: number; fed: number; working: number; jobs: number; perDay: number; day: number; hour: number }
 
 export class Desk {
   private root = make('div');
-  private stats = make('div', 't-stats');
+  private stats = make('button', 't-stats');
   private clock = make('div', 't-clock', '<b></b><span></span>');
   private bar = make('div', 't-bar');
   private card = make('div', 't-card hidden');
@@ -56,6 +57,8 @@ export class Desk {
       b.onclick = () => this.onView(z, r);
       view.append(b);
     }
+    this.stats.setAttribute('aria-label', 'Town money and figures');
+    this.stats.onclick = () => this.onCard('money');
     this.root.append(this.stats, this.clock, view, this.note, this.card, this.bar);
     this.card.addEventListener('click', (e) => {
       const act = (e.target as HTMLElement).closest('button')?.dataset.act;
@@ -68,6 +71,16 @@ export class Desk {
     document.getElementById('hud')!.append(this.root);
   }
 
+  /** the building the mayor's present job calls for: brought into view, with a glow */
+  hint(id: Kind | null) {
+    if (this.keys.hint === String(id)) return;
+    this.keys.hint = String(id);
+    for (const b of this.bar.querySelectorAll<HTMLElement>('button')) {
+      const on = b.dataset.id === id;
+      b.classList.toggle('hint', on);
+      if (on) this.bar.scrollTo({ left: b.offsetLeft - this.bar.clientWidth / 2 + b.offsetWidth / 2, behavior: 'smooth' });
+    }
+  }
   picture(id: Kind, url: string) {
     const i = this.bar.querySelector<HTMLElement>(`[data-id=${id}] i`);
     if (i) i.style.backgroundImage = `url(${url})`;
@@ -85,8 +98,8 @@ export class Desk {
     for (const b of this.clock.querySelectorAll<HTMLElement>('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.n) === n));
   }
   figures(f: Figures) {
-    const h = Math.floor(f.hour), m = Math.floor((f.hour % 1) * 6) * 10, row = (k: string, v: string, bad = false) => `<div${bad ? ' class="bad"' : ''}><span>${k}</span><b>${v}</b></div>`;
-    this.set('stats', this.stats, row('People', `${f.people} / ${f.beds}`) + row('Happy', `${Math.round(f.happy)}%`, f.people > 0 && f.happy < 45) + row('Food for', `${f.food}`, f.food < f.fed) + row('Each day', `${f.perDay >= 0 ? '+' : ''}${Math.round(f.perDay)}`, f.perDay < 0));
+    const h = Math.floor(f.hour), m = Math.floor((f.hour % 1) * 6) * 10, row = (k: string, v: string, bad = false) => `<p${bad ? ' class="bad"' : ''}><span>${k}</span><b>${v}</b></p>`;
+    this.set('stats', this.stats, row('People', `${f.people} / ${f.beds}`) + row('Happy', `${Math.round(f.happy)}%`, f.people > 0 && f.happy < 45) + row('Food for', `${f.food}`, f.food < f.fed) + row('Working', `${f.working} / ${f.jobs}`, f.jobs > 0 && f.working < f.jobs * 0.6) + row('Each day', `${f.perDay >= 0 ? '+' : ''}${Math.round(f.perDay)}`, f.perDay < 0) + '<em>Money and taxes</em>');
     this.set('clock', this.clock.querySelector('b')!, `Day ${f.day} <small>${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}</small>`);
   }
   show(html: string | null) {

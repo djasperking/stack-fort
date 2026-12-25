@@ -3,6 +3,7 @@
  * Nothing here draws anything, so the rules can be read (and checked) on their own.
  */
 import { V } from '../forest/models';
+import { clamp } from '../game/util';
 
 /** metres to a square, and the size of the town inside the fence */
 export const CELL = 6, W = 26, H = 20;
@@ -33,7 +34,23 @@ export const wet = (k: number) => {
 export const GATE = 8;
 export const GATE_X = cx(GATE);
 
-export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park';
+/** how many seconds of play a day lasts */
+export const DAY = 160;
+
+export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park' | 'camp' | 'mill' | 'dock' | 'smoke' | 'depot';
+export type Good = 'log' | 'plank' | 'fish' | 'smoked';
+export const GOODS: Record<Good, { name: string; price: number; line: 'timber' | 'fish' }> = {
+  log: { name: 'logs', price: 3, line: 'timber' },
+  plank: { name: 'planks', price: 8, line: 'timber' },
+  fish: { name: 'fish', price: 4, line: 'fish' },
+  smoked: { name: 'smoked fish', price: 9, line: 'fish' },
+};
+export const ALL_GOODS = Object.keys(GOODS) as Good[];
+/** what a buyer pays today: prices rise and fall a little from day to day */
+export const priceOf = (g: Good, day: number) => {
+  const p = ALL_GOODS.indexOf(g) * 1.9;
+  return GOODS[g].price * (1 + 0.16 * Math.sin(day * 1.1 + p) + 0.1 * Math.sin(day * 2.7 + p * 2));
+};
 export interface Spec {
   name: string;
   text: string;
@@ -47,26 +64,46 @@ export interface Spec {
   /** how many people it serves, and how far away (in squares) they may live */
   serves?: number;
   reach?: number;
+  /** people who can work there */
+  jobs?: number;
+  /** what the work turns into what, and how much one worker makes in a day */
+  from?: Good;
+  to?: Good;
+  each?: number;
+  /** goods it can store until a buyer comes */
+  room?: number;
 }
 export const SPEC: Record<Kind, Spec> = {
-  hall: { name: 'Town hall', text: 'The council, the stores and the first pump.', cost: 0, keep: 0, size: 2, serves: 12, reach: 7 },
+  hall: { name: 'Town hall', text: 'The council, the stores and the first pump.', cost: 0, keep: 0, size: 2, serves: 12, reach: 7, room: 40 },
   cottage: { name: 'Cottage', text: 'A home for 4 people.', cost: 120, keep: 0, size: 1, beds: 4 },
   house: { name: 'Family house', text: 'A home for 9 people.', cost: 320, keep: 0, size: 1, beds: 9 },
   well: { name: 'Well', text: 'Clean water for 30 people nearby.', cost: 150, keep: 6, size: 1, serves: 30, reach: 6 },
   garden: { name: 'Vegetable garden', text: 'Food for 14 people, anywhere in town.', cost: 120, keep: 8, size: 1, serves: 14 },
   market: { name: 'Market', text: 'Shops for 50 people nearby. Every visit earns a coin.', cost: 350, keep: 18, size: 1, serves: 50, reach: 9 },
   park: { name: 'Park', text: 'Somewhere green to sit, for 40 people nearby.', cost: 200, keep: 14, size: 1, serves: 40, reach: 7 },
+  camp: { name: 'Lumber camp', text: 'Fells the trees around it. They grow back in time.', cost: 250, keep: 8, size: 1, reach: 3, jobs: 4, to: 'log', each: 10 },
+  mill: { name: 'Sawmill', text: 'Saws logs into planks, worth more than twice as much.', cost: 450, keep: 16, size: 2, jobs: 5, from: 'log', to: 'plank', each: 10 },
+  dock: { name: 'Fishing dock', text: 'Catches fish to sell, and helps to feed the town.', cost: 300, keep: 10, size: 1, jobs: 4, to: 'fish', each: 9 },
+  smoke: { name: 'Smokehouse', text: 'Smokes fish so it keeps, and sells for more than twice as much.', cost: 400, keep: 14, size: 1, jobs: 3, from: 'fish', to: 'smoked', each: 13 },
+  depot: { name: 'Trading post', text: 'Stores 200 goods. Big lorries come here and pay a fifth more.', cost: 500, keep: 20, size: 2, jobs: 3, room: 200 },
 };
-export const ROAD_COST = 8, BRIDGE_COST = 60, ROAD_KEEP = 0.2, TAX = 13;
+/** coins a day to everyone with a job */
+export const WAGE = 8;
+/** low, fair and high: coins a head each day, and what it does to people's mood */
+export const RATES = [{ name: 'Low', tax: 8, mood: 6 }, { name: 'Fair', tax: 13, mood: 0 }, { name: 'High', tax: 18, mood: -20 }];
+/** fish a dock worker brings home for the town's own tables */
+const SUPPER = 3;
+export const ROAD_COST = 8, BRIDGE_COST = 60, ROAD_KEEP = 0.2;
 
-export type Need = 'water' | 'food' | 'shop' | 'park';
+export type Need = 'water' | 'food' | 'shop' | 'park' | 'work';
 export const NEEDS: Record<Need, { from: Kind; worth: number; short: string }> = {
   water: { from: 'well', worth: 25, short: 'NO WATER' },
   food: { from: 'garden', worth: 25, short: 'HUNGRY' },
-  shop: { from: 'market', worth: 15, short: 'NO MARKET' },
-  park: { from: 'park', worth: 15, short: 'NO PARK' },
+  shop: { from: 'market', worth: 14, short: 'NO MARKET' },
+  park: { from: 'park', worth: 14, short: 'NO PARK' },
+  work: { from: 'camp', worth: 14, short: 'NO WORK' },
 };
-export interface Person { name: string; look: number }
+export interface Person { name: string; look: number; job?: Building | null }
 export interface Building {
   kind: Kind;
   /** its north-west square */
@@ -82,7 +119,12 @@ export interface Building {
   happy: number;
   /** people on their way to live here */
   due: number;
+  /** goods waiting to be worked on, goods ready to go, and what is in store */
+  in: number;
+  out: number;
+  stock: Record<Good, number>;
 }
+const nothing = () => ({ water: false, food: false, shop: false, park: false, work: false });
 
 export class Plan {
   road = new Uint8Array(W * H);
@@ -93,9 +135,17 @@ export class Plan {
   joined = new Uint8Array(W * H);
 
   cells(kind: Kind, k: number) {
+    if (kind === 'dock') return [k, this.shore(k)];
     const n = SPEC[kind].size, i = k % W, j = Math.floor(k / W), out: number[] = [];
     for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) out.push(inside(i + a, j + b) ? idx(i + a, j + b) : -1);
     return out;
+  }
+  /** the square of river a dock would reach into, or -1 */
+  shore(k: number) {
+    if (k < 0 || wet(k)) return -1;
+    const p = at(k), i = k % W, a = p.x < riverX(p.z) ? 1 : -1;
+    const n = inside(i + a, 0) ? k + a : -1;
+    return n >= 0 && wet(n) ? n : -1;
   }
   free(k: number) {
     return k >= 0 && !this.road[k] && !this.on[k];
@@ -104,19 +154,49 @@ export class Plan {
     return this.free(k);
   }
   canBuild(kind: Kind, k: number) {
-    return this.cells(kind, k).every((c) => this.free(c) && !wet(c));
+    return this.cells(kind, k).every((c, i) => this.free(c) && (!wet(c) || (kind === 'dock' && i === 1)));
+  }
+  /** where a building goes when this square is chosen: the square nearest the corner that fits, beside a road if possible */
+  fit(kind: Kind, k: number) {
+    if (k < 0) return -1;
+    const n = SPEC[kind].size, i = k % W, j = Math.floor(k / W);
+    let best = -1;
+    for (let b = 0; b < n; b++)
+      for (let a = 0; a < n; a++) {
+        if (!inside(i - a, j - b)) continue;
+        const c = idx(i - a, j - b);
+        if (!this.canBuild(kind, c)) continue;
+        if (this.front(kind, c).linked) return c;
+        if (best < 0) best = c;
+      }
+    return best;
+  }
+  /** the road a building opens on to, and which way that turns it */
+  front(kind: Kind, k: number, was = 0) {
+    let road = -1, turn = was;
+    for (const c of kind === 'dock' ? [k] : this.cells(kind, k))
+      STEPS.forEach(([a, d], s) => {
+        const i = (c % W) + a, j = Math.floor(c / W) + d;
+        if (!inside(i, j)) return;
+        const n = idx(i, j);
+        if (!this.road[n] || (road >= 0 && (this.joined[road] || !this.joined[n]))) return;
+        road = n;
+        // north, east, south, west: turned from facing south
+        turn = [2, 1, 0, 3][s];
+      });
+    return { road, turn, linked: road >= 0 && !!this.joined[road] };
   }
   /** a square with a road beside it, where a building would be reached */
   byRoad(k: number) {
     return around(k).some((n) => this.road[n]);
   }
-  middle(b: Building) {
+  middle(b: { kind: Kind; k: number }) {
     const n = SPEC[b.kind].size;
     return at(b.k).add(V(((n - 1) * CELL) / 2, ((n - 1) * CELL) / 2));
   }
 
   add(kind: Kind, k: number, seed = Math.floor(Math.random() * 1e6)): Building {
-    const b: Building = { kind, k, turn: 0, seed, people: [], road: -1, linked: false, has: { water: false, food: false, shop: false, park: false }, happy: 50, due: 0 };
+    const b: Building = { kind, k, turn: 0, seed, people: [], road: -1, linked: false, has: nothing(), happy: 50, due: 0, in: 0, out: 0, stock: { log: 0, plank: 0, fish: 0, smoked: 0 } };
     for (const c of this.cells(kind, k)) this.on[c] = b;
     this.list.push(b);
     this.relink();
@@ -139,21 +219,7 @@ export class Plan {
           todo.push(n);
         }
     for (const b of this.list) {
-      const mine = this.cells(b.kind, b.k);
-      let best = -1, turn = b.turn;
-      for (const c of mine)
-        STEPS.forEach(([a, d], s) => {
-          const i = (c % W) + a, j = Math.floor(c / W) + d;
-          if (!inside(i, j)) return;
-          const n = idx(i, j);
-          if (!this.road[n] || (best >= 0 && (this.joined[best] || !this.joined[n]))) return;
-          best = n;
-          // north, east, south, west: turned from facing south
-          turn = [2, 1, 0, 3][s];
-        });
-      b.road = best;
-      b.turn = turn;
-      b.linked = best >= 0 && !!this.joined[best];
+      Object.assign(b, this.front(b.kind, b.k, b.turn));
     }
   }
 
@@ -187,14 +253,17 @@ export class Plan {
   /** Share out water, food, shops and parks: the nearest homes first. `poor`: the town is in debt. */
   serve(poor: boolean) {
     const homes = this.list.filter((b) => SPEC[b.kind].beds);
-    for (const h of homes) h.has = { water: false, food: false, shop: false, park: false };
+    for (const h of homes) h.has = nothing();
     const need = (h: Building) => Math.max(1, h.people.length + h.due);
     // food is carried all over town, oldest homes first
-    let food = this.list.reduce((a, b) => a + (b.kind === 'garden' && b.linked ? SPEC.garden.serves! : b.kind === 'hall' ? 12 : 0), 0);
+    let food = this.list.reduce((a, b) => a + (b.kind === 'garden' && b.linked ? SPEC.garden.serves! : b.kind === 'hall' ? 12 : 0), 0) + this.supper;
+    const idle = this.people < 20;
     for (const h of homes) {
       if (!h.linked) continue;
       h.has.food = food >= need(h);
       food -= need(h);
+      // a small town keeps everyone busy; a bigger one needs jobs for four in ten
+      h.has.work = idle || !h.people.length || h.people.filter((p) => p.job).length >= h.people.length * 0.4;
     }
     for (const n of ['water', 'shop', 'park'] as const)
       for (const b of this.list) {
@@ -214,9 +283,9 @@ export class Plan {
   target = new Map<Building, number>();
   private wish(h: Building, poor: boolean) {
     if (!h.linked) return 5;
-    let s = 20;
+    let s = 8 + RATES[this.rate].mood;
     for (const n of Object.keys(NEEDS) as Need[]) if (h.has[n]) s += NEEDS[n].worth;
-    return Math.max(0, s - (poor ? 15 : 0));
+    return clamp(s - (poor ? 15 : 0), 0, 100);
   }
   get happy() {
     let s = 0, n = 0;
@@ -228,9 +297,73 @@ export class Plan {
   }
   /** coins in and out over a whole day, market visits apart */
   get taxes() {
-    return this.list.reduce((a, b) => a + (b.people.length * TAX * b.happy) / 100, 0);
+    return this.list.reduce((a, b) => a + (b.people.length * RATES[this.rate].tax * b.happy) / 100, 0);
   }
   get upkeep() {
     return this.list.reduce((a, b) => a + SPEC[b.kind].keep, 0) + this.road.reduce((a, b) => a + b, 0) * ROAD_KEEP;
+  }
+
+  /* ---------------------------------------------------------------- work */
+
+  /** which tax the council asks for: see RATES */
+  rate = 1;
+  /** who works where, counted each time jobs are handed out */
+  staff = new Map<Building, number>();
+  get supper() {
+    let n = 0;
+    for (const [b, s] of this.staff) if (b.kind === 'dock') n += s * SUPPER;
+    return n;
+  }
+  get jobs() {
+    return this.list.reduce((a, b) => a + (b.linked ? (SPEC[b.kind].jobs ?? 0) : 0), 0);
+  }
+  get working() {
+    let n = 0;
+    for (const s of this.staff.values()) n += s;
+    return n;
+  }
+  /** once a night, while everyone sleeps, jobs go to whoever now lives nearest */
+  reshuffle() {
+    for (const h of this.list) for (const p of h.people) p.job = null;
+    this.employ();
+  }
+  /** hand out the free jobs: the emptiest workplace first, to somebody near whose home needs the work */
+  employ() {
+    const S = this.staff, open = this.list.filter((b) => SPEC[b.kind].jobs && b.linked), here = new Set(open);
+    S.clear();
+    for (const b of open) S.set(b, 0);
+    const idle: { p: Person; h: Building }[] = [];
+    for (const h of this.list)
+      for (const p of h.people) {
+        if (p.job && (!here.has(p.job) || !h.linked || S.get(p.job)! >= SPEC[p.job.kind].jobs!)) p.job = null;
+        if (p.job) S.set(p.job, S.get(p.job)! + 1);
+        else if (h.linked) idle.push({ p, h });
+      }
+    while (idle.length) {
+      let b: Building | null = null, low = 1;
+      for (const o of open) {
+        const f = S.get(o)! / SPEC[o.kind].jobs!;
+        if (f < low) {
+          low = f;
+          b = o;
+        }
+      }
+      if (!b) return;
+      const at0 = this.middle(b);
+      let best = 0, d = 1e9;
+      idle.forEach(({ h }, i) => {
+        const e = this.middle(h).distanceTo(at0) + (h.people.filter((p) => p.job).length >= h.people.length * 0.4 ? 36 : 0);
+        if (e < d) {
+          d = e;
+          best = i;
+        }
+      });
+      idle[best].p.job = b;
+      idle.splice(best, 1);
+      S.set(b, S.get(b)! + 1);
+    }
+  }
+  held(b: Building) {
+    return ALL_GOODS.reduce((a, g) => a + b.stock[g], 0);
   }
 }
