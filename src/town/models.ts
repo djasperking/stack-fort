@@ -299,13 +299,71 @@ function depot() {
   return g;
 }
 
+/** a guard post: a stout open platform on legs, a ladder, and a fire basket to see by */
+function post() {
+  const g = new THREE.Group(), w = wood(), dark = mat(0x4a3626, 0.95), D = 3.5;
+  part(rbox(4.6, 0.1, 4.6, 0.03), mat(0xb3a078, 0.95), 0, 0.05, 0, g);
+  for (const a of [-1, 1]) for (const b of [-1, 1]) part(rbox(0.3, D + 1, 0.3, 0.04), w, a * 1.45, (D + 1) / 2, b * 1.45, g);
+  for (const s of [-1, 1]) for (const [y, t] of [[1.7, 0.72], [1.7, -0.72]]) {
+    part(rbox(3.7, 0.14, 0.1, 0.02), w, 0, y, s * 1.5, g).rotation.z = t;
+    part(rbox(0.1, 0.14, 3.7, 0.02), w, s * 1.5, y, 0, g).rotation.x = t;
+  }
+  part(rbox(3.5, 0.16, 3.5, 0.03), w, 0, D - 0.08, 0, g);
+  for (const s of [-1, 1]) for (const y of [0.42, 0.86]) {
+    part(rbox(3.2, 0.2, 0.08, 0.02), w, 0, D + y, s * 1.5, g);
+    part(rbox(0.08, 0.2, 3.2, 0.02), w, s * 1.5, D + y, 0, g);
+  }
+  // the ladder up the front
+  for (const x of [-0.28, 0.28]) part(rbox(0.09, 4.1, 0.09, 0.02), dark, x, 1.95, 1.95, g).rotation.x = -0.2;
+  for (let i = 0; i < 9; i++) part(rbox(0.56, 0.06, 0.06, 0.01), dark, 0, 0.3 + i * 0.4, 2.29 - i * 0.081, g);
+  // the fire basket
+  part(new THREE.CylinderGeometry(0.05, 0.07, 1.0, 7), dark, 0, D + 0.5, 0.1, g);
+  part(new THREE.CylinderGeometry(0.26, 0.14, 0.32, 9), mat(0x2a2c30, 0.6, 0.4), 0, D + 1.1, 0.1, g);
+  part(new THREE.IcosahedronGeometry(0.2, 0), lampGlass, 0, D + 1.3, 0.1, g);
+  // sandbags, spare arrows and a flag
+  for (let i = 0; i < 5; i++) part(rbox(0.72, 0.26, 0.4, 0.1), mat(0xb8a47c, 1), -1.7 + (i % 3) * 0.78 + (i > 2 ? 0.38 : 0), 0.22 + (i > 2 ? 0.25 : 0), -2.0, g);
+  part(new THREE.CylinderGeometry(0.24, 0.2, 0.6, 9), w, 1.9, 0.4, 0.6, g);
+  for (let i = 0; i < 6; i++) part(new THREE.CylinderGeometry(0.02, 0.02, 0.8, 5), mat(0xe0c08a, 0.7), 1.9 + Math.cos(i) * 0.12, 0.85, 0.6 + Math.sin(i) * 0.12, g);
+  part(new THREE.CylinderGeometry(0.03, 0.04, 2.2, 6), dark, -1.45, D + 1.9, -1.45, g);
+  part(rbox(0.9, 0.5, 0.03, 0.01), mat(0x3f6b2e, 0.9), -1.0, D + 2.7, -1.45, g);
+  return g;
+}
+
+/** the menders' yard: a lean-to with a bench, planks, ladders and a grindstone */
+function yard() {
+  const g = new THREE.Group(), w = wood(), pale = surface(new THREE.MeshStandardMaterial({ color: 0xf0cf98, roughness: 0.85 }), 'plank');
+  part(rbox(5.7, 0.1, 5.7, 0.03), mat(0xb39a6c, 0.95), 0, 0.05, 0, g);
+  for (const x of [-2.5, 0, 2.5]) {
+    part(rbox(0.2, 3.1, 0.2, 0.03), w, x, 1.55, -2.5, g);
+    part(rbox(0.2, 2.5, 0.2, 0.03), w, x, 1.25, 0.1, g);
+  }
+  part(rbox(5.2, 2.7, 0.12, 0.02), w, 0, 1.4, -2.55, g);
+  const r = part(rbox(5.9, 0.14, 3.4, 0.03), mat(0x5c6a4a, 0.9), 0, 3.0, -1.2, g);
+  r.rotation.x = 0.22;
+  const sign = signBoard("MENDERS' YARD", 3.4, 0.6);
+  sign.position.set(0, 2.75, 0.35);
+  g.add(sign);
+  // the bench, and work on it
+  part(rbox(2.6, 0.12, 0.8, 0.02), w, -0.9, 0.9, -1.0, g);
+  for (const x of [-2.0, 0.2]) part(rbox(0.12, 0.85, 0.7, 0.02), w, x, 0.45, -1.0, g);
+  part(rbox(1.8, 0.07, 0.24, 0.01), pale, -0.9, 1.0, -1.0, g);
+  // planks and posts ready to go
+  for (let y = 0; y < 4; y++) for (let z = 0; z < 3; z++) part(rbox(2.4 - ((y + z) % 3) * 0.12, 0.11, 0.26, 0.01), pale, 1.3, 0.17 + y * 0.125, 1.4 + z * 0.3, g);
+  for (let i = 0; i < 5; i++) part(new THREE.CylinderGeometry(0.13, 0.13, 2.4, 7).rotateZ(Math.PI / 2), w, -1.4, 0.24 + (i > 2 ? 0.23 : 0), 1.5 + (i % 3) * 0.27 + (i > 2 ? 0.13 : 0), g);
+  part(new THREE.CylinderGeometry(0.42, 0.42, 0.16, 16).rotateX(Math.PI / 2), mat(0x8f8c86, 0.95), 1.7, 0.85, -0.6, g);
+  part(rbox(0.9, 0.12, 0.5, 0.02), w, 1.7, 0.45, -0.6, g);
+  for (const x of [-0.25, 0.25]) part(rbox(0.07, 3.0, 0.07, 0.01), w, 2.45 + x * 0.2, 1.4, 0.8 + x * 2, g).rotation.z = 0.14;
+  for (let i = 0; i < 6; i++) part(rbox(0.05, 0.05, 1.0, 0.01), w, 2.6 - i * 0.062, 0.35 + i * 0.44, 0.8, g);
+  return g;
+}
+
 const made = new Map<string, THREE.Group>();
 /** a building's looks: the same few shapes again and again, so a whole town is cheap to draw */
 export function model(kind: Kind, seed: number) {
   const n = kind === 'cottage' ? seed % COTTAGES.length : kind === 'house' ? seed % HOUSES.length : kind === 'garden' || kind === 'park' ? seed % 2 : 0, key = kind + n;
   let g = made.get(key);
   if (!g) {
-    g = kind === 'cottage' ? buildHouse(COTTAGES[n], glass) : kind === 'house' ? buildHouse(HOUSES[n], glass) : kind === 'hall' ? hall() : kind === 'well' ? well() : kind === 'garden' ? garden(n + 3) : kind === 'market' ? market() : kind === 'park' ? park(n + 5) : { camp, mill, dock, smoke, depot }[kind]();
+    g = kind === 'cottage' ? buildHouse(COTTAGES[n], glass) : kind === 'house' ? buildHouse(HOUSES[n], glass) : kind === 'hall' ? hall() : kind === 'well' ? well() : kind === 'garden' ? garden(n + 3) : kind === 'market' ? market() : kind === 'park' ? park(n + 5) : { camp, mill, dock, smoke, depot, post, yard }[kind]();
     if (kind === 'cottage') g.position.z = -0.4;
     if (kind === 'house') {
       g.position.z = -0.95;

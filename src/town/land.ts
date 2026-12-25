@@ -10,9 +10,8 @@ import { canvasTex, mat, part, rbox, seeded, mergeByMaterial } from '../game/uti
 import { signBoard, wood } from '../forest/models';
 import { lampGlass } from './models';
 import { CELL, GATE_X, H, HALF_X, HALF_Z, RIVER, W, at, cellAt, idx, inside, riverX, wet, type Plan } from './plan';
+import { PIECES, WALL_X, WALL_Z, pieceAt } from './wall';
 
-/** the wall stands a little way outside the last squares */
-export const WALL_X = HALF_X + 1.6, WALL_Z = HALF_Z + 1.6;
 const EDGE = 210;
 
 /** a strip down the valley: for every step along z, the points across it as [x, height] */
@@ -50,8 +49,15 @@ export class Land {
   /** felled trees: how far they have grown back (below 0: still falling), and which way they fell */
   private cut = new Map<number, { g: number; to: number }>();
   private inTown: number[] = [];
+  /** the wall's logs, with the stretch each belongs to, and what is added to make it stronger */
+  private logs: { x: number; z: number; q: THREE.Quaternion; k: number; piece: number; luck: number; turn: number }[] = [];
+  private stakes: THREE.InstancedMesh[] = [];
+  private rails!: THREE.InstancedMesh;
+  private footing!: THREE.InstancedMesh;
+  private doors: THREE.Group[] = [];
+  private ajar = 1;
   private pools: THREE.InstancedMesh;
-  private poolMat: THREE.MeshBasicMaterial;
+  poolMat: THREE.MeshBasicMaterial;
 
   constructor(private scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     // borrow the shared ground pictures, laid by the metre
@@ -205,7 +211,7 @@ export class Land {
   }
 
   private wall() {
-    const logs: THREE.Matrix4[] = [], bars: THREE.Matrix4[] = [], r = seeded(7), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const bars: THREE.Matrix4[] = [], r = seeded(7), e = new THREE.Euler();
     const run = (x0: number, z0: number, x1: number, z1: number) => {
       const len = Math.hypot(x1 - x0, z1 - z0), n = Math.round(len / 0.56);
       for (let i = 0; i <= n; i++) {
@@ -216,9 +222,7 @@ export class Land {
           if (i % 2) bars.push(new THREE.Matrix4().makeTranslation(x, 0.1, z));
           continue;
         }
-        q.setFromEuler(e.set((r() - 0.5) * 0.05, r() * 6, (r() - 0.5) * 0.05));
-        const k = 0.92 + r() * 0.2;
-        logs.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(1, k, 1)));
+        this.logs.push({ x, z, q: new THREE.Quaternion().setFromEuler(e.set((r() - 0.5) * 0.05, r() * 6, (r() - 0.5) * 0.05)), k: 0.92 + r() * 0.2, piece: pieceAt(x, z), luck: r(), turn: r() - 0.5 });
       }
     };
     run(-WALL_X, -WALL_Z, WALL_X, -WALL_Z);
@@ -230,10 +234,21 @@ export class Land {
       list.forEach((x, i) => o.setMatrixAt(i, x));
       o.castShadow = o.receiveShadow = true;
       this.scene.add(o);
+      return o;
     };
     const bark = surface(new THREE.MeshStandardMaterial({ color: 0xffdcb4, roughness: 0.95 }), 'bark');
-    all(new THREE.CylinderGeometry(0.27, 0.3, 2.7, 7).translate(0, 1.35, 0), bark, logs);
-    all(new THREE.ConeGeometry(0.27, 0.5, 7).translate(0, 2.95, 0), mat(0xc79b66, 0.95), logs.map((m) => m.clone().scale(new THREE.Vector3(1, 1, 1))));
+    const logs = this.logs.map(() => new THREE.Matrix4()), none = PIECES.map(() => new THREE.Matrix4().makeScale(0, 0, 0));
+    this.stakes.push(all(new THREE.CylinderGeometry(0.27, 0.3, 2.7, 7).translate(0, 1.35, 0), bark, logs));
+    this.stakes.push(all(new THREE.ConeGeometry(0.27, 0.5, 7).translate(0, 2.95, 0), mat(0xc79b66, 0.95), logs));
+    // braces and a footing, laid along x for a stretch twelve metres long
+    const brace = new THREE.Group(), beam = wood();
+    for (const y of [0.9, 2.05]) for (const s of [-1, 1]) part(new THREE.BoxGeometry(12, 0.2, 0.14), beam, 0, y, s * 0.36, brace);
+    for (const x of [-4.3, 0, 4.3]) part(new THREE.BoxGeometry(0.22, 2.5, 0.2), beam, x, 1.0, 1.15, brace).rotation.x = -0.72;
+    mergeByMaterial(brace);
+    this.rails = all((brace.children[0] as THREE.Mesh).geometry, beam, none);
+    this.footing = all(new THREE.BoxGeometry(12, 1.0, 1.15).translate(0, 0.45, 0), surface(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }), 'stone'), none);
+    for (const o of [...this.stakes, this.rails, this.footing]) o.frustumCulled = false;
+    PIECES.forEach((_, i) => this.wound(i, 1, 0));
     all(new THREE.CylinderGeometry(0.07, 0.07, 3.4, 6), mat(0x4a5058, 0.6, 0.5), bars);
 
     // watchtowers at the corners and the gate
@@ -254,6 +269,17 @@ export class Land {
     };
     for (const a of [-1, 1]) for (const b of [-1, 1]) tower(a * (WALL_X - 1.4), b * (WALL_Z - 1.4), 5.6);
     for (const s of [-1, 1]) tower(GATE_X + s * 4.7, WALL_Z, 5);
+    // the gates themselves: two leaves of planks, hung from the towers
+    for (const s of [-1, 1]) {
+      const d = new THREE.Group();
+      for (let i = 0; i < 6; i++) part(rbox(0.48, 3.3 + (i % 2) * 0.12, 0.13, 0.02), w, -s * (0.27 + i * 0.5), 1.75, 0, d);
+      for (const y of [0.7, 2.7]) part(rbox(2.95, 0.2, 0.1, 0.02), mat(0x3a4048, 0.6, 0.4), -s * 1.5, y, 0.1, d);
+      mergeByMaterial(d);
+      d.position.set(GATE_X + s * 3.12, 0, WALL_Z);
+      this.scene.add(d);
+      this.doors.push(d);
+    }
+    this.gate(1, 9);
     const g = new THREE.Group();
     part(rbox(6.6, 0.4, 0.4, 0.05), w, 0, 4.3, 0, g);
     mergeByMaterial(g);
@@ -265,6 +291,35 @@ export class Land {
     g.add(sign, back);
     g.position.set(GATE_X, 0, WALL_Z);
     this.scene.add(g);
+  }
+
+  /** swing the gates towards open (1) or shut (0) */
+  gate(to: number, dt: number) {
+    if (this.ajar === to && dt < 1) return;
+    this.ajar += Math.max(-dt / 1.3, Math.min(dt / 1.3, to - this.ajar));
+    const a = this.ajar * this.ajar * (3 - 2 * this.ajar) * 1.5;
+    this.doors.forEach((d, i) => (d.rotation.y = i ? -a : a));
+  }
+
+  /** a stretch of wall as it stands now: `f` is what is left of it, `level` how it has been strengthened */
+  wound(i: number, f: number, level: number) {
+    const p = PIECES[i], m = new THREE.Matrix4(), v = new THREE.Vector3(), s = new THREE.Vector3(), q = new THREE.Quaternion(), axis = new THREE.Vector3(-p.nz, 0, p.nx), up = new THREE.Vector3(0, 1, 0);
+    this.logs.forEach((l, n) => {
+      if (l.piece !== i) return;
+      // the unlucky logs go first: they lean in, and when the stretch falls they lie flat
+      const bad = Math.max(0, 1 - f - l.luck * 0.55), lean = f <= 0 ? 1.32 + l.luck * 0.2 : bad * 0.75;
+      q.setFromAxisAngle(axis, lean).multiply(l.q);
+      if (f <= 0) q.premultiply(new THREE.Quaternion().setFromAxisAngle(up, l.turn * 1.3));
+      m.compose(v.set(l.x, f <= 0 ? 0.15 + l.luck * 0.35 : 0, l.z), q, s.set(1, f <= 0 ? l.k * (0.55 + l.luck * 0.45) : l.k * (1 - bad * 0.25), 1));
+      for (const o of this.stakes) o.setMatrixAt(n, m);
+    });
+    const show = (o: THREE.InstancedMesh, on: boolean) => {
+      q.setFromAxisAngle(up, Math.atan2(-p.nx, -p.nz));
+      o.setMatrixAt(i, on ? m.compose(v.set(p.x, 0, p.z), q, s.set(p.long / 12, 1, 1)) : m.makeScale(0, 0, 0));
+    };
+    show(this.rails, level > 0 && f > 0.3 && !p.safe);
+    show(this.footing, level > 1 && f > 0 && !p.safe);
+    for (const o of [...this.stakes, this.rails, this.footing]) o.instanceMatrix.needsUpdate = true;
   }
 
   /** the old road south, out past the forest */

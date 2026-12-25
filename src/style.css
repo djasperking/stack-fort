@@ -1398,3 +1398,33 @@ body.town #story {
     overflow-y: auto;
   }
 }
+
+#town .t-watch {
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 136px);
+  right: 12px;
+  max-width: 172px;
+  min-height: 38px;
+  padding: 9px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: rgba(14, 16, 20, 0.78);
+  color: var(--ink);
+  font: 700 14px/1.2 var(--head);
+  letter-spacing: 0.03em;
+  text-align: center;
+}
+#town .t-watch.hidden {
+  display: none;
+}
+#town .t-watch.now {
+  background: #b3301c;
+  border-color: #ff8a6a;
+  color: #fff;
+}
+@media (max-width: 640px) {
+  #town .t-watch {
+    top: calc(max(12px, env(safe-area-inset-top)) + 196px);
+    max-width: 150px;
+  }
+}

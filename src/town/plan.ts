@@ -37,7 +37,7 @@ export const GATE_X = cx(GATE);
 /** how many seconds of play a day lasts */
 export const DAY = 160;
 
-export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park' | 'camp' | 'mill' | 'dock' | 'smoke' | 'depot';
+export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park' | 'camp' | 'mill' | 'dock' | 'smoke' | 'depot' | 'post' | 'yard';
 export type Good = 'log' | 'plank' | 'fish' | 'smoked';
 export const GOODS: Record<Good, { name: string; price: number; line: 'timber' | 'fish' }> = {
   log: { name: 'logs', price: 3, line: 'timber' },
@@ -86,6 +86,8 @@ export const SPEC: Record<Kind, Spec> = {
   dock: { name: 'Fishing dock', text: 'Catches fish to sell, and helps to feed the town.', cost: 300, keep: 10, size: 1, jobs: 4, to: 'fish', each: 9 },
   smoke: { name: 'Smokehouse', text: 'Smokes fish so it keeps, and sells for more than twice as much.', cost: 400, keep: 14, size: 1, jobs: 3, from: 'fish', to: 'smoked', each: 13 },
   depot: { name: 'Trading post', text: 'Stores 200 goods. Big lorries come here and pay a fifth more.', cost: 500, keep: 20, size: 2, jobs: 3, room: 200 },
+  post: { name: 'Guard post', text: 'Three guards with bows keep watch here from dusk till dawn.', cost: 300, keep: 12, size: 1, reach: 5, jobs: 3 },
+  yard: { name: "Menders' yard", text: 'Mends the wall and broken buildings by day, with planks from the town stores.', cost: 350, keep: 12, size: 1, jobs: 3 },
 };
 /** coins a day to everyone with a job */
 export const WAGE = 8;
@@ -123,6 +125,11 @@ export interface Building {
   in: number;
   out: number;
   stock: Record<Good, number>;
+  /** how badly the dead have damaged it, 0 to 100, and whether it is out of use until that is put right */
+  hurt: number;
+  down: boolean;
+  /** a guard post with better arrows */
+  level: number;
 }
 const nothing = () => ({ water: false, food: false, shop: false, park: false, work: false });
 
@@ -196,7 +203,7 @@ export class Plan {
   }
 
   add(kind: Kind, k: number, seed = Math.floor(Math.random() * 1e6)): Building {
-    const b: Building = { kind, k, turn: 0, seed, people: [], road: -1, linked: false, has: nothing(), happy: 50, due: 0, in: 0, out: 0, stock: { log: 0, plank: 0, fish: 0, smoked: 0 } };
+    const b: Building = { kind, k, turn: 0, seed, people: [], road: -1, linked: false, has: nothing(), happy: 50, due: 0, in: 0, out: 0, stock: { log: 0, plank: 0, fish: 0, smoked: 0 }, hurt: 0, down: false, level: 0 };
     for (const c of this.cells(kind, k)) this.on[c] = b;
     this.list.push(b);
     this.relink();
@@ -220,6 +227,7 @@ export class Plan {
         }
     for (const b of this.list) {
       Object.assign(b, this.front(b.kind, b.k, b.turn));
+      if (b.down) b.linked = false;
     }
   }
 
@@ -281,11 +289,14 @@ export class Plan {
   }
   /** what each home's happiness is heading for */
   target = new Map<Building, number>();
+  /** what people remember of the last raid: above 0 they are frightened, below it they are proud */
+  fear = 0;
   private wish(h: Building, poor: boolean) {
+    if (h.down) return 15;
     if (!h.linked) return 5;
     let s = 8 + RATES[this.rate].mood;
     for (const n of Object.keys(NEEDS) as Need[]) if (h.has[n]) s += NEEDS[n].worth;
-    return clamp(s - (poor ? 15 : 0), 0, 100);
+    return clamp(s - (poor ? 15 : 0) - this.fear, 0, 100);
   }
   get happy() {
     let s = 0, n = 0;
@@ -322,12 +333,12 @@ export class Plan {
     for (const s of this.staff.values()) n += s;
     return n;
   }
-  /** once a night, while everyone sleeps, jobs go to whoever now lives nearest */
+  /** once a night, while everyone but the guards sleeps, jobs go to whoever now lives nearest */
   reshuffle() {
-    for (const h of this.list) for (const p of h.people) p.job = null;
+    for (const h of this.list) for (const p of h.people) if (p.job?.kind !== 'post') p.job = null;
     this.employ();
   }
-  /** hand out the free jobs: the emptiest workplace first, to somebody near whose home needs the work */
+  /** hand out the free jobs: guards first, then the emptiest workplace, to somebody near whose home needs the work */
   employ() {
     const S = this.staff, open = this.list.filter((b) => SPEC[b.kind].jobs && b.linked), here = new Set(open);
     S.clear();
@@ -339,10 +350,24 @@ export class Plan {
         if (p.job) S.set(p.job, S.get(p.job)! + 1);
         else if (h.linked) idle.push({ p, h });
       }
+    // the wall comes before everything: with nobody free, guards are called from wherever has most hands
+    let short = open.reduce((a, b) => a + (b.kind === 'post' ? SPEC.post.jobs! - S.get(b)! : 0), 0) - idle.length;
+    for (; short > 0; short--) {
+      const from = open.filter((b) => b.kind !== 'post' && S.get(b)! > 0).sort((a, b) => S.get(b)! / SPEC[b.kind].jobs! - S.get(a)! / SPEC[a.kind].jobs!)[0];
+      if (!from) break;
+      for (const h of this.list) {
+        const p = h.people.find((o) => o.job === from);
+        if (!p) continue;
+        p.job = null;
+        idle.push({ p, h });
+        break;
+      }
+      S.set(from, S.get(from)! - 1);
+    }
     while (idle.length) {
       let b: Building | null = null, low = 1;
       for (const o of open) {
-        const f = S.get(o)! / SPEC[o.kind].jobs!;
+        const full = S.get(o)! / SPEC[o.kind].jobs!, f = full < 1 && o.kind === 'post' ? full - 1 : full;
         if (f < low) {
           low = f;
           b = o;

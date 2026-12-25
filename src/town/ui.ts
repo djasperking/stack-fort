@@ -4,7 +4,7 @@ import { ROAD_COST, SPEC, type Kind } from './plan';
 export type Tool = Kind | 'road' | 'remove' | null;
 const TOOLS: [Exclude<Tool, null>, string][] = [
   ['road', 'Road'], ['remove', 'Remove'], ['cottage', 'Cottage'], ['house', 'Family house'], ['well', 'Well'], ['garden', 'Garden'], ['market', 'Market'], ['park', 'Park'],
-  ['camp', 'Lumber camp'], ['mill', 'Sawmill'], ['dock', 'Fishing dock'], ['smoke', 'Smokehouse'], ['depot', 'Trading post'],
+  ['camp', 'Lumber camp'], ['mill', 'Sawmill'], ['dock', 'Fishing dock'], ['smoke', 'Smokehouse'], ['depot', 'Trading post'], ['post', 'Guard post'], ['yard', "Menders' yard"],
 ];
 const ICON: Record<string, string> = {
   road: '<path d="M10 42 20 6h8l10 36z" fill="#63666a"/><path d="M24 9v6M24 20v7M24 32v8" stroke="#f0ecdf" stroke-width="2.4"/>',
@@ -18,7 +18,7 @@ const make = (tag: string, cls = '', html = '') => {
 };
 export const safe = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
-export interface Figures { people: number; beds: number; happy: number; food: number; fed: number; working: number; jobs: number; perDay: number; day: number; hour: number }
+export interface Figures { people: number; beds: number; happy: number; food: number; fed: number; working: number; jobs: number; perDay: number; wall: number; day: number; hour: number }
 
 export class Desk {
   private root = make('div');
@@ -26,6 +26,7 @@ export class Desk {
   private clock = make('div', 't-clock', '<b></b><span></span>');
   private bar = make('div', 't-bar');
   private card = make('div', 't-card hidden');
+  private watch = make('button', 't-watch hidden');
   private note = make('div', 't-note');
   private noteT = 0;
   private keys: Record<string, string> = {};
@@ -59,13 +60,14 @@ export class Desk {
     }
     this.stats.setAttribute('aria-label', 'Town money and figures');
     this.stats.onclick = () => this.onCard('money');
-    this.root.append(this.stats, this.clock, view, this.note, this.card, this.bar);
+    this.watch.onclick = () => this.onCard('watch');
+    this.root.append(this.stats, this.clock, this.watch, view, this.note, this.card, this.bar);
     this.card.addEventListener('click', (e) => {
       const act = (e.target as HTMLElement).closest('button')?.dataset.act;
       if (act) this.onCard(act);
     });
     // a finger on the desk is not a finger on the town
-    for (const ev of ['pointerdown', 'wheel']) for (const e of [this.bar, this.card, this.stats, this.clock, view]) e.addEventListener(ev, (x) => x.stopPropagation());
+    for (const ev of ['pointerdown', 'wheel']) for (const e of [this.bar, this.card, this.stats, this.clock, this.watch, view]) e.addEventListener(ev, (x) => x.stopPropagation());
     // let the build bar slide sideways although the page itself never scrolls
     this.bar.addEventListener('touchmove', (e) => e.stopPropagation(), { passive: true });
     document.getElementById('hud')!.append(this.root);
@@ -99,8 +101,14 @@ export class Desk {
   }
   figures(f: Figures) {
     const h = Math.floor(f.hour), m = Math.floor((f.hour % 1) * 6) * 10, row = (k: string, v: string, bad = false) => `<p${bad ? ' class="bad"' : ''}><span>${k}</span><b>${v}</b></p>`;
-    this.set('stats', this.stats, row('People', `${f.people} / ${f.beds}`) + row('Happy', `${Math.round(f.happy)}%`, f.people > 0 && f.happy < 45) + row('Food for', `${f.food}`, f.food < f.fed) + row('Working', `${f.working} / ${f.jobs}`, f.jobs > 0 && f.working < f.jobs * 0.6) + row('Each day', `${f.perDay >= 0 ? '+' : ''}${Math.round(f.perDay)}`, f.perDay < 0) + '<em>Money and taxes</em>');
+    this.set('stats', this.stats, row('People', `${f.people} / ${f.beds}`) + row('Happy', `${Math.round(f.happy)}%`, f.people > 0 && f.happy < 45) + row('Food for', `${f.food}`, f.food < f.fed) + row('Working', `${f.working} / ${f.jobs}`, f.jobs > 0 && f.working < f.jobs * 0.6) + row('Each day', `${f.perDay >= 0 ? '+' : ''}${Math.round(f.perDay)}`, f.perDay < 0) + row('Wall', `${Math.round(f.wall * 100)}%`, f.wall < 0.8) + '<em>Money and taxes</em>');
     this.set('clock', this.clock.querySelector('b')!, `Day ${f.day} <small>${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}</small>`);
+  }
+  /** when the dead are next expected; tapping it goes to where they will come */
+  alert(text: string, now: boolean) {
+    this.watch.classList.toggle('hidden', !text);
+    this.watch.classList.toggle('now', now);
+    this.set('watch', this.watch, text);
   }
   show(html: string | null) {
     this.card.classList.toggle('hidden', html === null);

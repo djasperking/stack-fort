@@ -53,6 +53,7 @@ const PLACES: Partial<Record<Kind, [number, number, number, number][]>> = {
   mill: [[-1.6, 1.0, -1.6, -0.2], [1.7, 1.0, 1.7, -0.2], [-2.6, -1.4, -2.6, -0.2], [2.6, -1.4, 2.6, -0.2], [-3.9, 3.4, -5, 3.4]],
   smoke: [[-1.6, 2.3, -1.6, 1.4], [1.5, 1.7, 1.5, 1.0], [-0.2, 0.9, -1.1, 0]],
   depot: [[-3.4, 1.4, -3.4, -2], [0, 1.3, 0, -2], [2.4, 1.6, 3.4, -2]],
+  yard: [[-1.6, -0.2, -1.6, -1], [-0.3, -0.2, -0.3, -1], [1.7, 0.2, 1.7, -0.6]],
   camp: [[1.9, 2.0, 1.9, 1.2], [1.1, 1.2, 1.9, 1.2]],
 };
 /** where goods are stacked: x, z of the first pile, the step to the next, and how many */
@@ -100,6 +101,8 @@ export class Works {
   private readonly most = matchMedia('(pointer: coarse)').matches ? 5 : 11;
   private smokeT = 0;
   day = 0;
+  /** no buyers while the dead are at the wall */
+  shut = () => false;
   /** coins from a sale, and which business earned them */
   onSale: (line: 'timber' | 'fish', coins: number, at: THREE.Vector3) => void = () => undefined;
   near = (_: THREE.Vector3) => true;
@@ -366,7 +369,7 @@ export class Works {
     }
     if ((this.buyT -= dt) <= 0) {
       const posts = P.list.filter((b) => b.kind === 'depot').length;
-      this.buyT = hour > 6 && hour < 21 && this.trips.filter((t) => !t.from).length < 3 + posts * 2 && this.buyer() ? rand(9, 14) / (1 + posts * 0.7) : 2;
+      this.buyT = hour > 6 && hour < 20 && !this.shut() && this.trips.filter((t) => !t.from).length < 3 + posts * 2 && this.buyer() ? rand(9, 14) / (1 + posts * 0.7) : 2;
     }
     for (const t of [...this.trips]) {
       const left = t.stop - t.ride.s;

@@ -7,13 +7,16 @@ import { Route, Traffic, type Ride } from '../game/roads';
 import { dampAngle, pick, rand } from '../game/util';
 import { TRUCKS, V, buildTruck, wood } from '../forest/models';
 import { NAMES } from '../game/story';
-import { WALL_X, WALL_Z } from './land';
+import { WALL_X, WALL_Z } from './wall';
 import { GATE, GATE_X, H, HALF_Z, RIVER, SPEC, at, idx, riverX, type Building, type Kind, type Person, type Plan } from './plan';
 
 export const PEOPLE = [...NAMES, 'Alma', 'Bo', 'Cato', 'Dov', 'Esme', 'Finn', 'Greta', 'Hugo', 'Iris', 'Jude', 'Kit', 'Lena', 'Milo', 'Noor', 'Otto', 'Petra', 'Quinn', 'Rosa', 'Silas', 'Thea', 'Uma', 'Vik', 'Willa', 'Yara', 'Zeb', 'Ada', 'Basil', 'Cora'];
 const LOOKS = ['folk1', 'folk2', 'folk3', 'folk4', 'folk5', 'folk6', 'folk7', 'folk8', 'elin', 'tam', 'wren'];
 /** what people wear at work */
-const TRADES: Partial<Record<Kind, string>> = { camp: 'jack', mill: 'sawyer', dock: 'fisher', smoke: 'chef', depot: 'hauler' };
+const TRADES: Partial<Record<Kind, string>> = { camp: 'jack', mill: 'sawyer', dock: 'fisher', smoke: 'chef', depot: 'hauler', post: 'archer', yard: 'smith' };
+/** most work is done by day; the guards sleep then, and leave for their posts in the afternoon */
+const shift = (b: Building, hour: number) => (b.kind === 'post' ? hour > 15.5 || hour < 5.8 : hour > 5 && hour < 17.6);
+const setOff = (b: Building, hour: number) => (b.kind === 'post' ? hour > 15.5 || hour < 2 : hour > 5 && hour < 16);
 export const someone = (): Person => ({ name: pick(PEOPLE), look: Math.floor(Math.random() * LOOKS.length) });
 
 /** points along a way through the streets, `side` metres to the right of the middle */
@@ -34,7 +37,7 @@ const DOOR = [V(0, 1), V(1, 0), V(0, -1), V(-1, 0)];
 export const doorOf = (plan: Plan, b: Building) => plan.middle(b).addScaledVector(DOOR[b.turn], SPEC[b.kind].size * 3 - 0.7);
 
 /** a turn of work: where to stand, which way to face, what to do and for how long */
-export interface Job { pos: THREE.Vector3; yaw: number; act: ClipKey; t: number; tree?: number; rod?: boolean }
+export interface Job { pos: THREE.Vector3; yaw: number; act: ClipKey; t: number; tree?: number; rod?: boolean; /** away from the workplace: walk there by the streets */ far?: boolean }
 
 export interface Agent {
   who: Person;
@@ -65,7 +68,7 @@ interface Car {
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0), HAND = new THREE.Matrix4(), WHITE = new THREE.Color(1, 1, 1);
 
 /** people seen from high up: a few plain shapes, for next to nothing */
-class Dots {
+export class Dots {
   private mesh: THREE.InstancedMesh;
   private n = 0;
   far = false;
@@ -94,8 +97,8 @@ class Dots {
   }
 }
 const COATS = [0x3a3a40, 0x4a5a6a, 0x6a5440, 0x37424e, 0x7a4a3a, 0x50583c, 0x5a4a62, 0x2f5560, 0x8a6a4a, 0x3f4a3a, 0x9a8a72].map((c) => new THREE.Color(c));
-const CLOTHES: Record<string, THREE.Color> = { jack: new THREE.Color(0xa03a2a), sawyer: new THREE.Color(0xd9c02a), fisher: new THREE.Color(0x5a4634), chef: new THREE.Color(0xf0f0ea), hauler: new THREE.Color(0xd9722a) };
-const DEAD = new THREE.Color(0x5a6048);
+const CLOTHES: Record<string, THREE.Color> = { jack: new THREE.Color(0xa03a2a), sawyer: new THREE.Color(0xd9c02a), fisher: new THREE.Color(0x5a4634), chef: new THREE.Color(0xf0f0ea), hauler: new THREE.Color(0xd9722a), archer: new THREE.Color(0x4f6a48), smith: new THREE.Color(0x8a5a3a) };
+export const DEAD = new THREE.Color(0x5a6048);
 
 export class Folk {
   private dots: Dots;
@@ -145,7 +148,7 @@ export class Folk {
     this.rods = this.tool(rod.geometry, rod.material as THREE.Material);
   }
 
-  private crowd(p: Cast, act: string | null, max: number) {
+  crowd(p: Cast, act: string | null, max: number) {
     const box = new THREE.Box3().setFromObject(p.gltf.scene, true), still: [string, number, boolean] = ['Idle', 1, true];
     const b = bake({ ...p.gltf, animations: [...p.clips.values()] }, { idle: ['Idle', 10, true], walk: ['Walk', 14, true], run: still, attack: act ? [act, 18, true] : still, death: still, climb: still, hit: still }, (box.max.y - box.min.y) * p.fit);
     return new Crowd(b, max, this.scene);
@@ -205,7 +208,7 @@ export class Folk {
   }
 
   private go(a: Agent, b: Building, homeward = false) {
-    const there = a.st === 'stay' || a.st === 'work', from = a.to && there ? a.to.road : a.st === 'in' ? a.home.road : this.nearRoad(a.pos), way = this.plan.path(from, b.road);
+    const there = a.st === 'stay' || (a.st === 'work' && !a.job?.far), from = a.to && there ? a.to.road : a.st === 'in' ? a.home.road : this.nearRoad(a.pos), way = this.plan.path(from, b.road);
     if (!way.length) return false;
     a.path = way.length > 1 ? lane(way, 2.55) : [];
     if (a.st === 'in' || (there && a.to)) a.path.unshift(doorOf(this.plan, a.st === 'in' ? a.home : a.to!));
@@ -216,6 +219,12 @@ export class Folk {
     a.job = null;
     a.st = 'walk';
     return true;
+  }
+  /** to a job some way off: along the streets as far as they go, then straight across */
+  private way(from: THREE.Vector3, to: THREE.Vector3) {
+    if (from.distanceTo(to) < 14) return [to.clone()];
+    const cells = this.plan.path(this.nearRoad(from), this.nearRoad(to));
+    return [...(cells.length > 1 ? lane(cells, 2.55) : []), to.clone()];
   }
   /** a place to stand that is not inside the stalls, the well or the flower beds */
   private spot(b: Building) {
@@ -307,12 +316,12 @@ export class Folk {
   /** at work: go from one turn of work to the next until it is time to stop */
   private toil(a: Agent, dt: number, hour: number) {
     const b = a.to, first = a.path[0];
-    if (!b || a.who.job !== b || hour > 17.6 || hour < 5) {
+    if (!b || a.who.job !== b || !shift(b, hour)) {
       if (!this.go(a, a.home, true)) this.inside(a);
       return;
     }
     if (first) {
-      const dx = first.x - a.pos.x, dz = first.z - a.pos.z, len = Math.hypot(dx, dz), step = 1.35 * dt;
+      const dx = first.x - a.pos.x, dz = first.z - a.pos.z, len = Math.hypot(dx, dz), step = (a.job?.far ? 2.5 : 1.35) * dt;
       a.phase += dt;
       if (len <= step + 0.03) {
         a.pos.copy(first);
@@ -332,7 +341,7 @@ export class Folk {
     const mates = this.agents.filter((o) => o.who.job === b);
     a.job = this.job(b, mates.indexOf(a));
     a.t = a.job?.t ?? 4;
-    if (a.job && a.job.pos.distanceTo(a.pos) > 0.1) a.path = [a.job.pos.clone()];
+    if (a.job && a.job.pos.distanceTo(a.pos) > 0.1) a.path = a.job.far ? this.way(a.pos, a.job.pos) : [a.job.pos.clone()];
   }
 
   update(dt: number, hour: number) {
@@ -340,7 +349,7 @@ export class Folk {
     T.walkers.length = 0;
     for (const a of [...this.agents]) {
       // when the light goes everyone turns for home, and nobody dawdles
-      if (!day && a.st === 'walk' && !a.homeward && !(hour > 5 && hour < 12) && Math.random() < dt * 0.6) {
+      if (!day && a.st === 'walk' && !a.homeward && !(hour > 5 && hour < 12) && !(a.to && a.to === a.who.job && shift(a.to, hour)) && Math.random() < dt * 0.6) {
         a.to = null;
         if (!this.go(a, a.home, true)) this.inside(a);
       }
@@ -381,14 +390,14 @@ export class Folk {
       if ((a.t -= dt) > 0) continue;
       // work comes first
       const job = a.who.job;
-      if (job?.linked && hour > 5 && hour < 16 && this.go(a, job)) continue;
+      if (job?.linked && setOff(job, hour) && this.go(a, job)) continue;
       if (a.st === 'stay' && (!day || Math.random() < 0.55)) {
         if (!this.go(a, a.home, true)) this.inside(a);
       } else if (day) {
         const w: [Building, number][] = [];
         for (const b of this.plan.list) {
           if (!b.linked || b === a.home || b === a.to || SPEC[b.kind].jobs) continue;
-          const k = { hall: 0.7, cottage: 0.12, house: 0.12, well: 1, garden: 1, market: 2.2, park: 2, camp: 0, mill: 0, dock: 0, smoke: 0, depot: 0 }[b.kind], d = this.plan.middle(b).distanceTo(a.pos);
+          const k = { hall: 0.7, cottage: 0.12, house: 0.12, well: 1, garden: 1, market: 2.2, park: 2, camp: 0, mill: 0, dock: 0, smoke: 0, depot: 0, post: 0, yard: 0 }[b.kind], d = this.plan.middle(b).distanceTo(a.pos);
           w.push([b, k / (1 + d / 30)]);
         }
         let r = Math.random() * w.reduce((s, o) => s + o[1], 0);
@@ -418,7 +427,8 @@ export class Folk {
     };
     for (const a of this.agents) {
       if (a.st === 'work' && a.to) {
-        if (!sees(a.pos, 1.5)) continue;
+        // guards on duty are drawn up on their post
+        if (a.to.kind === 'post' || !sees(a.pos, 1.5)) continue;
         const trade = TRADES[a.to.kind]!, walk = a.path.length > 0, act = walk ? 'walk' : (a.job?.act ?? 'idle');
         Q.setFromAxisAngle(UP, a.yaw);
         M.compose(a.pos, Q, S);
@@ -460,11 +470,11 @@ export class Folk {
 
 /* ------------------------------------------------------------------ outside the wall */
 
-interface Dead { side: number; x: number; z: number; tx: number; tz: number; yaw: number; t: number; phase: number; v: number; look: number; at: boolean }
+interface Dead { side: number; x: number; z: number; tx: number; tz: number; yaw: number; t: number; phase: number; v: number; look: number; at: boolean; hp: number; coming: number; down: number }
 
 /** The dead who wander outside the logs. For now they can only look in. */
 export class Outside {
-  private list: Dead[] = [];
+  list: Dead[] = [];
   private crowds: (Crowd | null)[];
   private dots: Dots;
   private tints = [0xffffff, 0xd8e0c8, 0xe8d8d0].map((c) => new THREE.Color(c));
@@ -472,7 +482,7 @@ export class Outside {
     this.dots = new Dots(scene, n);
     this.crowds = [kit.walker, kit.walker2].map((b) => (b ? new Crowd(b, n, scene) : null));
     for (let i = 0; i < n; i++) {
-      const d: Dead = { side: i % 4, x: 0, z: 0, tx: 0, tz: 0, yaw: rand(0, 6), t: 0, phase: rand(0, 1), v: rand(0.35, 0.75), look: i % 2, at: false };
+      const d: Dead = { side: i % 4, x: 0, z: 0, tx: 0, tz: 0, yaw: rand(0, 6), t: 0, phase: rand(0, 1), v: rand(0.35, 0.75), look: i % 2, at: false, hp: 3, coming: 0, down: 0 };
       this.aim(d);
       d.x = d.tx;
       d.z = d.tz;
@@ -502,6 +512,18 @@ export class Outside {
   }
   update(dt: number) {
     for (const d of this.list) {
+      if (d.down) {
+        // shot by the guards; before long another comes out of the trees in its place
+        if ((d.down += dt) > 7) {
+          d.down = 0;
+          d.hp = 3;
+          this.aim(d);
+          const out = rand(28, 45);
+          d.x = d.side < 2 ? (d.side ? 1 : -1) * (WALL_X + out) : d.tx;
+          d.z = d.side < 2 ? d.tz : (d.side === 2 ? -1 : 1) * (WALL_Z + out);
+        }
+        continue;
+      }
       const dx = d.tx - d.x, dz = d.tz - d.z, len = Math.hypot(dx, dz);
       if (len < 0.2) {
         d.t -= dt;
@@ -525,8 +547,10 @@ export class Outside {
       if (!sees(p.set(d.x, 0, d.z), 1.5)) return;
       const still = Math.hypot(d.tx - d.x, d.tz - d.z) < 0.2;
       Q.setFromAxisAngle(UP, d.yaw);
-      M.compose(p, Q, S);
-      if (this.dots.far) this.dots.add(M, DEAD);
+      M.compose(p.setY(d.down > 5 ? -(d.down - 5) * 0.4 : 0), Q, S);
+      if (d.down) {
+        if (!this.dots.far) this.crowds[d.look]?.add('death', Math.min(1, d.down / 1.3), M, this.tints[i % 3]);
+      } else if (this.dots.far) this.dots.add(M, DEAD);
       else this.crowds[d.look]?.add(still ? (d.at ? 'attack' : 'idle') : 'walk', d.phase, M, this.tints[i % 3]);
     });
     this.dots.flush();
