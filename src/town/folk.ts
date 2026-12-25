@@ -8,16 +8,23 @@ import { dampAngle, pick, rand } from '../game/util';
 import { TRUCKS, V, buildTruck, wood } from '../forest/models';
 import { NAMES } from '../game/story';
 import { WALL_X, WALL_Z } from './wall';
-import { GATE, GATE_X, H, HALF_Z, RIVER, SPEC, at, idx, riverX, type Building, type Kind, type Person, type Plan } from './plan';
+import { GATE, GATE_X, GROWN, H, HALF_Z, RIVER, SCHOOL_AGE, SPEC, at, idx, riverX, type Building, type Kind, type Person, type Plan } from './plan';
 
 export const PEOPLE = [...NAMES, 'Alma', 'Bo', 'Cato', 'Dov', 'Esme', 'Finn', 'Greta', 'Hugo', 'Iris', 'Jude', 'Kit', 'Lena', 'Milo', 'Noor', 'Otto', 'Petra', 'Quinn', 'Rosa', 'Silas', 'Thea', 'Uma', 'Vik', 'Willa', 'Yara', 'Zeb', 'Ada', 'Basil', 'Cora'];
 const LOOKS = ['folk1', 'folk2', 'folk3', 'folk4', 'folk5', 'folk6', 'folk7', 'folk8', 'elin', 'tam', 'wren'];
 /** what people wear at work */
-const TRADES: Partial<Record<Kind, string>> = { camp: 'jack', mill: 'sawyer', dock: 'fisher', smoke: 'chef', depot: 'hauler', post: 'archer', yard: 'smith' };
+const TRADES: Partial<Record<Kind, string>> = { camp: 'jack', mill: 'sawyer', dock: 'fisher', smoke: 'chef', depot: 'hauler', post: 'archer', yard: 'smith', garage: 'driver' };
 /** most work is done by day; the guards sleep then, and leave for their posts in the afternoon */
 const shift = (b: Building, hour: number) => (b.kind === 'post' ? hour > 15.5 || hour < 5.8 : hour > 5 && hour < 17.6);
 const setOff = (b: Building, hour: number) => (b.kind === 'post' ? hour > 15.5 || hour < 2 : hour > 5 && hour < 16);
-export const someone = (): Person => ({ name: pick(PEOPLE), look: Math.floor(Math.random() * LOOKS.length) });
+/** where somebody has to be by day: at work, at lessons, or with the doctor */
+const duty = (p: Person) => (p.sick ? null : p.kid ? (p.school ?? null) : (p.job ?? null));
+const onDuty = (p: Person, b: Building, hour: number) => (p.kid ? hour > 5.5 && hour < 14.6 : shift(b, hour));
+/** children are smaller, and grow */
+const tall = (p: Person) => (p.kid ? 0.56 + 0.3 * Math.min(1, p.kid / GROWN) : 1);
+export const someone = (kid?: number): Person => ({ name: pick(PEOPLE), look: Math.floor(Math.random() * LOOKS.length), ...(kid ? { kid } : {}) });
+/** a family: one or two grown-ups, and mostly children after that */
+export const family = (n: number) => Array.from({ length: n }, (_, i) => someone(i > 1 && Math.random() < 0.75 ? Math.floor(rand(SCHOOL_AGE, GROWN - 2)) : undefined));
 
 /** points along a way through the streets, `side` metres to the right of the middle */
 export function lane(cells: number[], side: number) {
@@ -37,7 +44,7 @@ const DOOR = [V(0, 1), V(1, 0), V(0, -1), V(-1, 0)];
 export const doorOf = (plan: Plan, b: Building) => plan.middle(b).addScaledVector(DOOR[b.turn], SPEC[b.kind].size * 3 - 0.7);
 
 /** a turn of work: where to stand, which way to face, what to do and for how long */
-export interface Job { pos: THREE.Vector3; yaw: number; act: ClipKey; t: number; tree?: number; rod?: boolean; /** away from the workplace: walk there by the streets */ far?: boolean }
+export interface Job { pos: THREE.Vector3; yaw: number; act: ClipKey; t: number; tree?: number; rod?: boolean; /** away from the workplace: walk there by the streets */ far?: boolean; /** indoors, out of sight */ hide?: boolean; /** goes there at a run */ run?: boolean }
 
 export interface Agent {
   who: Person;
@@ -45,8 +52,10 @@ export interface Agent {
   pos: THREE.Vector3;
   yaw: number;
   path: THREE.Vector3[];
-  /** indoors, on the way somewhere, spending time there, at work, or leaving town */
-  st: 'in' | 'walk' | 'stay' | 'work' | 'gone';
+  /** indoors, on the way somewhere, spending time there, at work, at a bus stop, on the bus, or leaving town */
+  st: 'in' | 'walk' | 'stay' | 'work' | 'wait' | 'ride' | 'gone';
+  /** the stops where they mean to get on and off */
+  ride: { on: Building; off: Building } | null;
   job: Job | null;
   t: number;
   to: Building | null;
@@ -97,7 +106,7 @@ export class Dots {
   }
 }
 const COATS = [0x3a3a40, 0x4a5a6a, 0x6a5440, 0x37424e, 0x7a4a3a, 0x50583c, 0x5a4a62, 0x2f5560, 0x8a6a4a, 0x3f4a3a, 0x9a8a72].map((c) => new THREE.Color(c));
-const CLOTHES: Record<string, THREE.Color> = { jack: new THREE.Color(0xa03a2a), sawyer: new THREE.Color(0xd9c02a), fisher: new THREE.Color(0x5a4634), chef: new THREE.Color(0xf0f0ea), hauler: new THREE.Color(0xd9722a), archer: new THREE.Color(0x4f6a48), smith: new THREE.Color(0x8a5a3a) };
+const CLOTHES: Record<string, THREE.Color> = { jack: new THREE.Color(0xa03a2a), sawyer: new THREE.Color(0xd9c02a), fisher: new THREE.Color(0x5a4634), chef: new THREE.Color(0xf0f0ea), hauler: new THREE.Color(0xd9722a), archer: new THREE.Color(0x4f6a48), smith: new THREE.Color(0x8a5a3a), driver: new THREE.Color(0x2f4a7a) };
 export const DEAD = new THREE.Color(0x5a6048);
 
 export class Folk {
@@ -111,7 +120,11 @@ export class Folk {
   private rodAt = new THREE.Matrix4();
   traffic: Traffic;
   /** finds somebody their next turn of work */
-  job: (b: Building, n: number) => Job | null = () => null;
+  job: (b: Building, n: number, kid?: boolean) => Job | null = () => null;
+  /** the bus stops worth using between two squares of road that lie `far` squares apart */
+  lift: (from: number, to: number, far: number) => { on: Building; off: Building } | null = () => null;
+  /** a place to wait at a stop */
+  wait: (s: Building) => THREE.Vector3 = (s) => doorOf(this.plan, s);
   /** people drawn who are not townsfolk on foot: the crews of the boats */
   crews: (each: (p: THREE.Vector3, yaw: number) => void) => void = () => undefined;
   private cars: Car[] = [];
@@ -123,6 +136,8 @@ export class Folk {
   constructor(private scene: THREE.Scene, private plan: Plan) {
     this.dots = new Dots(scene, this.max + 20);
     this.traffic = new Traffic(scene, [], () => new Route([V(0, 0), V(1, 0)]));
+    // the pavements here run close beside the road
+    this.traffic.room = 1.2;
     for (const l of LOOKS) {
       const p = kit.people.get(l);
       if (!p) {
@@ -187,7 +202,7 @@ export class Folk {
 
   live(who: Person, home: Building, pos?: THREE.Vector3) {
     if (this.agents.length >= this.max) return null;
-    const a: Agent = { who, home, pos: pos ?? doorOf(this.plan, home), yaw: 0, path: [], st: 'in', job: null, t: rand(1, 14), to: null, homeward: false, phase: rand(0, 1), speed: rand(1.25, 1.7) };
+    const a: Agent = { who, home, pos: pos ?? doorOf(this.plan, home), yaw: 0, path: [], st: 'in', ride: null, job: null, t: rand(1, 14), to: null, homeward: false, phase: rand(0, 1), speed: rand(1.25, 1.7) };
     if (pos) {
       a.st = 'walk';
       if (!this.go(a, home, true)) this.inside(a);
@@ -202,14 +217,26 @@ export class Folk {
     const from = home.road >= 0 ? home.road : idx(GATE, H - 1), way = this.plan.path(from, idx(GATE, H - 1));
     a.path = [...lane(way, 2.55), V(GATE_X + 2, HALF_Z + 6), V(GATE_X + 2, 150)];
     a.st = 'gone';
-    a.job = null;
+    a.job = a.ride = null;
     who.job = null;
     a.to = null;
   }
 
-  private go(a: Agent, b: Building, homeward = false) {
+  private go(a: Agent, b: Building, homeward = false, bus = true): boolean {
     const there = a.st === 'stay' || (a.st === 'work' && !a.job?.far), from = a.to && there ? a.to.road : a.st === 'in' ? a.home.road : this.nearRoad(a.pos), way = this.plan.path(from, b.road);
     if (!way.length) return false;
+    const lift = bus ? this.lift(from, b.road, way.length) : null;
+    a.ride = null;
+    if (lift) {
+      const walk = this.plan.path(from, lift.on.road), door = a.st === 'in' ? doorOf(this.plan, a.home) : there && a.to ? doorOf(this.plan, a.to) : null;
+      a.path = [...(door ? [door] : []), ...(walk.length > 1 ? lane(walk, 2.55) : []), this.wait(lift.on)];
+      a.ride = lift;
+      a.to = b;
+      a.homeward = homeward;
+      a.job = null;
+      a.st = 'walk';
+      return true;
+    }
     a.path = way.length > 1 ? lane(way, 2.55) : [];
     if (a.st === 'in' || (there && a.to)) a.path.unshift(doorOf(this.plan, a.st === 'in' ? a.home : a.to!));
     a.path.push(doorOf(this.plan, b));
@@ -219,6 +246,15 @@ export class Folk {
     a.job = null;
     a.st = 'walk';
     return true;
+  }
+  /** off the bus, and on by foot */
+  alight(a: Agent) {
+    const s = a.ride?.off, to = a.to && this.plan.list.includes(a.to) ? a.to : a.home;
+    if (s && this.plan.list.includes(s) && a.pos.distanceTo(this.plan.middle(s)) < 14) a.pos.copy(this.wait(s));
+    a.st = 'walk';
+    a.to = null;
+    a.t = 0;
+    if (!this.go(a, to, a.homeward || to === a.home, false)) this.inside(a);
   }
   /** to a job some way off: along the streets as far as they go, then straight across */
   private way(from: THREE.Vector3, to: THREE.Vector3) {
@@ -251,7 +287,7 @@ export class Folk {
   /** the streets changed: nobody walks on through a road or building that has gone */
   rethink() {
     for (const a of this.agents) {
-      if (a.st === 'gone') continue;
+      if (a.st === 'gone' || a.st === 'ride') continue;
       if (a.to && !this.plan.list.includes(a.to)) a.to = null;
       if ((a.st === 'stay' || a.st === 'work') && !a.to) this.inside(a);
       // a tree or a place at the bench may have gone
@@ -260,7 +296,8 @@ export class Folk {
         a.path = [];
         a.t = 0;
       }
-      if (a.st === 'walk') {
+      if (a.st === 'walk' || a.st === 'wait') {
+        a.st = 'walk';
         const to = a.to ?? a.home;
         a.to = null;
         if (!this.go(a, to, to === a.home)) this.inside(a);
@@ -270,7 +307,7 @@ export class Folk {
   }
   private inside(a: Agent) {
     a.st = 'in';
-    a.job = null;
+    a.job = a.ride = null;
     a.to = null;
     a.t = rand(4, 16);
     a.pos.copy(doorOf(this.plan, a.home));
@@ -298,7 +335,7 @@ export class Folk {
     if (!c.dropped) {
       c.dropped = true;
       this.onArrive(c.home, c.who);
-      if (this.plan.list.includes(c.home)) for (const w of c.who) this.live(w, c.home, gone ? undefined : c.ride.pos.clone().add(V(rand(-1.5, 1.5), rand(-1.5, 1.5))));
+      if (this.plan.list.includes(c.home)) for (const w of c.who) if (!w.kid || w.kid >= SCHOOL_AGE) this.live(w, c.home, gone ? undefined : c.ride.pos.clone().add(V(rand(-1.5, 1.5), rand(-1.5, 1.5))));
     }
     if (gone) {
       this.traffic.remove(c.ride);
@@ -316,13 +353,13 @@ export class Folk {
   /** at work: go from one turn of work to the next until it is time to stop */
   private toil(a: Agent, dt: number, hour: number) {
     const b = a.to, first = a.path[0];
-    if (!b || a.who.job !== b || !shift(b, hour)) {
+    if (!b || duty(a.who) !== b || !onDuty(a.who, b, hour)) {
       if (!this.go(a, a.home, true)) this.inside(a);
       return;
     }
     if (first) {
-      const dx = first.x - a.pos.x, dz = first.z - a.pos.z, len = Math.hypot(dx, dz), step = (a.job?.far ? 2.5 : 1.35) * dt;
-      a.phase += dt;
+      const dx = first.x - a.pos.x, dz = first.z - a.pos.z, len = Math.hypot(dx, dz), step = (a.job?.far || a.job?.run ? 2.5 : 1.35) * dt;
+      a.phase += a.job?.run ? dt * 2 : dt;
       if (len <= step + 0.03) {
         a.pos.copy(first);
         a.path.shift();
@@ -339,9 +376,22 @@ export class Folk {
     if (a.job) a.yaw = dampAngle(a.yaw, a.job.yaw, 7, dt);
     if ((a.t -= dt) > 0) return;
     const mates = this.agents.filter((o) => o.who.job === b);
-    a.job = this.job(b, mates.indexOf(a));
+    a.job = this.job(b, mates.indexOf(a), !!a.who.kid);
     a.t = a.job?.t ?? 4;
     if (a.job && a.job.pos.distanceTo(a.pos) > 0.1) a.path = a.job.far ? this.way(a.pos, a.job.pos) : [a.job.pos.clone()];
+  }
+
+  /** is somebody about to step out in front of something that is moving? */
+  private gives(p: THREE.Vector3, vx: number, vz: number) {
+    for (const r of this.traffic.rides) {
+      if (r.v < 1.2) continue;
+      const dx = p.x - r.pos.x, dz = p.z - r.pos.z;
+      if (Math.abs(dx) > 14 || Math.abs(dz) > 14) continue;
+      const ahead = dx * r.dir.x + dz * r.dir.z, side = dx * r.dir.z - dz * r.dir.x;
+      if (ahead < -r.len / 2 - 0.5 || ahead > r.len / 2 + 1.5 + r.v || Math.abs(side) < 1.2 || Math.abs(side) > 2.3) continue;
+      if ((vx * r.dir.z - vz * r.dir.x) * Math.sign(side) < -0.35) return true;
+    }
+    return false;
   }
 
   update(dt: number, hour: number) {
@@ -349,7 +399,7 @@ export class Folk {
     T.walkers.length = 0;
     for (const a of [...this.agents]) {
       // when the light goes everyone turns for home, and nobody dawdles
-      if (!day && a.st === 'walk' && !a.homeward && !(hour > 5 && hour < 12) && !(a.to && a.to === a.who.job && shift(a.to, hour)) && Math.random() < dt * 0.6) {
+      if (!day && a.st === 'walk' && !a.homeward && !(hour > 5 && hour < 12) && !(a.to && a.to === duty(a.who) && onDuty(a.who, a.to, hour)) && Math.random() < dt * 0.6) {
         a.to = null;
         if (!this.go(a, a.home, true)) this.inside(a);
       }
@@ -357,14 +407,30 @@ export class Folk {
         this.toil(a, dt, hour);
         continue;
       }
-      const pace = a.speed * (!day && a.homeward ? 1.5 : a.to && a.to === a.who.job ? 1.7 : 1);
+      if (a.st === 'ride') continue;
+      if (a.st === 'wait') {
+        a.phase += dt * 0.3;
+        // the bus is late, or full: on foot, then
+        if ((a.t -= day ? dt : dt * 6) <= 0) {
+          const to = a.to ?? a.home;
+          a.st = 'walk';
+          a.to = null;
+          if (!this.go(a, to, a.homeward, false)) this.inside(a);
+        }
+        continue;
+      }
+      const pace = a.speed * (!day && a.homeward ? 1.5 : a.to && a.to === duty(a.who) ? 1.7 : 1);
       a.phase += dt * (a.st === 'walk' || a.st === 'gone' ? pace * 0.72 : 0.3);
       if (a.st === 'walk' || a.st === 'gone') {
         const to = a.path[0];
         if (!to) {
           if (a.st === 'gone') this.agents.splice(this.agents.indexOf(a), 1);
-          else if (a.homeward) this.inside(a);
-          else if (a.to && a.to === a.who.job) {
+          else if (a.ride) {
+            a.st = 'wait';
+            a.t = 55;
+            a.yaw = ((a.ride.on.turn * Math.PI) / 2);
+          } else if (a.homeward) this.inside(a);
+          else if (a.to && a.to === duty(a.who)) {
             a.st = 'work';
             a.t = 0;
           }
@@ -379,6 +445,10 @@ export class Folk {
         if (len <= step + 0.05) {
           a.pos.set(to.x, 0, to.z);
           a.path.shift();
+        } else if (this.gives(a.pos, dx / len, dz / len)) {
+          // stand at the kerb until it has gone by
+          a.phase -= dt * pace * 0.72;
+          continue;
         } else {
           a.pos.x += (dx / len) * step;
           a.pos.z += (dz / len) * step;
@@ -389,15 +459,23 @@ export class Folk {
       }
       if ((a.t -= dt) > 0) continue;
       // work comes first
-      const job = a.who.job;
-      if (job?.linked && setOff(job, hour) && this.go(a, job)) continue;
+      const job = duty(a.who);
+      if (job?.linked && (a.who.kid ? hour > 5.5 && hour < 11 : setOff(job, hour)) && this.go(a, job)) continue;
+      // the ill stay in bed, or go and see the doctor
+      if (a.who.sick) {
+        const c = a.who.care;
+        if (a.st === 'in' && day && c?.linked && this.go(a, c)) continue;
+        if (a.st !== 'in' && !this.go(a, a.home, true)) this.inside(a);
+        else a.t = rand(5, 12);
+        continue;
+      }
       if (a.st === 'stay' && (!day || Math.random() < 0.55)) {
         if (!this.go(a, a.home, true)) this.inside(a);
       } else if (day) {
         const w: [Building, number][] = [];
         for (const b of this.plan.list) {
           if (!b.linked || b === a.home || b === a.to || SPEC[b.kind].jobs) continue;
-          const k = { hall: 0.7, cottage: 0.12, house: 0.12, well: 1, garden: 1, market: 2.2, park: 2, camp: 0, mill: 0, dock: 0, smoke: 0, depot: 0, post: 0, yard: 0 }[b.kind], d = this.plan.middle(b).distanceTo(a.pos);
+          const k = { hall: 0.7, cottage: 0.12, house: 0.12, well: 1, garden: 1, market: 2.2, park: 2, camp: 0, mill: 0, dock: 0, smoke: 0, depot: 0, post: 0, yard: 0, school: 0, clinic: 0, garage: 0, stop: 0, flats: 0.12 }[b.kind], d = this.plan.middle(b).distanceTo(a.pos);
           w.push([b, k / (1 + d / 30)]);
         }
         let r = Math.random() * w.reduce((s, o) => s + o[1], 0);
@@ -428,15 +506,15 @@ export class Folk {
     for (const a of this.agents) {
       if (a.st === 'work' && a.to) {
         // guards on duty are drawn up on their post
-        if (a.to.kind === 'post' || !sees(a.pos, 1.5)) continue;
-        const trade = TRADES[a.to.kind]!, walk = a.path.length > 0, act = walk ? 'walk' : (a.job?.act ?? 'idle');
+        if (a.to.kind === 'post' || a.job?.hide && !a.path.length || !sees(a.pos, 1.5)) continue;
+        const trade = a.who.kid ? '' : (TRADES[a.to.kind] ?? ''), walk = a.path.length > 0, act = walk ? 'walk' : (a.job?.act ?? 'idle');
         Q.setFromAxisAngle(UP, a.yaw);
-        M.compose(a.pos, Q, S);
+        M.compose(a.pos, Q, S.setScalar(tall(a.who)));
         if (this.dots.far) {
-          this.dots.add(M, CLOTHES[trade]);
+          this.dots.add(M, CLOTHES[trade] ?? COATS[a.who.look % COATS.length]);
           continue;
         }
-        (this.trades.get(trade) ?? this.crowds[0])?.add(act, a.phase, M, WHITE);
+        (this.trades.get(trade) ?? this.crowds[a.who.look % LOOKS.length])?.add(act, a.phase, M, WHITE);
         if (trade === 'jack' && act === 'attack' && this.swing.length && axes < 80) {
           HAND.multiplyMatrices(M, this.swing[Math.floor((((a.phase % 1) + 1) % 1) * this.swing.length)]);
           for (const o of this.axes) o.setMatrixAt(axes, HAND);
@@ -445,12 +523,13 @@ export class Folk {
         if (a.job?.rod && !walk) rod();
         continue;
       }
-      if (a.st === 'in' || (a.st === 'stay' && (a.to?.kind === 'hall' || (a.to && SPEC[a.to.kind].beds))) || !sees(a.pos, 1.5)) continue;
+      if (a.st === 'in' || a.st === 'ride' || (a.st === 'stay' && (a.to?.kind === 'hall' || a.to?.kind === 'clinic' || (a.to && SPEC[a.to.kind].beds))) || !sees(a.pos, 1.5)) continue;
       Q.setFromAxisAngle(UP, a.yaw);
-      M.compose(a.pos, Q, S);
+      M.compose(a.pos, Q, S.setScalar(tall(a.who)));
       if (this.dots.far) this.dots.add(M, COATS[a.who.look % COATS.length]);
-      else this.crowds[a.who.look % LOOKS.length]?.add(a.st === 'stay' ? 'idle' : 'walk', a.phase, M, WHITE);
+      else this.crowds[a.who.look % LOOKS.length]?.add(a.st === 'stay' || a.st === 'wait' ? 'idle' : 'walk', a.phase, M, WHITE);
     }
+    S.setScalar(1);
     this.crews((p, yaw) => {
       if (!sees(p, 1.5)) return;
       Q.setFromAxisAngle(UP, yaw);

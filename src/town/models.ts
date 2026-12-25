@@ -5,6 +5,7 @@ import { surface } from '../game/surfaces';
 import { thing } from '../game/kit';
 import { mat, part, rbox, seeded, mergeByMaterial } from '../game/util';
 import { buildForklift, buildSawBench, signBoard, wood } from '../forest/models';
+import { clinic, flats, garage, marketHall, school, stop } from './civic';
 import type { Kind } from './plan';
 
 /** every window in town; they light up at dusk */
@@ -359,11 +360,11 @@ function yard() {
 
 const made = new Map<string, THREE.Group>();
 /** a building's looks: the same few shapes again and again, so a whole town is cheap to draw */
-export function model(kind: Kind, seed: number) {
-  const n = kind === 'cottage' ? seed % COTTAGES.length : kind === 'house' ? seed % HOUSES.length : kind === 'garden' || kind === 'park' ? seed % 2 : 0, key = kind + n;
+export function model(kind: Kind, seed: number, level = 0) {
+  const n = kind === 'cottage' ? seed % COTTAGES.length : kind === 'house' ? seed % HOUSES.length : kind === 'garden' || kind === 'park' || kind === 'flats' ? seed % 2 : kind === 'market' && level ? 1 : 0, key = kind + n;
   let g = made.get(key);
   if (!g) {
-    g = kind === 'cottage' ? buildHouse(COTTAGES[n], glass) : kind === 'house' ? buildHouse(HOUSES[n], glass) : kind === 'hall' ? hall() : kind === 'well' ? well() : kind === 'garden' ? garden(n + 3) : kind === 'market' ? market() : kind === 'park' ? park(n + 5) : { camp, mill, dock, smoke, depot, post, yard }[kind]();
+    g = kind === 'cottage' ? buildHouse(COTTAGES[n], glass) : kind === 'house' ? buildHouse(HOUSES[n], glass) : kind === 'hall' ? hall() : kind === 'well' ? well() : kind === 'garden' ? garden(n + 3) : kind === 'market' ? (n ? marketHall(market(), lampGlass) : market()) : kind === 'park' ? park(n + 5) : { camp, mill, dock, smoke, depot, post, yard, school: () => school(glass), clinic: () => clinic(glass), garage: () => garage(glass), stop: () => stop(glass, lampGlass), flats: () => flats(n, glass) }[kind]();
     if (kind === 'cottage') g.position.z = -0.4;
     if (kind === 'house') {
       g.position.z = -0.95;

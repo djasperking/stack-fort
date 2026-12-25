@@ -2,6 +2,7 @@
  * Lantern Ford's plan: the town as a grid of squares, and what each kind of building gives and costs.
  * Nothing here draws anything, so the rules can be read (and checked) on their own.
  */
+import type * as THREE from 'three';
 import { V } from '../forest/models';
 import { clamp } from '../game/util';
 
@@ -37,7 +38,7 @@ export const GATE_X = cx(GATE);
 /** how many seconds of play a day lasts */
 export const DAY = 160;
 
-export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park' | 'camp' | 'mill' | 'dock' | 'smoke' | 'depot' | 'post' | 'yard';
+export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park' | 'camp' | 'mill' | 'dock' | 'smoke' | 'depot' | 'post' | 'yard' | 'school' | 'clinic' | 'garage' | 'stop' | 'flats';
 export type Good = 'log' | 'plank' | 'fish' | 'smoked';
 export const GOODS: Record<Good, { name: string; price: number; line: 'timber' | 'fish' }> = {
   log: { name: 'logs', price: 3, line: 'timber' },
@@ -88,7 +89,20 @@ export const SPEC: Record<Kind, Spec> = {
   depot: { name: 'Trading post', text: 'Stores 200 goods. Big lorries come here and pay a fifth more.', cost: 500, keep: 20, size: 2, jobs: 3, room: 200 },
   post: { name: 'Guard post', text: 'Three guards with bows keep watch here from dusk till dawn.', cost: 300, keep: 12, size: 1, reach: 5, jobs: 3 },
   yard: { name: "Menders' yard", text: 'Mends the wall and broken buildings by day, with planks from the town stores.', cost: 350, keep: 12, size: 1, jobs: 3 },
+  school: { name: 'School', text: 'Lessons for 40 children nearby. What they learn makes everybody better at their work.', cost: 700, keep: 26, size: 2, serves: 40, reach: 8, jobs: 3 },
+  clinic: { name: 'Clinic', text: 'A doctor for 80 people nearby. The ill are well again by the next morning.', cost: 600, keep: 24, size: 1, serves: 80, reach: 8, jobs: 2 },
+  garage: { name: 'Bus garage', text: 'Runs two buses round every bus stop in town. Build at least one stop.', cost: 500, keep: 20, size: 2, jobs: 2 },
+  stop: { name: 'Bus stop', text: 'People living near a stop can use a school, clinic, market or park near any other stop.', cost: 80, keep: 2, size: 1, reach: 4 },
+  flats: { name: 'Town flats', text: 'Homes for 18 people.', cost: 1000, keep: 6, size: 1, beds: 18 },
 };
+/** a market with its hall built serves more people, and they spend more */
+export const HALL_SERVES = 120, HALL_COST = 900;
+/** what a town is called as it grows, how many people that takes, and what the new name brings */
+export const TITLES: [number, string, number][] = [[0, 'Camp', 0], [12, 'Hamlet', 100], [30, 'Village', 250], [60, 'Small town', 600], [100, 'Market town', 1200], [160, 'Great town', 2500], [240, 'City', 5000]];
+/** a child goes to school from this many days old, and is grown up at this many (later without lessons) */
+export const SCHOOL_AGE = 3, GROWN = 18, GROWN_LATE = 26;
+/** how much better a town that has learned everything works */
+export const LEARNED = 0.3;
 /** coins a day to everyone with a job */
 export const WAGE = 8;
 /** low, fair and high: coins a head each day, and what it does to people's mood */
@@ -97,15 +111,24 @@ export const RATES = [{ name: 'Low', tax: 8, mood: 6 }, { name: 'Fair', tax: 13,
 const SUPPER = 3;
 export const ROAD_COST = 8, BRIDGE_COST = 60, ROAD_KEEP = 0.2;
 
-export type Need = 'water' | 'food' | 'shop' | 'park' | 'work';
+export type Need = 'water' | 'food' | 'shop' | 'park' | 'work' | 'school' | 'clinic';
 export const NEEDS: Record<Need, { from: Kind; worth: number; short: string }> = {
   water: { from: 'well', worth: 25, short: 'NO WATER' },
   food: { from: 'garden', worth: 25, short: 'HUNGRY' },
   shop: { from: 'market', worth: 14, short: 'NO MARKET' },
   park: { from: 'park', worth: 14, short: 'NO PARK' },
   work: { from: 'camp', worth: 14, short: 'NO WORK' },
+  school: { from: 'school', worth: 14, short: 'NO SCHOOL' },
+  clinic: { from: 'clinic', worth: 12, short: 'NO CLINIC' },
 };
-export interface Person { name: string; look: number; job?: Building | null }
+export interface Person { name: string; look: number; job?: Building | null;
+  /** a child's age in days; grown-ups have none */
+  kid?: number;
+  /** days of illness left */
+  sick?: number;
+  /** where a child has lessons, or an ill person sees the doctor */
+  school?: Building | null; care?: Building | null }
+export const grown = (h: { people: Person[] }) => h.people.filter((p) => !p.kid).length;
 export interface Building {
   kind: Kind;
   /** its north-west square */
@@ -128,10 +151,10 @@ export interface Building {
   /** how badly the dead have damaged it, 0 to 100, and whether it is out of use until that is put right */
   hurt: number;
   down: boolean;
-  /** a guard post with better arrows */
+  /** a guard post with better arrows, a market with its hall, or how many extra buses a garage has */
   level: number;
 }
-const nothing = () => ({ water: false, food: false, shop: false, park: false, work: false });
+const nothing = () => ({ water: false, food: false, shop: false, park: false, work: false, school: false, clinic: false });
 
 export class Plan {
   road = new Uint8Array(W * H);
@@ -258,10 +281,30 @@ export class Plan {
     return this.list.filter((b) => b.kind === kind).length;
   }
 
+  /** the bus stops and garages on the line, or none when no bus runs */
+  get line() {
+    if (!this.list.some((b) => b.kind === 'garage' && b.linked && (this.staff.get(b) ?? 0) > 0)) return [];
+    const all = this.list.filter((b) => (b.kind === 'stop' || b.kind === 'garage') && b.linked);
+    return all.some((b) => b.kind === 'stop') ? all : [];
+  }
+  /** a bigger town expects a school and a clinic; a small one is glad of them */
+  get asks() {
+    return this.people >= 45;
+  }
+  wants(h: Building, n: Need) {
+    return n === 'school' ? h.people.some((p) => p.kid) && (this.asks || !!this.count('school')) : n === 'clinic' ? this.asks || !!this.count('clinic') : true;
+  }
+  serves(b: Building) {
+    return b.kind === 'market' && b.level ? HALL_SERVES : SPEC[b.kind].serves!;
+  }
+
   /** Share out water, food, shops and parks: the nearest homes first. `poor`: the town is in debt. */
   serve(poor: boolean) {
     const homes = this.list.filter((b) => SPEC[b.kind].beds);
-    for (const h of homes) h.has = nothing();
+    for (const h of homes) {
+      h.has = nothing();
+      for (const p of h.people) p.school = p.care = null;
+    }
     const need = (h: Building) => Math.max(1, h.people.length + h.due);
     // food is carried all over town, oldest homes first
     let food = this.list.reduce((a, b) => a + (b.kind === 'garden' && b.linked ? SPEC.garden.serves! : b.kind === 'hall' ? 12 : 0), 0) + this.supper;
@@ -271,18 +314,24 @@ export class Plan {
       h.has.food = food >= need(h);
       food -= need(h);
       // a small town keeps everyone busy; a bigger one needs jobs for four in ten
-      h.has.work = idle || !h.people.length || h.people.filter((p) => p.job).length >= h.people.length * 0.4;
+      h.has.work = idle || !h.people.length || h.people.filter((p) => p.job || p.sick).length >= grown(h) * 0.4;
     }
-    for (const n of ['water', 'shop', 'park'] as const)
+    const line = this.line.map((b) => this.middle(b)), byBus = (p: THREE.Vector3) => line.some((s) => s.distanceTo(p) <= (SPEC.stop.reach! + 0.5) * CELL);
+    const stops = new Set(homes.filter((h) => line.length && byBus(this.middle(h))));
+    for (const n of ['water', 'shop', 'park', 'school', 'clinic'] as const)
       for (const b of this.list) {
         if (!(b.kind === NEEDS[n].from || (n === 'water' && b.kind === 'hall')) || !b.linked) continue;
-        const { serves, reach } = SPEC[b.kind], p = this.middle(b);
-        let left = serves!;
-        const near = homes.map((h) => ({ h, d: this.middle(h).distanceTo(p) })).filter((o) => !o.h.has[n] && o.h.linked && o.d <= (reach! + 0.5) * CELL).sort((a, c) => a.d - c.d);
+        if (SPEC[b.kind].jobs && !this.staff.get(b)) continue;
+        const { reach } = SPEC[b.kind], p = this.middle(b), bus = n !== 'water' && line.length > 0 && byBus(p);
+        const size = (h: Building) => (n === 'school' ? h.people.filter((o) => o.kid).length : need(h));
+        let left = this.serves(b);
+        const near = homes.map((h) => ({ h, d: this.middle(h).distanceTo(p) })).filter((o) => !o.h.has[n] && o.h.linked && (o.d <= (reach! + 0.5) * CELL || (bus && stops.has(o.h)))).sort((a, c) => a.d - c.d);
         for (const { h } of near)
-          if (left >= need(h)) {
-            left -= need(h);
+          if (left >= size(h)) {
+            left -= size(h);
             h.has[n] = true;
+            if (n === 'school') for (const o of h.people) o.school = b;
+            if (n === 'clinic') for (const o of h.people) o.care = b;
           }
       }
     for (const h of homes) this.target.set(h, this.wish(h, poor));
@@ -295,7 +344,11 @@ export class Plan {
     if (h.down) return 15;
     if (!h.linked) return 5;
     let s = 8 + RATES[this.rate].mood;
-    for (const n of Object.keys(NEEDS) as Need[]) if (h.has[n]) s += NEEDS[n].worth;
+    for (const n of Object.keys(NEEDS) as Need[]) 
+      // a school and a clinic are missed more than they are praised
+      if (n === 'school' || n === 'clinic') s += h.has[n] ? 5 : this.wants(h, n) ? -NEEDS[n].worth : 0;
+      else if (h.has[n]) s += NEEDS[n].worth;
+    if (h.people.some((p) => (p.sick ?? 0) > 1)) s -= 8;
     return clamp(s - (poor ? 15 : 0) - this.fear, 0, 100);
   }
   get happy() {
@@ -315,6 +368,22 @@ export class Plan {
   }
 
   /* ---------------------------------------------------------------- work */
+
+  /** what the town has learned, 0 to 1 */
+  learn = 0;
+  get kids() {
+    return this.list.reduce((a, b) => a + b.people.length - grown(b), 0);
+  }
+  get pupils() {
+    let n = 0;
+    for (const b of this.list) for (const p of b.people) if (p.school && (p.kid ?? 0) >= SCHOOL_AGE) n++;
+    return n;
+  }
+  get ill() {
+    let n = 0;
+    for (const b of this.list) for (const p of b.people) if (p.sick) n++;
+    return n;
+  }
 
   /** which tax the council asks for: see RATES */
   rate = 1;
@@ -346,9 +415,10 @@ export class Plan {
     const idle: { p: Person; h: Building }[] = [];
     for (const h of this.list)
       for (const p of h.people) {
+        if (p.kid || p.sick) p.job = null;
         if (p.job && (!here.has(p.job) || !h.linked || S.get(p.job)! >= SPEC[p.job.kind].jobs!)) p.job = null;
         if (p.job) S.set(p.job, S.get(p.job)! + 1);
-        else if (h.linked) idle.push({ p, h });
+        else if (h.linked && !p.kid && !p.sick) idle.push({ p, h });
       }
     // the wall comes before everything: with nobody free, guards are called from wherever has most hands
     let short = open.reduce((a, b) => a + (b.kind === 'post' ? SPEC.post.jobs! - S.get(b)! : 0), 0) - idle.length;
@@ -377,7 +447,7 @@ export class Plan {
       const at0 = this.middle(b);
       let best = 0, d = 1e9;
       idle.forEach(({ h }, i) => {
-        const e = this.middle(h).distanceTo(at0) + (h.people.filter((p) => p.job).length >= h.people.length * 0.4 ? 36 : 0);
+        const e = this.middle(h).distanceTo(at0) + (h.people.filter((p) => p.job).length >= grown(h) * 0.4 ? 36 : 0);
         if (e < d) {
           d = e;
           best = i;

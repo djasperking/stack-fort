@@ -13,7 +13,7 @@ import { TRUCKS, Tag, V, buildTruck, type TruckType } from '../forest/models';
 import { buildBoat, buildJetty } from '../river/models';
 import { lane, type Folk, type Job } from './folk';
 import type { Land } from './land';
-import { ALL_GOODS, CELL, DAY, GATE, GATE_X, GOODS, H, HALF_Z, SPEC, W, at, idx, inside, priceOf, riverX, wet, type Building, type Good, type Kind, type Plan } from './plan';
+import { ALL_GOODS, CELL, DAY, GATE, GATE_X, GOODS, H, HALF_Z, LEARNED, SPEC, W, at, idx, inside, priceOf, riverX, wet, type Building, type Good, type Kind, type Plan } from './plan';
 
 /** a vehicle on an errand: there, a stop, and back again */
 interface Trip {
@@ -54,6 +54,7 @@ const PLACES: Partial<Record<Kind, [number, number, number, number][]>> = {
   smoke: [[-1.6, 2.3, -1.6, 1.4], [1.5, 1.7, 1.5, 1.0], [-0.2, 0.9, -1.1, 0]],
   depot: [[-3.4, 1.4, -3.4, -2], [0, 1.3, 0, -2], [2.4, 1.6, 3.4, -2]],
   yard: [[-1.6, -0.2, -1.6, -1], [-0.3, -0.2, -0.3, -1], [1.7, 0.2, 1.7, -0.6]],
+  garage: [[-1.8, 2.6, -3.6, 1], [1.8, 2.2, 3.6, 0.6]],
   camp: [[1.9, 2.0, 1.9, 1.2], [1.1, 1.2, 1.9, 1.2]],
 };
 /** where goods are stacked: x, z of the first pile, the step to the next, and how many */
@@ -127,7 +128,7 @@ export class Works {
         this.heaps.push({ mesh, good, local: m.matrixWorld.clone() });
       });
     }
-    folk.job = (b, n) => this.place(b, n);
+    folk.job = (b, n, kid) => this.place(b, n, kid);
   }
 
   shop(b: Building) {
@@ -184,8 +185,15 @@ export class Works {
   }
 
   /** where somebody works next: a place to stand, which way to face, and for how long */
-  private place(b: Building, n: number): Job | null {
+  private place(b: Building, n: number, kid = false): Job | null {
     const P = this.plan, mid = P.middle(b), turn = (b.turn * Math.PI) / 2;
+    if (b.kind === 'school' || b.kind === 'clinic') {
+      // lessons and the doctor's rooms are indoors; children come out to play in between
+      const door = V(0, b.kind === 'school' ? -0.5 : 1).applyAxisAngle(UP, turn).add(mid);
+      if (Math.random() < (kid ? 0.5 : 0.6)) return { pos: door, yaw: turn + Math.PI, act: 'idle', t: rand(8, 15), hide: true };
+      const [x, z] = b.kind === 'clinic' ? pick([[0, 1.9], [1.3, 1.8]]) : pick([[-1.6, 1.4], [-1.2, 3.2], [0, 2.2], [0.4, 4], [1.6, 3], [1.5, 1.2], [-3.4, 4.5], [3.6, 4.4], [-3.4, 1]]);
+      return { pos: V(x + rand(-0.5, 0.5), z + rand(-0.4, 0.4)).applyAxisAngle(UP, turn).add(mid), yaw: rand(-3, 3), act: 'idle', t: kid ? rand(0.6, 3) : rand(5, 10), run: kid };
+    }
     if (b.kind === 'camp' && (n > 0 || Math.random() < 0.6)) {
       const taken = new Set(this.folk.agents.map((a) => a.job?.tree));
       const list = this.land.timber(b.k, SPEC.camp.reach!).filter((i) => !taken.has(i) && this.land.standing(i) && this.open(b, this.land.tree(i)));
@@ -330,7 +338,7 @@ export class Works {
       const s = this.shop(b), men = P.staff.get(b) ?? 0;
       s.tag = !b.linked ? '' : !men ? 'NO WORKERS' : s.full && b.out >= HEAP - 0.5 ? 'STORES FULL' : '';
       if (!b.linked || !men || !open || b.out >= HEAP) continue;
-      let make = (men * S.each! * dt) / (DAY * (11 / 24));
+      let make = (men * S.each! * dt * (1 + LEARNED * P.learn)) / (DAY * (11 / 24));
       if (S.from) {
         make = Math.min(make, b.in);
         b.in -= make;

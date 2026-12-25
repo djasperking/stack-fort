@@ -4,6 +4,7 @@ import { ROAD_COST, SPEC, type Kind } from './plan';
 export type Tool = Kind | 'road' | 'remove' | null;
 const TOOLS: [Exclude<Tool, null>, string][] = [
   ['road', 'Road'], ['remove', 'Remove'], ['cottage', 'Cottage'], ['house', 'Family house'], ['well', 'Well'], ['garden', 'Garden'], ['market', 'Market'], ['park', 'Park'],
+  ['school', 'School'], ['clinic', 'Clinic'], ['stop', 'Bus stop'], ['garage', 'Bus garage'],
   ['camp', 'Lumber camp'], ['mill', 'Sawmill'], ['dock', 'Fishing dock'], ['smoke', 'Smokehouse'], ['depot', 'Trading post'], ['post', 'Guard post'], ['yard', "Menders' yard"],
 ];
 const ICON: Record<string, string> = {
@@ -18,7 +19,7 @@ const make = (tag: string, cls = '', html = '') => {
 };
 export const safe = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
-export interface Figures { people: number; beds: number; happy: number; food: number; fed: number; working: number; jobs: number; perDay: number; wall: number; day: number; hour: number }
+export interface Figures { people: number; beds: number; happy: number; food: number; fed: number; working: number; jobs: number; perDay: number; wall: number; title: string; pupils: number; kids: number; ill: number; day: number; hour: number }
 
 export class Desk {
   private root = make('div');
@@ -101,8 +102,8 @@ export class Desk {
   }
   figures(f: Figures) {
     const h = Math.floor(f.hour), m = Math.floor((f.hour % 1) * 6) * 10, row = (k: string, v: string, bad = false) => `<p${bad ? ' class="bad"' : ''}><span>${k}</span><b>${v}</b></p>`;
-    this.set('stats', this.stats, row('People', `${f.people} / ${f.beds}`) + row('Happy', `${Math.round(f.happy)}%`, f.people > 0 && f.happy < 45) + row('Food for', `${f.food}`, f.food < f.fed) + row('Working', `${f.working} / ${f.jobs}`, f.jobs > 0 && f.working < f.jobs * 0.6) + row('Each day', `${f.perDay >= 0 ? '+' : ''}${Math.round(f.perDay)}`, f.perDay < 0) + row('Wall', `${Math.round(f.wall * 100)}%`, f.wall < 0.8) + '<em>Money and taxes</em>');
-    this.set('clock', this.clock.querySelector('b')!, `Day ${f.day} <small>${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}</small>`);
+    this.set('stats', this.stats, row('People', `${f.people} / ${f.beds}`) + row('Happy', `${Math.round(f.happy)}%`, f.people > 0 && f.happy < 45) + row('Food for', `${f.food}`, f.food < f.fed) + row('Working', `${f.working} / ${f.jobs}`, f.jobs > 0 && f.working < f.jobs * 0.6) + row('Each day', `${f.perDay >= 0 ? '+' : ''}${Math.round(f.perDay)}`, f.perDay < 0) + (f.kids ? row('At school', `${f.pupils} / ${f.kids}`) : '') + (f.ill ? row('Ill', `${f.ill}`, f.ill > f.people * 0.08) : '') + row('Wall', `${Math.round(f.wall * 100)}%`, f.wall < 0.8) + '<em>Money and taxes</em>');
+    this.set('clock', this.clock.querySelector('b')!, `<i>${f.title}</i>Day ${f.day} <small>${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}</small>`);
   }
   /** when the dead are next expected; tapping it goes to where they will come */
   alert(text: string, now: boolean) {

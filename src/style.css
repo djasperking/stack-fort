@@ -1138,6 +1138,12 @@ body.town #edge {
   letter-spacing: 0.05em;
   text-align: center;
 }
+.t-clock i {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--amber);
+  font: 700 13px/1 var(--head);
+}
 .t-clock small {
   color: var(--mute);
   font: inherit;
@@ -1401,7 +1407,7 @@ body.town #story {
 
 #town .t-watch {
   position: absolute;
-  top: calc(max(12px, env(safe-area-inset-top)) + 136px);
+  top: calc(max(12px, env(safe-area-inset-top)) + 154px);
   right: 12px;
   max-width: 172px;
   min-height: 38px;
@@ -1424,7 +1430,7 @@ body.town #story {
 }
 @media (max-width: 640px) {
   #town .t-watch {
-    top: calc(max(12px, env(safe-area-inset-top)) + 196px);
+    top: calc(max(12px, env(safe-area-inset-top)) + 214px);
     max-width: 150px;
   }
 }

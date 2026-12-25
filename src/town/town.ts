@@ -7,7 +7,9 @@
  *
  * The dead come for them by night, every other night; guards and menders hold the wall (siege.ts).
  *
- * Stage 3 of five. The school and buses, the council and the finance office come later.
+ * As it grows it wants a school, a clinic and buses (buses.ts), taller homes and a proper market hall.
+ *
+ * Stage 4 of five. The council and the finance office come later.
  */
 import * as THREE from 'three';
 import type { Game } from '../game/game';
@@ -16,12 +18,13 @@ import { Vfx } from '../game/vfx';
 import { clamp, damp, easeOutBack, lerp, pick, rand } from '../game/util';
 import { Tag, V } from '../forest/models';
 import type { Who } from '../game/story';
-import { ALL_GOODS, BRIDGE_COST, CELL, DAY, GATE, GOODS, H, HALF_X, HALF_Z, NEEDS, Plan, RATES, ROAD_COST, SPEC, W, WAGE, at, cellAt, idx, priceOf, riverX, wet, type Building, type Kind, type Need } from './plan';
+import { ALL_GOODS, BRIDGE_COST, CELL, DAY, GATE, GOODS, GROWN, GROWN_LATE, H, HALF_X, HALF_Z, HALL_COST, HALL_SERVES, LEARNED, NEEDS, Plan, RATES, ROAD_COST, SCHOOL_AGE, SPEC, TITLES, W, WAGE, at, cellAt, grown, idx, priceOf, riverX, wet, type Building, type Kind, type Need } from './plan';
 import { Land } from './land';
 import { Works } from './works';
+import { Buses } from './buses';
 import { Siege, type SavedSiege } from './siege';
 import { LEVELS, PIECES, SIDES } from './wall';
-import { Folk, Outside, PEOPLE, doorOf, someone, type Agent } from './folk';
+import { Folk, Outside, PEOPLE, doorOf, family, someone, type Agent } from './folk';
 import { glass, lampGlass, model } from './models';
 import { Desk, safe, type Tool } from './ui';
 
@@ -31,14 +34,16 @@ const MORNING = 7.5, START = 900;
 const HALL = idx(8, 10);
 
 /** the day's accounts */
-const LINES = ['taxes', 'timber', 'fish', 'market', 'wages', 'upkeep'] as const;
+const LINES = ['taxes', 'timber', 'fish', 'market', 'wages', 'upkeep', 'fares'] as const;
 type Books = Record<(typeof LINES)[number], number>;
-const clean = (): Books => ({ taxes: 0, timber: 0, fish: 0, market: 0, wages: 0, upkeep: 0 });
+const clean = (): Books => ({ taxes: 0, timber: 0, fish: 0, market: 0, wages: 0, upkeep: 0, fares: 0 });
 
 /** a camp is not worth building with fewer trees than this around it */
 const TREES = 10;
 /** coins to put a stretch of wall or a broken building right at once, for each hundredth of the damage */
 const PATCH = 0.7, REBUILD = 0.004, ARROWS = 250;
+/** coins for one more bus, and how many people a town needs before it may build flats */
+const BUS = 350, FLATS_AT = 60;
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 const works = (t: Town, k: Kind) => t.plan.list.filter((b) => b.kind === k && b.linked).length;
 
@@ -64,11 +69,22 @@ const GOALS: Goal[] = [
   { id: 's500', text: 'Earn 500 coins from sales in one day', done: (t) => t.sales / 500, coins: 400 },
   { id: 'p40', text: 'Grow to 40 people', done: (t) => t.plan.people / 40, coins: 400, story: ['From the wall', 'They Can Smell Supper', 'Forty people cook a lot of supper. I count more of the dead along the logs every evening, and they lean on them now. The wall will hold for a while, Mayor. A while is not the same as always.', 'archer'] },
   { id: 'happy', text: 'Make 40 people at least 85% happy', done: (t) => Math.min(t.plan.people / 40, t.plan.happy / 85), coins: 400 },
-  { id: 'p80', text: 'Grow to 80 people', done: (t) => t.plan.people / 80, coins: 1000, story: ['Lantern Ford', 'A Real Town', 'Eighty people, and I do not know all their names any more. That is what makes it a town. They are asking for a school, for a bus, for a say in things. So am I, I think. Let us give them one.', 'hero'] },
+  { id: 'school', tool: 'school', text: 'Build a school near the homes', done: (t) => works(t, 'school'), coins: 500, story: ['The first bell', 'Twenty Pairs of Boots', 'I rang the bell myself this morning. Twenty pairs of boots came up the road, and one goat. Half of them have never held a pencil. By spring they will be reading the notices to their parents. Teach them well, Rowan. Everything we build, they get to keep.', 'elin'] },
+  { id: 'clinic', tool: 'clinic', text: 'Open a clinic, so the ill see a doctor', done: (t) => works(t, 'clinic'), coins: 500, story: ['A door with a green cross', 'A Clean Room', 'One clean room, two beds, and a woman from Harrow who knows what she is doing. Old Silas walked in this morning holding his back and walked out again standing up straight. I have carried people miles for less than that.', 'tam'] },
+  { id: 'pupils', text: 'Have 12 children at school', done: (t) => t.plan.pupils / 12, coins: 400 },
+  { id: 'bus', tool: 'garage', text: 'Build a bus garage, and a bus stop by the homes', done: (t) => (works(t, 'garage') ? 0.5 : 0) + (works(t, 'stop') ? 0.5 : 0), coins: 500, story: ['All aboard', 'The Number One', 'It is red, it is loud, and it is only ever a little bit late. I rode it all the way round, twice. People wave at it! Put a stop near the far homes and another by the school, and nobody has to walk across town in the rain.', 'wren'] },
+  { id: 'rides', text: 'Give 50 bus rides', done: (t) => t.buses.rides / 50, coins: 600 },
+  { id: 'p80', text: 'Grow to 80 people', done: (t) => t.plan.people / 80, coins: 1000, story: ['Lantern Ford', 'A Real Town', 'Eighty people, and I do not know all their names any more. That is what makes it a town. They have a school and a doctor and a bus, and now they are asking for a say in things. So would I, I think. Soon we will have to give them one.', 'hero'] },
   { id: 's1500', text: 'Earn 1,500 coins from sales in one day', done: (t) => t.sales / 1500, coins: 1500 },
   { id: 'brace', text: 'Brace the whole wall: tap the wall to see how', done: (t) => t.siege.level, coins: 500 },
+  { id: 'hall', text: 'Tap a market and build a market hall over it', done: (t) => t.plan.list.filter((b) => b.kind === 'market' && b.level).length, coins: 600 },
+  { id: 'flats', text: 'Tap a family house and turn it into town flats', done: (t) => t.plan.count('flats'), coins: 600 },
   { id: 'held8', text: 'Hold the wall through 8 night attacks', done: (t) => t.siege.held / 8, coins: 2000, story: ['Eight nights', 'The Lamps Stayed Lit', 'I used to lie awake and listen to them. Last night I slept, Rowan. All the way through. When I woke up the lamps were still lit and someone was singing on the wall. I think that is what safe sounds like.', 'elin'] },
+  { id: 'learn', text: 'Teach the town: reach 60% learning', done: (t) => t.plan.learn / 0.6, coins: 1500 },
+  { id: 'p160', text: 'Grow to 160 people', done: (t) => t.plan.people / 160, coins: 3000, story: ['The lamps, from the hill', 'You Can See It From Harrow', 'The driver from Harrow says you can see our lamps from the top of the pass now. A whole hill of them. She said people stop there on the road, just to look. Mayor, I do not think we are hiding any more.', 'hero'] },
 ];
+/** and before there were schools and buses */
+const OLD3 = ['homes', 'well', 'garden', 'p12', 'market', 'park', 'bridge', 'camp', 'mill', 'dock', 'smoke', 'depot', 'post', 'yard', 'held', 's500', 'p40', 'happy', 'p80', 's1500', 'brace', 'held8'];
 /** the order of the goals before there were businesses, to bring older saves along */
 /** and before there were raids */
 const OLD2 = ['homes', 'well', 'garden', 'p12', 'market', 'park', 'bridge', 'camp', 'mill', 'dock', 'smoke', 'depot', 's500', 'p40', 'happy', 'p80', 's1500'];
@@ -86,6 +102,9 @@ export class Town {
   private outside: Outside;
   private works: Works;
   siege: Siege;
+  buses: Buses;
+  /** which of the town's names it has earned so far */
+  private title = 0;
   /** the stretch of wall being looked at, or -1 */
   private piece = -1;
   private alight = 0;
@@ -176,9 +195,11 @@ export class Town {
     this.folk = new Folk(s, this.plan);
     this.outside = new Outside(s);
     this.folk.onVisit = (b, p) => {
+      if (b.kind === 'clinic') return this.cure(p);
       if (b.kind !== 'market') return;
-      this.fund++;
-      this.books.market++;
+      const n = b.level ? 3 : 1;
+      this.fund += n;
+      this.books.market += n;
       if (this.dist < 90) this.vfx.sparks(p.clone().setY(1.9), 3, 1.2, 0xffd25a);
     };
     this.folk.onArrive = (home, who) => {
@@ -201,6 +222,14 @@ export class Town {
     this.works.shut = () => this.siege.active;
     const day = this.folk.job;
     this.folk.job = (b, n) => (b.kind === 'yard' && this.siege.place(n)) || day(b, n);
+    this.buses = new Buses(s, this.plan, this.folk);
+    this.buses.shut = () => this.siege.active;
+    this.buses.onFare = (n, p) => {
+      this.fund += n;
+      this.books.fares += n;
+      if (this.dist < 90) this.vfx.sparks(p.clone().setY(2.6), 3, 1.2, 0xffd25a);
+    };
+    this.folk.wait = (b) => Buses.spot(this.plan, b);
     this.raids();
     this.wire();
     if (!this.load()) {
@@ -222,6 +251,7 @@ export class Town {
       this.plan.relink();
       this.plan.employ();
       this.folk.rethink();
+      this.buses.rethink();
       this.plan.serve(this.poor);
     };
     S.onBreak = (i) => this.desk.say(`They are through the ${SIDES[PIECES[i].side]} wall!`, true);
@@ -233,6 +263,10 @@ export class Town {
     S.onEnd = (won, killed, wrecked) => {
       const n = won ? 20 + killed * 6 : 0;
       this.fund += n;
+      if (!won && this.plan.people > 12) {
+        const hurt = this.fall(2 + Math.floor(Math.random() * 3) + wrecked);
+        setTimeout(() => this.desk.say(`${hurt} people were hurt. ${this.plan.count('clinic') ? 'The clinic will see to them' : 'There is no doctor to see them'}`, true), 3800);
+      }
       if (won) {
         fx.build();
         this.fort.hud.showBanner('THE WALL HELD', `${killed} of the dead stopped. The town gives ${n} coins`, 3.4);
@@ -264,7 +298,7 @@ export class Town {
   /* ---------------------------------------------------------------- the plan and what stands on it */
 
   private raise(b: Building, instant = false) {
-    const g = model(b.kind, b.seed);
+    const g = model(b.kind, b.seed, b.level);
     g.position.copy(this.plan.middle(b));
     g.rotation.y = (b.turn * Math.PI) / 2;
     if (b.kind === 'post') {
@@ -293,6 +327,7 @@ export class Town {
     this.plan.employ();
     this.folk.rethink();
     this.works.rethink();
+    this.buses.rethink();
     this.plan.serve(this.poor);
     this.mark();
   }
@@ -354,14 +389,34 @@ export class Town {
     this.refresh();
     this.save();
   }
+  /** what a building can be turned into, for how much, and why not yet */
+  private next(b: Building): { label: string; cost: number; why?: string } | null {
+    if (b.down) return null;
+    if (b.kind === 'cottage') return { label: 'Make it a family house', cost: SPEC.house.cost - SPEC.cottage.cost };
+    if (b.kind === 'house') return { label: 'Turn it into town flats', cost: SPEC.flats.cost - SPEC.house.cost, why: this.plan.people < FLATS_AT ? `Flats need a town of ${FLATS_AT} people` : undefined };
+    if (b.kind === 'market' && !b.level) return { label: 'Build a market hall', cost: HALL_COST };
+    if (b.kind === 'garage' && !b.level) return { label: 'Buy a third bus', cost: BUS };
+    return null;
+  }
   private upgrade(b: Building) {
-    const cost = SPEC.house.cost - SPEC.cottage.cost;
-    if (cost > this.fund) return this.refuse(`That costs ${cost} coins`);
-    this.fund -= cost;
+    const u = this.next(b);
+    if (!u) return;
+    if (u.why) return this.refuse(u.why);
+    if (u.cost > this.fund) return this.refuse(`That costs ${u.cost} coins`);
+    this.fund -= u.cost;
+    if (b.kind === 'garage') {
+      b.level++;
+      this.fort.sfx.build();
+      this.refresh();
+      this.card();
+      this.save();
+      return;
+    }
     const v = this.views.get(b);
     v?.g.removeFromParent();
     v?.tag?.dispose();
-    b.kind = 'house';
+    if (b.kind === 'market') b.level = 1;
+    else b.kind = b.kind === 'cottage' ? 'house' : 'flats';
     this.raise(b);
     this.vfx.dust(this.plan.middle(b), 12, 2.2);
     this.fort.sfx.build();
@@ -400,16 +455,17 @@ export class Town {
     else if (this.piece >= 0) this.wallCard(this.piece);
     else if (a) {
       const place = a.to ? SPEC[a.to.kind].name.toLowerCase() : 'streets';
-      const doing = a.st === 'gone' ? 'Leaving town' : a.homeward ? 'On the way home' : a.st === 'stay' ? `At the ${place}` : a.st === 'work' ? (a.to?.kind === 'post' ? 'On guard' : a.job?.far ? 'Out mending' : 'At work') : a.st === 'in' ? 'At home' : `Walking to the ${place}`;
-      this.desk.show(`<h4>${safe(a.who.name)}</h4><p>${a.who.job ? `Works at the ${lower(SPEC[a.who.job.kind].name)}. ` : ''}${doing}</p><p class="dim">“${this.thought(a)}”</p><button data-act="done">Close</button>`);
+      const doing = a.st === 'gone' ? 'Leaving town' : a.homeward ? 'On the way home' : a.st === 'stay' ? `At the ${place}` : a.st === 'work' ? (a.to?.kind === 'post' ? 'On guard' : a.job?.far ? 'Out mending' : a.who.kid ? (a.job?.hide ? 'In a lesson' : 'Out to play') : 'At work') : a.st === 'wait' ? 'Waiting for the bus' : a.st === 'ride' ? `On the bus to the ${place}` : a.st === 'in' ? (a.who.sick ? 'Ill in bed' : 'At home') : `Walking to the ${place}`;
+      this.desk.show(`<h4>${safe(a.who.name)}</h4><p>${a.who.kid ? `${a.who.kid < GROWN - 5 ? 'A child' : 'Nearly grown up'}. ` : a.who.job ? `Works at the ${lower(SPEC[a.who.job.kind].name)}. ` : ''}${doing}</p><p class="dim">“${this.thought(a)}”</p><button data-act="done">Close</button>`);
     } else if (b) {
       const S = SPEC[b.kind];
       let body = `<p>${S.text}</p>`;
       if (S.beds) {
         const who = b.people.map((p) => p.name).join(', ');
-        body = `<p>${b.people.length} of ${S.beds} beds taken${who ? `: ${safe(who)}` : ''}</p>` + (b.people.length ? `<p>${Math.round(b.happy)}% happy</p>` : '') + `<ul>${(Object.keys(NEEDS) as Need[]).map((n) => `<li class="${b.has[n] ? 'ok' : 'no'}">${{ water: 'Water', food: 'Food', shop: 'Market nearby', park: 'Park nearby', work: 'Enough work' }[n]}</li>`).join('')}</ul>`;
+        body = `<p>${b.people.length} of ${S.beds} beds taken${who ? `: ${safe(who)}` : ''}</p>` + (b.people.some((p) => p.kid || p.sick) ? `<p>${[b.people.length - grown(b) ? `${b.people.length - grown(b)} ${b.people.length - grown(b) > 1 ? 'children' : 'child'}` : '', b.people.some((p) => p.sick) ? `<span class="warn">${b.people.filter((p) => p.sick).length} ill</span>` : ''].filter(Boolean).join(', ')}</p>` : '') + (b.people.length ? `<p>${Math.round(b.happy)}% happy</p>` : '') + `<ul>${(Object.keys(NEEDS) as Need[]).filter((n) => this.plan.wants(b, n)).map((n) => `<li class="${b.has[n] ? 'ok' : 'no'}">${{ water: 'Water', food: 'Food', shop: 'Market nearby', park: 'Park nearby', work: 'Enough work', school: 'School for the children', clinic: 'A doctor' }[n]}</li>`).join('')}</ul>`;
       }
       if (b.kind === 'post' || b.kind === 'yard') body += this.guardCard(b);
+      else if (b.kind === 'school' || b.kind === 'clinic' || b.kind === 'garage' || b.kind === 'stop') body += this.civicCard(b);
       else if (S.jobs) {
         const men = this.plan.staff.get(b) ?? 0, stop = this.works.trouble(b);
         body += `<p>${men} of ${S.jobs} workers</p>`;
@@ -417,12 +473,14 @@ export class Town {
         if (b.kind === 'camp') body += `<p>${this.land.timber(b.k, S.reach!).length} trees to cut nearby</p>`;
         if (stop) body += `<p class="warn">${{ 'NO WORKERS': 'Nobody works here. The town needs more people.', 'STORES FULL': 'The stores are full. A trading post holds more.', 'NO TREES': 'Every tree nearby is down. They are growing back.' }[stop]}</p>`;
       }
+      if (b.kind === 'market' && b.level) body = `<p>A hall full of shops for ${HALL_SERVES} people nearby. Every visit earns 3 coins.</p>`;
       if (S.room) body += `<p>In store: ${ALL_GOODS.map((g) => `${Math.floor(b.stock[g])} ${GOODS[g].name}`).join(', ')}. Room for ${S.room}.</p>`;
       if (b.down) body = '<p class="warn">The dead wrecked it. It is no use until it is mended.</p>';
       else if (b.hurt > 1) body += `<p class="warn">Damaged: ${Math.round(b.hurt)}%</p>`;
       if (!b.linked && !b.down) body += '<p class="warn">No road to the gate</p>';
       if (S.keep) body += `<p class="dim">Costs ${S.keep} coins a day to run.</p>`;
-      this.desk.show(`<h4>${S.name}</h4>${body}<div>${b.hurt > 1 ? `<button data-act="fix">Mend it now · ${this.fixCost(b)}</button>` : ''}${b.kind === 'post' && !b.level && !b.down ? `<button data-act="arrows">Steel arrows · ${ARROWS}</button>` : ''}${b.kind === 'cottage' && !b.down ? `<button data-act="up">Make it a family house · ${SPEC.house.cost - SPEC.cottage.cost}</button>` : ''}${b.kind !== 'hall' ? '<button data-act="clear" class="soft">Remove</button>' : ''}<button data-act="done" class="soft">Close</button></div>`);
+      const up = this.next(b);
+      this.desk.show(`<h4>${b.kind === 'market' && b.level ? 'Market hall' : S.name}</h4>${body}<div>${b.hurt > 1 ? `<button data-act="fix">Mend it now · ${this.fixCost(b)}</button>` : ''}${b.kind === 'post' && !b.level && !b.down ? `<button data-act="arrows">Steel arrows · ${ARROWS}</button>` : ''}${up ? `<button data-act="up">${up.label} · ${up.cost}</button>` : ''}${b.kind !== 'hall' ? '<button data-act="clear" class="soft">Remove</button>' : ''}<button data-act="done" class="soft">Close</button></div>`);
     }
   }
   private fixCost(b: Building) {
@@ -430,6 +488,14 @@ export class Town {
   }
   private patchCost(i: number) {
     return Math.max(5, Math.round((this.siege.max - PIECES[i].hp) * PATCH));
+  }
+  private civicCard(b: Building) {
+    const P = this.plan, men = P.staff.get(b) ?? 0, S = SPEC[b.kind], none = men ? '' : '<p class="warn">Nobody works here. The town needs more people.</p>';
+    const all = P.list.flatMap((h) => h.people);
+    if (b.kind === 'school') return `<p>${men} of ${S.jobs} teachers</p>${none}<p>${all.filter((p) => p.school === b && (p.kid ?? 0) >= SCHOOL_AGE).length} children have lessons here</p><p>Learning ${Math.round(P.learn * 100)}%: everyone who makes things makes ${Math.round(P.learn * LEARNED * 100)}% more.</p>`;
+    if (b.kind === 'clinic') return `<p>${men} of ${S.jobs} doctors and nurses</p>${none}<p>${all.filter((p) => p.care === b).length} people can come here. ${all.filter((p) => p.care === b && p.sick).length || 'None'} of them ill today.</p>`;
+    if (b.kind === 'stop') return P.line.includes(b) ? `<p>${this.buses.waiting(b)} waiting now. A ride costs 2 coins, and children go free.</p>` : `<p class="warn">${P.count('garage') ? 'No bus comes yet: the garage needs drivers and a road.' : 'No bus comes yet. Build a bus garage.'}</p>`;
+    return `<p>${men} of ${S.jobs} drivers, ${b.level + 2} buses</p>${none}${P.count('stop') ? `<p>${this.buses.rides} rides so far</p>` : '<p class="warn">There is nowhere for the bus to stop yet. Build a bus stop by the homes.</p>'}`;
   }
   private guardCard(b: Building) {
     const men = this.plan.staff.get(b) ?? 0, S = this.siege;
@@ -454,14 +520,15 @@ export class Town {
   }
   /** what came in and went out, today's prices, and the taxes */
   private accounts() {
-    const now = this.books, was = this.before, day = Math.floor(this.clock), names: Books | Record<string, string> = { taxes: 'Taxes', timber: 'Timber', fish: 'Fish', market: 'Market', wages: 'Wages', upkeep: 'Running costs' };
+    const now = this.books, was = this.before, day = Math.floor(this.clock), names: Books | Record<string, string> = { taxes: 'Taxes', timber: 'Timber', fish: 'Fish', market: 'Market', wages: 'Wages', upkeep: 'Running costs', fares: 'Bus fares' };
     const c = (n: number) => `${n > 0 ? '+' : ''}${Math.round(n)}`, sum = (o: Books) => LINES.reduce((a, l) => a + o[l], 0);
-    const rows = LINES.map((l) => `<tr><td>${names[l]}</td><td>${c(was[l])}</td><td>${c(now[l])}</td></tr>`).join('');
+    const rows = (['taxes', 'timber', 'fish', 'market', 'fares', 'wages', 'upkeep'] as const).filter((l) => l !== 'fares' || this.plan.count('garage')).map((l) => `<tr><td>${names[l]}</td><td>${c(was[l])}</td><td>${c(now[l])}</td></tr>`).join('');
     const prices = ALL_GOODS.map((g) => {
       const p = priceOf(g, day), up = p >= priceOf(g, day - 1);
       return `<tr><td>${GOODS[g].name.charAt(0).toUpperCase() + GOODS[g].name.slice(1)}</td><td class="${up ? 'up' : 'warn'}">${up ? '▲' : '▼'} ${p.toFixed(1)}</td></tr>`;
     }).join('');
-    this.desk.show(`<h4>Town money</h4><table><tr class="dim"><td></td><td>Yesterday</td><td>Today</td></tr>${rows}<tr class="sum"><td>Total</td><td>${c(sum(was))}</td><td>${c(sum(now))}</td></tr></table><h5>Taxes</h5><div>${RATES.map((r, i) => `<button data-act="tax${i}" aria-pressed="${i === this.plan.rate}">${r.name}</button>`).join('')}</div><p class="dim">${['People like it, and the chest gets less.', 'Nobody minds.', 'More coins, but people are less happy.'][this.plan.rate]}</p><h5>Buyers pay today</h5><table>${prices}</table><div><button data-act="done" class="soft">Close</button></div>`);
+    const up = TITLES[this.title + 1];
+    this.desk.show(`<h4>Town money</h4><p>${TITLES[this.title][1]} of ${this.plan.people} people.${up ? ` At ${up[0]} it becomes a ${lower(up[1])}, and gains ${up[2]} coins.` : ''}</p><table><tr class="dim"><td></td><td>Yesterday</td><td>Today</td></tr>${rows}<tr class="sum"><td>Total</td><td>${c(sum(was))}</td><td>${c(sum(now))}</td></tr></table><h5>Taxes</h5><div>${RATES.map((r, i) => `<button data-act="tax${i}" aria-pressed="${i === this.plan.rate}">${r.name}</button>`).join('')}</div><p class="dim">${['People like it, and the chest gets less.', 'Nobody minds.', 'More coins, but people are less happy.'][this.plan.rate]}</p><h5>Buyers pay today</h5><table>${prices}</table><div><button data-act="done" class="soft">Close</button></div>`);
   }
   /** the better of yesterday's sales and today's so far */
   get sales() {
@@ -472,12 +539,14 @@ export class Town {
     if (a.home.down) return 'They wrecked my home. Everything I had was in there.';
     if (!a.home.linked) return 'Nobody can get to my front door.';
     if (this.plan.fear > 5) return 'I did not sleep. They got in, and they could do it again.';
+    if (a.who.sick) return h.clinic ? 'I do not feel well. I am off to see the doctor.' : 'I have not been well for days, and there is no doctor.';
+    if (a.who.kid) return a.who.school ? ['I can write my whole name now.', 'I went down the slide eleven times.', 'When I grow up I am going to drive the bus.', 'We learned about the sea today. It is like the river, but all the way.'][Math.floor(a.speed * 97) % 4] : this.plan.count('school') ? 'The school is full, or too far away for me.' : 'There is nothing to do all day.';
     if (!h.water) return 'I carry water across half the town every morning.';
     if (!h.food) return 'Supper was very small last night.';
     if (!h.work) return 'I would take any work going.';
     if (!h.shop) return 'It would be good to have a market near home.';
     if (!h.park) return 'I wish there were somewhere green to sit.';
-    return ['I like it here. I had forgotten what that felt like.', 'You can hear them outside at night, but the wall is good.', 'The lamps come on one by one. I always stop to watch.', 'Somebody should open a school.', 'You can smell the sawdust from my window. I like it.'][Math.floor(a.speed * 97) % 5];
+    return ['I like it here. I had forgotten what that felt like.', 'You can hear them outside at night, but the wall is good.', 'The lamps come on one by one. I always stop to watch.', 'The bus driver knows everybody by name.', 'You can smell the sawdust from my window. I like it.'][Math.floor(a.speed * 97) % 5];
   }
 
   private put(m: THREE.InstancedMesh, cells: number[]) {
@@ -789,6 +858,7 @@ export class Town {
       this.folk.update(d, this.hour);
       this.outside.update(d);
       this.works.update(d, this.hour);
+      this.buses.update(d, this.hour);
       if (this.running) this.siege.update(d, this.clock);
       this.land.gate(this.siege.gate(this.hour), d);
       this.land.tick(d);
@@ -823,7 +893,9 @@ export class Town {
       this.works.day = Math.floor(this.clock);
       this.before = B;
       this.books = clean();
+      this.morning();
       this.plan.reshuffle();
+      this.buses.rethink();
     }
     if ((this.slowT -= dt) <= 0) {
       this.slowT = 1;
@@ -831,7 +903,11 @@ export class Town {
       if (poor && !this.poor) this.desk.say('The town is in debt, and people are worried', true);
       this.poor = poor;
       P.employ();
+      this.buses.rethink();
       P.serve(poor);
+      const kids = P.kids;
+      P.learn = clamp(P.learn + ((kids ? P.pupils / kids : P.learn) - P.learn) * (0.16 / DAY), 0, 1);
+      this.name();
       for (const [b, want] of P.target) if (b.people.length) b.happy += clamp(want - b.happy, -1.2, 1.2);
       this.goals();
       if ((P.people >= 30 || works(this, 'post')) && this.siege.arm(Math.floor(this.clock))) {
@@ -843,7 +919,7 @@ export class Town {
       this.arriveT = rand(4, 8);
       const open = P.list.filter((b) => SPEC[b.kind].beds && b.linked && b.people.length + b.due < SPEC[b.kind].beds! && (P.target.get(b) ?? 0) >= 40);
       if (open.length && (P.people < 8 || P.happy > 42) && this.folk.carsOut < 4 && !this.siege.active) {
-        const home = pick(open), n = Math.min(SPEC[home.kind].beds! - home.people.length - home.due, 1 + Math.floor(Math.random() * 4)), who = Array.from({ length: n }, someone);
+        const home = pick(open), n = Math.min(SPEC[home.kind].beds! - home.people.length - home.due, 1 + Math.floor(Math.random() * 4)), who = family(n);
         if (this.folk.drive(who, home)) home.due += n;
       }
     }
@@ -851,7 +927,7 @@ export class Town {
       this.leaveT = 9;
       const sad = P.list.filter((b) => b.people.length && b.happy < 28);
       if (sad.length) {
-        const h = pick(sad), who = h.people.splice(0, 1 + Math.floor(Math.random() * 3)), why = h.down ? 'their home is wrecked' : !h.linked ? 'no road home' : !h.has.food ? 'not enough food' : !h.has.water ? 'no water' : P.fear > 5 ? 'afraid of the dead' : 'nothing for them here';
+        const h = pick(sad), who = h.people.splice(0, 1 + Math.floor(Math.random() * 3)), why = h.down ? 'their home is wrecked' : !h.linked ? 'no road home' : !h.has.food ? 'not enough food' : !h.has.water ? 'no water' : P.wants(h, 'clinic') && !h.has.clinic ? 'no doctor' : P.fear > 5 ? 'afraid of the dead' : 'nothing for them here';
         for (const p of who) this.folk.leave(p, h);
         this.desk.say(`${who[0].name} left town: ${why}`, true);
       }
@@ -860,6 +936,73 @@ export class Town {
       this.saveT = 8;
       this.save();
     }
+  }
+  /** some people fall ill, or are hurt */
+  private fall(n: number) {
+    const well = this.plan.list.flatMap((h) => h.people.filter((p) => !p.sick));
+    let i = 0;
+    for (; i < n && well.length; i++) well.splice(Math.floor(Math.random() * well.length), 1)[0].sick = 4;
+    return i;
+  }
+  /** the doctor has seen whoever is standing here */
+  private cure(at: THREE.Vector3) {
+    const a = this.folk.agents.find((o) => o.pos === at);
+    if (!a?.who.sick) return;
+    a.who.sick = 0;
+    if (this.dist < 90) this.vfx.sparks(at.clone().setY(1.9), 5, 1.2, 0x7af0b0);
+  }
+  /** a new day: children grow, babies are born, and the ill get better or are joined by others */
+  private morning() {
+    const P = this.plan, news: string[] = [];
+    // about a fifth of a settled town is children
+    let born = P.kids < P.people * 0.22 ? Math.min(4, Math.ceil(P.people / 30)) : 0;
+    const beds = (h: Building) => SPEC[h.kind].beds! - h.people.length - h.due;
+    for (const h of [...P.list].sort(() => Math.random() - 0.5)) {
+      if (!h.people.length) continue;
+      for (const p of h.people) {
+        if (p.sick) p.sick = Math.max(0, p.sick - (h.has.clinic ? 4 : 1));
+        else if ((P.asks || P.count('clinic')) && Math.random() < 0.012 + (h.has.water ? 0 : 0.03) + (h.has.clinic ? 0 : 0.02)) p.sick = 4;
+        if (!p.kid) continue;
+        p.kid++;
+        if (p.kid === SCHOOL_AGE) this.folk.live(p, h);
+        if (p.kid >= (p.school ? GROWN : GROWN_LATE)) {
+          p.kid = 0;
+          news.push(p.school ? `${p.name} has finished school` : `${p.name} has grown up`);
+        }
+      }
+      if (born && P.people > 16 && h.linked && !h.down && h.happy > 65 && grown(h) > 1 && Math.random() < 0.4) {
+        if (beds(h) < 1) {
+          // in a full town with few children, somebody grown up goes out into the world and makes room
+          if (beds(h) < 0 || h.due || grown(h) < 3 || P.kids > P.people * 0.15) continue;
+          let i = h.people.length - 1;
+          while (h.people[i].kid) i--;
+          const [p] = h.people.splice(i, 1);
+          this.folk.leave(p, h);
+          p.job = null;
+          news.push(`${p.name} has gone to work in Harrow`);
+        }
+        born--;
+        const baby = someone(1), a = h.people.find((p) => !p.kid)!;
+        h.people.push(baby);
+        news.unshift(`${a.name} has a baby: ${baby.name}`);
+      }
+    }
+    if (P.asks && Math.floor(this.clock) % 9 === 5) {
+      const n = this.fall(Math.ceil(P.people * (P.count('clinic') ? 0.08 : 0.16)));
+      news.unshift(`A fever is going round: ${n} people are ill`);
+    }
+    if (news[0]) this.desk.say(news[0], news[0].startsWith('A fever'));
+  }
+  /** a town that has grown enough is called something better */
+  private name() {
+    const n = TITLES.reduce((a, t, i) => (this.plan.people >= t[0] ? i : a), 0);
+    if (n <= this.title) return;
+    this.title = n;
+    const [, what, coins] = TITLES[n];
+    this.fund += coins;
+    this.fort.sfx.pay();
+    setTimeout(() => this.fort.hud.showBanner(`A ${what.toUpperCase()} NOW`, `${this.plan.people} people live here. The chest gains ${coins} coins`, 3), 1200);
+    this.save();
   }
   private goals() {
     // jobs done before the goals were put in a new order are not asked for twice
@@ -896,9 +1039,9 @@ export class Town {
       let text = '';
       if (b.down) text = 'WRECKED';
       else if (!b.linked) text = 'NO ROAD';
-      else if (b.kind === 'post' || b.kind === 'yard') text = this.plan.staff.get(b) ? '' : b.kind === 'post' ? 'NO GUARDS' : 'NO WORKERS';
+      else if (b.kind === 'post' || b.kind === 'yard' || b.kind === 'school' || b.kind === 'clinic' || b.kind === 'garage') text = this.plan.staff.get(b) ? '' : b.kind === 'post' ? 'NO GUARDS' : 'NO WORKERS';
       else if (S.beds && b.people.length) {
-        const n = (Object.keys(NEEDS) as Need[]).find((k) => !b.has[k] && NEEDS[k].worth > 20);
+        const n = (Object.keys(NEEDS) as Need[]).find((k) => !b.has[k] && (NEEDS[k].worth > 20 || ((k === 'school' || k === 'clinic') && this.plan.wants(b, k))));
         if (n) text = NEEDS[n].short;
       } else if (S.jobs) text = this.works.trouble(b);
       if (v.blade && this.hour > 7 && this.hour < 18 && b.in > 0 && this.plan.staff.get(b)) v.blade.rotation.z -= dt * 14;
@@ -907,14 +1050,14 @@ export class Town {
         const w = clamp(this.dist * 0.042, 1.6, 6);
         v.tag.sprite.visible = !!text && this.running && this.dist < 190;
         v.tag.sprite.scale.set(w, w * 0.375, 1);
-        v.tag.sprite.position.copy(v.g.position).setY(b.kind === 'hall' ? 13 : S.size > 1 ? 7 : 5.4);
+        v.tag.sprite.position.copy(v.g.position).setY(b.kind === 'hall' ? 13 : b.kind === 'flats' ? 12.4 : S.size > 1 ? 7 : 5.4);
         if (text) v.tag.draw(text, null, '#ffb08a');
       }
     }
     // somebody is cooking
     if (smoke && lit.length && this.dist < 130) {
-      const v = this.views.get(pick(lit))!, p = V(v.b.kind === 'house' ? 1.6 : 1.3, -0.9).applyAxisAngle(new THREE.Vector3(0, 1, 0), v.g.rotation.y).add(v.g.position);
-      this.vfx.smoke(p.setY(5.1), 1, 0.9, 0.75, 2.4);
+      const v = this.views.get(pick(lit))!, tall = v.b.kind === 'flats', p = V(tall ? 1.5 : v.b.kind === 'house' ? 1.6 : 1.3, tall ? -1 : -0.9).applyAxisAngle(new THREE.Vector3(0, 1, 0), v.g.rotation.y).add(v.g.position);
+      this.vfx.smoke(p.setY(tall ? 12 : 5.1), 1, 0.9, 0.75, 2.4);
     }
   }
 
@@ -992,7 +1135,7 @@ export class Town {
     if (g) this.fort.hud.setQuest(this.goal + 1, g.text, clamp(g.done(this), 0, 1));
     else this.fort.hud.setQuest(GOALS.length, 'The town is yours. Keep it growing', null);
     const food = P.list.reduce((a, b) => a + (b.kind === 'garden' && b.linked ? SPEC.garden.serves! : b.kind === 'hall' ? 12 : 0), 0) + P.supper;
-    this.desk.figures({ people: P.people, beds: P.beds, happy: P.happy, food, fed: P.people, working: P.working, jobs: P.jobs, perDay: this.perDay, wall: this.siege.wall, day: Math.floor(this.clock) + 1, hour: this.hour });
+    this.desk.figures({ people: P.people, beds: P.beds, happy: P.happy, food, fed: P.people, working: P.working, jobs: P.jobs, perDay: this.perDay, wall: this.siege.wall, title: TITLES[this.title][1], pupils: P.pupils, kids: P.asks || P.count('school') ? P.kids : 0, ill: P.ill, day: Math.floor(this.clock) + 1, hour: this.hour });
     this.desk.funds(this.fund);
     if (this.picked || this.follow || this.money || this.piece >= 0) this.card();
     const size = clamp(this.dist * 0.042, 1.6, 6), S = this.siege, nights = S.next - Math.floor(this.clock);
@@ -1026,11 +1169,11 @@ export class Town {
     cv.width = cv.height = N;
     const e0 = glass.emissiveIntensity;
     glass.emissiveIntensity = 0;
-    for (const kind of ['cottage', 'house', 'well', 'garden', 'market', 'park', 'camp', 'mill', 'dock', 'smoke', 'depot', 'post', 'yard'] as const) {
-      const g = model(kind, 0), d = SPEC[kind].size > 1 ? 32 : kind === 'well' ? 11 : kind === 'post' ? 19 : kind === 'cottage' || kind === 'house' ? 16 : 15;
+    for (const kind of ['cottage', 'house', 'well', 'garden', 'market', 'park', 'camp', 'mill', 'dock', 'smoke', 'depot', 'post', 'yard', 'school', 'clinic', 'garage', 'stop'] as const) {
+      const g = model(kind, 0), d = SPEC[kind].size > 1 ? 32 : kind === 'clinic' || kind === 'stop' ? 17 : kind === 'well' ? 11 : kind === 'post' ? 19 : kind === 'cottage' || kind === 'house' ? 16 : 15;
       s.add(g);
       cam.position.set(d * 0.52, d * 0.6, d * 0.72);
-      cam.lookAt(0, SPEC[kind].size > 1 ? 2 : kind === 'cottage' || kind === 'house' ? 1.7 : kind === 'post' ? 2.5 : 0.8, 0);
+      cam.lookAt(0, SPEC[kind].size > 1 ? 2 : kind === 'cottage' || kind === 'house' ? 1.7 : kind === 'post' ? 2.5 : kind === 'clinic' ? 1.6 : kind === 'stop' ? 1.2 : 0.8, 0);
       r.setRenderTarget(this.pics);
       r.setClearColor(0x000000, 0);
       r.clear();
@@ -1058,15 +1201,15 @@ export class Town {
     if (!this.running) return;
     const roads: number[] = [];
     this.plan.road.forEach((r, k) => r && roads.push(k));
-    const b = this.plan.list.map((o) => [o.kind, o.k, o.seed, Math.round(o.happy), o.people.map((p) => [Math.max(0, PEOPLE.indexOf(p.name)), p.look]), Math.round(o.in), Math.round(o.out), ALL_GOODS.map((g) => Math.round(o.stock[g])), ...(o.hurt || o.level ? [[Math.round(o.hurt), +o.down, o.level]] : [])]);
+    const b = this.plan.list.map((o) => [o.kind, o.k, o.seed, Math.round(o.happy), o.people.map((p) => [Math.max(0, PEOPLE.indexOf(p.name)), p.look, ...(p.kid || p.sick ? [p.kid ?? 0] : []), ...(p.sick ? [p.sick] : [])]), Math.round(o.in), Math.round(o.out), ALL_GOODS.map((g) => Math.round(o.stock[g])), ...(o.hurt || o.level ? [[Math.round(o.hurt), +o.down, o.level]] : [])]);
     try {
-      localStorage.setItem(SAVE, JSON.stringify({ v: 3, siege: this.siege.saved, fear: Math.round(this.plan.fear), t: Date.now(), fund: Math.round(this.fund * 10) / 10, clock: Math.round(this.clock * 1e4) / 1e4, goal: this.goal, skip: [...this.skip], rate: this.plan.rate, books: [LINES.map((l) => Math.round(this.books[l])), LINES.map((l) => Math.round(this.before[l]))], pop: this.plan.people, roads, b }));
+      localStorage.setItem(SAVE, JSON.stringify({ v: 4, learn: Math.round(this.plan.learn * 1000) / 1000, rides: this.buses.rides, title: this.title, siege: this.siege.saved, fear: Math.round(this.plan.fear), t: Date.now(), fund: Math.round(this.fund * 10) / 10, clock: Math.round(this.clock * 1e4) / 1e4, goal: this.goal, skip: [...this.skip], rate: this.plan.rate, books: [LINES.map((l) => Math.round(this.books[l])), LINES.map((l) => Math.round(this.before[l]))], pop: this.plan.people, roads, b }));
     } catch {
       /* no storage */
     }
   }
   private load() {
-    type Saved = { v?: number; skip?: string[]; rate?: number; books?: number[][]; fund?: number; clock?: number; goal?: number; roads?: number[]; b?: [Kind, number, number, number, [number, number][], number?, number?, number[]?, number[]?][]; siege?: SavedSiege; fear?: number };
+    type Saved = { v?: number; skip?: string[]; rate?: number; books?: number[][]; fund?: number; clock?: number; goal?: number; roads?: number[]; b?: [Kind, number, number, number, [number, number, number?, number?][], number?, number?, number[]?, number[]?][]; siege?: SavedSiege; fear?: number; learn?: number; rides?: number; title?: number };
     let s: Saved | null = null;
     try {
       s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
@@ -1084,7 +1227,13 @@ export class Town {
     } else if (s.v === 2) {
       this.skip = new Set([...this.skip, ...OLD2.slice(0, this.goal)]);
       this.goal = Math.min(this.goal, 12);
+    } else if (s.v === 3) {
+      this.skip = new Set([...this.skip, ...OLD3.slice(0, this.goal)]);
+      this.goal = 0;
+      while (this.goal < GOALS.length && this.skip.has(GOALS[this.goal].id)) this.goal++;
     }
+    this.plan.learn = clamp(Number(s.learn) || 0, 0, 1);
+    this.buses.rides = Number(s.rides) || 0;
     this.siege.restore(s.siege);
     this.plan.fear = Number(s.fear) || 0;
     this.plan.rate = clamp(s.rate ?? 1, 0, 2);
@@ -1095,7 +1244,8 @@ export class Town {
       if (!SPEC[kind] || !this.plan.canBuild(kind, k)) continue;
       const b = this.plan.add(kind, k, seed);
       b.happy = happy;
-      b.people = who.map(([n, look]) => ({ name: PEOPLE[n % PEOPLE.length], look }));
+      // towns from before there were children find that some of their people are young
+      b.people = who.map(([n, look, kid, sick], i) => ({ name: PEOPLE[n % PEOPLE.length], look, kid: kid || ((s!.v ?? 1) < 4 && i % 4 === 3 ? 4 + ((k + i) % 8) : 0), sick: sick ?? 0 }));
       b.in = made ?? 0;
       b.out = ready ?? 0;
       ALL_GOODS.forEach((g, i) => (b.stock[g] = stock?.[i] ?? 0));
@@ -1106,7 +1256,8 @@ export class Town {
     }
     this.plan.relink();
     this.plan.employ();
-    for (const b of this.plan.list) for (const p of b.people) this.folk.live(p, b);
+    this.title = s.title ?? TITLES.reduce((a, t, i) => (this.plan.people >= t[0] ? i : a), 0);
+    for (const b of this.plan.list) for (const p of b.people) if (!p.kid || p.kid >= SCHOOL_AGE) this.folk.live(p, b);
     return true;
   }
   static get hasSave() {

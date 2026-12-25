@@ -148,6 +148,8 @@ export class Traffic {
   rides: Ride[] = [];
   /** people (and forklifts) who might be in the road */
   walkers: THREE.Vector3[] = [];
+  /** how far to the side somebody has to be for a vehicle to drive on */
+  room = 1.5;
   private through: Ride[] = [];
   private t = 3;
   /** kinds and way: what passes by on the main road, and along which route */
@@ -189,7 +191,7 @@ export class Traffic {
     }
     for (const p of this.walkers) {
       const dx = p.x - r.pos.x, dz = p.z - r.pos.z, ahead = dx * r.dir.x + dz * r.dir.z, side = Math.abs(dx * r.dir.z - dz * r.dir.x);
-      if (ahead > 0 && ahead < r.len / 2 + 3 && side < 1.5) return true;
+      if (ahead > 0 && ahead < r.len / 2 + 3 && side < this.room) return true;
     }
     return false;
   }
