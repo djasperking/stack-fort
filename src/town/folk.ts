@@ -8,15 +8,15 @@ import { dampAngle, pick, rand } from '../game/util';
 import { TRUCKS, V, buildTruck, wood } from '../forest/models';
 import { NAMES } from '../game/story';
 import { WALL_X, WALL_Z } from './wall';
-import { GATE, GATE_X, GROWN, armed, H, HALF_Z, RIVER, SCHOOL_AGE, SPEC, at, idx, riverX, type Building, type Kind, type Person, type Plan } from './plan';
+import { GATE, GATE_X, GROWN, armed, troops, H, HALF_Z, RIVER, SCHOOL_AGE, SPEC, at, idx, riverX, type Building, type Kind, type Person, type Plan } from './plan';
 
 export const PEOPLE = [...NAMES, 'Alma', 'Bo', 'Cato', 'Dov', 'Esme', 'Finn', 'Greta', 'Hugo', 'Iris', 'Jude', 'Kit', 'Lena', 'Milo', 'Noor', 'Otto', 'Petra', 'Quinn', 'Rosa', 'Silas', 'Thea', 'Uma', 'Vik', 'Willa', 'Yara', 'Zeb', 'Ada', 'Basil', 'Cora'];
 const LOOKS = ['folk1', 'folk2', 'folk3', 'folk4', 'folk5', 'folk6', 'folk7', 'folk8', 'elin', 'tam', 'wren'];
 /** what people wear at work */
 const TRADES: Partial<Record<Kind, string>> = { camp: 'jack', mill: 'sawyer', dock: 'fisher', smoke: 'chef', depot: 'hauler', post: 'archer', yard: 'smith', garage: 'driver', power: 'smith' };
 /** most work is done by day; the guards sleep then, and leave for their posts in the afternoon */
-const shift = (b: Building, hour: number) => (b.kind === 'barracks' ? true : b.kind === 'post' ? hour > 15.5 || hour < 5.8 : hour > 5 && hour < 17.6);
-const setOff = (b: Building, hour: number) => (b.kind === 'barracks' ? true : b.kind === 'post' ? hour > 15.5 || hour < 2 : hour > 5 && hour < 16);
+const shift = (b: Building, hour: number) => (troops(b.kind) ? true : b.kind === 'post' ? hour > 15.5 || hour < 5.8 : hour > 5 && hour < 17.6);
+const setOff = (b: Building, hour: number) => (troops(b.kind) ? true : b.kind === 'post' ? hour > 15.5 || hour < 2 : hour > 5 && hour < 16);
 /** where somebody has to be by day: at work, at lessons, or with the doctor */
 const duty = (p: Person) => (p.sick ? null : p.kid ? (p.school ?? null) : (p.job ?? null));
 const onDuty = (p: Person, b: Building, hour: number) => (p.kid ? hour > 5.5 && hour < 14.6 : shift(b, hour));
@@ -502,7 +502,7 @@ export class Folk {
         const w: [Building, number][] = [];
         for (const b of this.plan.list) {
           if (!b.linked || b === a.home || b === a.to || SPEC[b.kind].jobs) continue;
-          const k = { hall: this.voting ? 14 : 0.7, cottage: 0.12, house: 0.12, well: 1, garden: 1, market: 2.2, park: 2, camp: 0, mill: 0, dock: 0, smoke: 0, depot: 0, post: 0, barracks: 0, yard: 0, school: 0, clinic: 0, garage: 0, stop: 0, flats: 0.12, tower: 0, power: 0, stage: hour > 14 ? 5 : 0.8, lantern: 2.2 }[b.kind], d = this.plan.middle(b).distanceTo(a.pos);
+          const k = { hall: this.voting ? 14 : 0.7, cottage: 0.12, house: 0.12, well: 1, garden: 1, market: 2.2, park: 2, camp: 0, mill: 0, dock: 0, smoke: 0, depot: 0, post: 0, barracks: 0, base: 0, nest: 0, yard: 0, school: 0, clinic: 0, garage: 0, stop: 0, flats: 0.12, tower: 0, power: 0, stage: hour > 14 ? 5 : 0.8, lantern: 2.2 }[b.kind], d = this.plan.middle(b).distanceTo(a.pos);
           w.push([b, k / (1 + d / 30)]);
         }
         let r = Math.random() * w.reduce((s, o) => s + o[1], 0);

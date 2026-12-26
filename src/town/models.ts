@@ -359,6 +359,70 @@ function barracks() {
   return g;
 }
 
+/** the army base: two rounded huts, a watch light, crates under a net, and wire along the front */
+function base() {
+  const g = new THREE.Group(), steel = mat(0x5d6652, 0.75, 0.25), dark = mat(0x2e332c, 0.9), sand = mat(0xb8a47c, 1), grey = mat(0x8f938c, 0.95);
+  part(rbox(11.7, 0.1, 11.7, 0.03), grey, 0, 0.05, 0, g);
+  for (const x of [-2.9, 2.9]) {
+    part(new THREE.CylinderGeometry(2.4, 2.4, 6.2, 18, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2), steel, x, 0.1, -2.4, g);
+    part(rbox(1.2, 1.8, 0.12, 0.02), dark, x, 1.0, 0.72, g);
+    for (let i = 0; i < 4; i++) part(new THREE.TorusGeometry(2.43, 0.06, 5, 18, Math.PI), dark, x, 0.1, -5 + i * 1.7, g);
+  }
+  const sign = signBoard('ARMY BASE', 3, 0.62);
+  sign.position.set(0, 3.0, 0.9);
+  g.add(sign);
+  for (const x of [-1.3, 1.3]) part(rbox(0.12, 3.2, 0.12, 0.02), dark, x, 1.6, 0.84, g);
+  // the light mast
+  part(new THREE.CylinderGeometry(0.08, 0.12, 7.4, 7), dark, 5.1, 3.7, 4.6, g);
+  for (const s of [-1, 1]) part(rbox(0.6, 0.42, 0.3, 0.04), lampGlass, 5.1 + s * 0.36, 7.3, 4.7, g);
+  // ammunition, fuel and sandbags
+  for (const [x, y, z] of [[-4.6, 0, 2.4], [-3.6, 0, 2.5], [-4.1, 0.62, 2.45], [-2.5, 0, 2.6]]) part(rbox(0.92, 0.6, 0.66, 0.03), mat(0x4d5a34, 0.9), x, 0.4 + y, z, g);
+  for (const [x, z] of [[2.6, 2.6], [3.3, 2.3], [3.2, 3.1]]) part(new THREE.CylinderGeometry(0.32, 0.32, 0.95, 12), mat(0x7c3a24, 0.6, 0.3), x, 0.55, z, g);
+  for (const s of [-1, 1]) for (let y = 0; y < 3; y++) for (let i = 0; i < 5; i++) part(rbox(0.78, 0.27, 0.44, 0.1), sand, s * (1.7 + i * 0.8 + (y % 2) * 0.3), 0.24 + y * 0.25, 5.2, g);
+  // the star over the door of each hut
+  for (const x of [-2.9, 2.9]) part(new THREE.CylinderGeometry(0.34, 0.34, 0.06, 5).rotateX(Math.PI / 2), mat(0xf2ecd8, 0.8), x, 2.15, 0.76, g);
+  return g;
+}
+
+/** what is left where the Leveller has been: broken beams, slabs and roof boards in a heap */
+export function rubble() {
+  const g = new THREE.Group(), m = [mat(0x6e5a44, 0.95), mat(0x8d867a, 0.95), mat(0x4a3a2e, 0.95)];
+  let s = 7;
+  const r = (a: number, b: number) => a + (b - a) * ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 30; i++) {
+    const far = Math.sqrt(r(0, 1)) * 2.6, a = r(0, 6.3), beam = i % 3 !== 1, o = part(new THREE.BoxGeometry(beam ? r(1.2, 2.9) : r(0.5, 1.3), beam ? r(0.12, 0.24) : r(0.3, 0.6), beam ? r(0.14, 0.3) : r(0.5, 1.1)), m[i % 3], Math.cos(a) * far, 0.15 + (2.7 - far) * r(0.1, 0.5), Math.sin(a) * far, g);
+    o.rotation.set(r(-0.35, 0.35), r(0, 6.3), r(-0.45, 0.45));
+  }
+  mergeByMaterial(g);
+  return g.children.map((c) => c as THREE.Mesh);
+}
+
+/** the sniper tower: tall, thin and roofed, with sandbags round the top */
+export const NEST = 7.6;
+function nest() {
+  const g = new THREE.Group(), w = wood(), dark = mat(0x3d3a32, 0.9), sand = mat(0xb8a47c, 1), D = NEST;
+  part(rbox(4.4, 0.1, 4.4, 0.03), mat(0x9a917a, 0.95), 0, 0.05, 0, g);
+  for (const a of [-1, 1]) for (const b of [-1, 1]) {
+    const l = part(rbox(0.28, D + 0.2, 0.28, 0.03), w, a * 1.45, D / 2, b * 1.45, g);
+    l.rotation.set(-b * 0.045, 0, a * 0.045);
+    part(rbox(0.16, 2.3, 0.16, 0.02), w, a * 1.25, D + 1.1, b * 1.25, g);
+  }
+  for (let i = 0; i < 3; i++) for (const s of [-1, 1]) {
+    part(rbox(3.6, 0.13, 0.09, 0.02), w, 0, 1.4 + i * 2.2, s * 1.5, g).rotation.z = i % 2 ? 0.62 : -0.62;
+    part(rbox(0.09, 0.13, 3.6, 0.02), w, s * 1.5, 1.4 + i * 2.2, 0, g).rotation.x = i % 2 ? 0.62 : -0.62;
+  }
+  part(rbox(3.3, 0.18, 3.3, 0.03), w, 0, D - 0.09, 0, g);
+  for (const s of [-1, 1]) for (let y = 0; y < 2; y++) for (let i = 0; i < 4; i++) {
+    part(rbox(0.76, 0.26, 0.34, 0.1), sand, -1.15 + i * 0.77, D + 0.15 + y * 0.24, s * 1.42, g);
+    part(rbox(0.34, 0.26, 0.76, 0.1), sand, s * 1.42, D + 0.15 + y * 0.24, -1.15 + i * 0.77, g);
+  }
+  part(new THREE.ConeGeometry(2.7, 1.1, 4).rotateY(Math.PI / 4), mat(0x59633f, 0.9), 0, D + 2.75, 0, g);
+  part(rbox(0.3, 0.3, 0.3, 0.05), lampGlass, 0, D + 2.0, 0, g);
+  for (const x of [-0.28, 0.28]) part(rbox(0.08, D, 0.08, 0.02), dark, x, D / 2, 1.75, g);
+  for (let i = 0; i < 17; i++) part(rbox(0.56, 0.06, 0.06, 0.01), dark, 0, 0.3 + i * 0.44, 1.75, g);
+  return g;
+}
+
 /** the menders' yard: a lean-to with a bench, planks, ladders and a grindstone */
 function yard() {
   const g = new THREE.Group(), w = wood(), pale = surface(new THREE.MeshStandardMaterial({ color: 0xf0cf98, roughness: 0.85 }), 'plank');
@@ -393,7 +457,7 @@ export function model(kind: Kind, seed: number, level = 0) {
   const n = kind === 'cottage' ? seed % COTTAGES.length : kind === 'house' ? seed % HOUSES.length : kind === 'garden' || kind === 'park' || kind === 'flats' ? seed % 2 : kind === 'market' && level ? 1 : 0, key = kind + n;
   let g = made.get(key);
   if (!g) {
-    g = kind === 'cottage' ? buildHouse(COTTAGES[n], glass) : kind === 'house' ? buildHouse(HOUSES[n], glass) : kind === 'hall' ? hall() : kind === 'well' ? well() : kind === 'garden' ? garden(n + 3) : kind === 'market' ? (n ? marketHall(market(), lampGlass) : market()) : kind === 'park' ? park(n + 5) : { camp, mill, dock, smoke, depot, post, barracks, yard, school: () => school(glass), clinic: () => clinic(glass), garage: () => garage(glass), stop: () => stop(glass, lampGlass), flats: () => flats(n, glass), tower: () => waterTower(lampGlass), power: () => powerHouse(glass, lampGlass), stage: () => theatre(glass, lampGlass), lantern: () => greatLantern(glass, lampGlass) }[kind]();
+    g = kind === 'cottage' ? buildHouse(COTTAGES[n], glass) : kind === 'house' ? buildHouse(HOUSES[n], glass) : kind === 'hall' ? hall() : kind === 'well' ? well() : kind === 'garden' ? garden(n + 3) : kind === 'market' ? (n ? marketHall(market(), lampGlass) : market()) : kind === 'park' ? park(n + 5) : { camp, mill, dock, smoke, depot, post, barracks, base, nest, yard, school: () => school(glass), clinic: () => clinic(glass), garage: () => garage(glass), stop: () => stop(glass, lampGlass), flats: () => flats(n, glass), tower: () => waterTower(lampGlass), power: () => powerHouse(glass, lampGlass), stage: () => theatre(glass, lampGlass), lantern: () => greatLantern(glass, lampGlass) }[kind]();
     if (kind === 'cottage') g.position.z = -0.4;
     if (kind === 'house') {
       g.position.z = -0.95;

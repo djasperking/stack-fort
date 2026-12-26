@@ -5,7 +5,7 @@
  */
 import { file } from '../game/files';
 import { clamp, pick, rand } from '../game/util';
-import { GOODS, SPEC, plain, type Fx, type Good, type Kind, type Plan } from './plan';
+import { armed, GOODS, SPEC, plain, type Fx, type Good, type Kind, type Plan } from './plan';
 import { safe } from './ui';
 import { PEOPLE } from './folk';
 
@@ -71,7 +71,7 @@ const SPENDS = [
 ];
 
 interface Seat { name: string; group: Group; face: string; quirk: number; ask: { kind: Kind; n: number } | null }
-const ASKS: Record<Group, Kind[]> = { timber: ['camp', 'mill', 'depot'], river: ['dock', 'smoke', 'stop', 'market'], wall: ['post', 'barracks', 'yard'], home: ['park', 'garden', 'well', 'school', 'clinic'] };
+const ASKS: Record<Group, Kind[]> = { timber: ['camp', 'mill', 'depot'], river: ['dock', 'smoke', 'stop', 'market'], wall: ['post', 'barracks', 'base', 'nest', 'yard'], home: ['park', 'garden', 'well', 'school', 'clinic'] };
 
 interface Pledge { id: string; text: (t: Host) => string; ok?: (t: Host) => boolean; from: (t: Host) => number; done: (t: Host, from: number) => boolean }
 const PLEDGES: Pledge[] = [
@@ -230,7 +230,7 @@ export class Council {
   private spendCost(i: number, level = this.spend[i]) {
     const P = this.t.plan, n = level - 1;
     if (!n) return 0;
-    const men = P.list.reduce((a, b) => a + (b.kind === 'post' || b.kind === 'barracks' || b.kind === 'yard' ? (P.staff.get(b) ?? 0) : 0), 0);
+    const men = P.list.reduce((a, b) => a + (armed(b.kind) || b.kind === 'yard' ? (P.staff.get(b) ?? 0) : 0), 0);
     return Math.round([P.people * (n > 0 ? 1 : -0.4), men * (n > 0 ? 14 : -5), P.people * (n > 0 ? 1.2 : -0.4)][i]);
   }
 
@@ -351,7 +351,7 @@ export class Council {
   /** how strong each group is just now, from the town itself */
   private strength(): Record<Group, number> {
     const P = this.t.plan, at = (...k: Kind[]) => P.list.reduce((a, b) => a + (k.includes(b.kind) ? (P.staff.get(b) ?? 0) : 0), 0);
-    return { timber: 8 + at('camp', 'mill', 'depot', 'power'), river: 8 + at('dock', 'smoke') * 1.2, wall: 8 + at('post', 'barracks', 'yard') * 1.2 + Math.max(0, P.fear) * 1.5, home: 8 + P.kids * 0.5 + P.count('park') * 1.5 };
+    return { timber: 8 + at('camp', 'mill', 'depot', 'power'), river: 8 + at('dock', 'smoke') * 1.2, wall: 8 + at('post', 'barracks', 'base', 'nest', 'yard') * 1.2 + Math.max(0, P.fear) * 1.5, home: 8 + P.kids * 0.5 + P.count('park') * 1.5 };
   }
   /** what share of the town would vote for the mayor today */
   get standing() {
@@ -365,7 +365,7 @@ export class Council {
       GROUPS.forEach((_, g) => votes[g] / (won[g] + 1) > votes[best] / (won[best] + 1) && (best = g));
       won[best]++;
     }
-    const used = new Set(['Tam', 'Isla', 'Elin', 'Wren', ...ALL_JOBS.map((j) => this.team[j]?.name ?? '')]), trade: Record<Group, Kind[]> = { timber: ['camp', 'mill', 'depot'], river: ['dock', 'smoke'], wall: ['post', 'barracks', 'yard'], home: ['school', 'clinic', 'garage'] };
+    const used = new Set(['Tam', 'Isla', 'Elin', 'Wren', ...ALL_JOBS.map((j) => this.team[j]?.name ?? '')]), trade: Record<Group, Kind[]> = { timber: ['camp', 'mill', 'depot'], river: ['dock', 'smoke'], wall: ['post', 'barracks', 'base', 'nest', 'yard'], home: ['school', 'clinic', 'garage'] };
     this.seats = [];
     GROUPS.forEach((group, g) => {
       const all = t.plan.list.flatMap((h) => h.people.filter((p) => !p.kid)), own = all.filter((p) => p.job && trade[group].includes(p.job.kind));

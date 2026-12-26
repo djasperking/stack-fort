@@ -5,7 +5,7 @@ export type Tool = Kind | 'road' | 'remove' | null;
 const TOOLS: [Exclude<Tool, null>, string][] = [
   ['road', 'Road'], ['remove', 'Remove'], ['cottage', 'Cottage'], ['house', 'Family house'], ['well', 'Well'], ['garden', 'Garden'], ['market', 'Market'], ['park', 'Park'],
   ['school', 'School'], ['clinic', 'Clinic'], ['stop', 'Bus stop'], ['garage', 'Bus garage'],
-  ['camp', 'Lumber camp'], ['mill', 'Sawmill'], ['dock', 'Fishing dock'], ['smoke', 'Smokehouse'], ['depot', 'Trading post'], ['post', 'Guard post'], ['barracks', 'Barracks'], ['yard', "Menders' yard"],
+  ['camp', 'Lumber camp'], ['mill', 'Sawmill'], ['dock', 'Fishing dock'], ['smoke', 'Smokehouse'], ['depot', 'Trading post'], ['post', 'Guard post'], ['barracks', 'Barracks'], ['base', 'Army base'], ['nest', 'Sniper tower'], ['yard', "Menders' yard"],
 ];
 const ICON: Record<string, string> = {
   road: '<path d="M10 42 20 6h8l10 36z" fill="#63666a"/><path d="M24 9v6M24 20v7M24 32v8" stroke="#f0ecdf" stroke-width="2.4"/>',
@@ -34,6 +34,9 @@ export class Desk {
   private bar = make('div', 't-bar');
   private card = make('div', 't-card hidden');
   private watch = make('button', 't-watch hidden');
+  private lead = make('div', 't-guide hidden');
+  private scout = make('button', 't-hall hidden');
+  private raise = make('button', 't-raise hidden');
   private note = make('div', 't-note');
   private noteT = 0;
   private keys: Record<string, string> = {};
@@ -68,9 +71,13 @@ export class Desk {
     this.stats.setAttribute('aria-label', 'Town money and figures');
     this.stats.onclick = () => this.onCard('money');
     this.hall.onclick = () => this.onCard('council');
-    this.left.append(this.stats, this.hall);
+    this.scout.onclick = () => this.onCard('scouts');
+    this.left.append(this.stats, this.hall, this.scout);
     this.watch.onclick = () => this.onCard('watch');
-    this.root.append(this.left, this.clock, this.watch, view, this.note, this.card, this.bar);
+    this.raise.onclick = () => this.onCard('raise');
+    this.raise.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.lead.setAttribute('role', 'status');
+    this.root.append(this.left, this.clock, this.watch, this.raise, view, this.lead, this.note, this.card, this.bar);
     this.card.addEventListener('click', (e) => {
       const act = (e.target as HTMLElement).closest('button')?.dataset.act;
       if (act) this.onCard(act);
@@ -94,6 +101,45 @@ export class Desk {
       b.classList.toggle('hint', on);
       if (on) this.bar.scrollTo({ left: b.offsetLeft - this.bar.clientWidth / 2 + b.offsetWidth / 2, behavior: 'smooth' });
     }
+  }
+  /** the first moves: what to do now, with everything else on the bar locked; null when the town is the mayor's own */
+  guide(id: Kind | null, title = '', text = '', road = false) {
+    this.root.classList.toggle('guided', !!id);
+    this.lead.classList.toggle('hidden', !id);
+    if (id) this.set('lead', this.lead, `<b>${title}</b><span>${text}</span>`);
+    const key = `${id}${road}`;
+    if (this.keys.locks === key) return;
+    this.keys.locks = key;
+    for (const b of this.bar.querySelectorAll<HTMLElement>('button')) {
+      const off = !!id && b.dataset.id !== id && !(road && b.dataset.id === 'road');
+      b.classList.toggle('locked', off);
+      b.setAttribute('aria-disabled', String(off));
+    }
+  }
+  /** buildings a small town may not have yet say how big it has to be */
+  ranks(shut: Partial<Record<Kind, string>>) {
+    for (const [id, text] of Object.entries(shut)) {
+      const b = this.bar.querySelector<HTMLElement>(`[data-id=${id}]`);
+      if (!b) continue;
+      b.classList.toggle('early', !!text);
+      const s = b.querySelector('small')!, want = text || `${SPEC[id as Kind].cost} coins`;
+      if (s.textContent !== want) s.textContent = want;
+    }
+  }
+  /** the way to the scouts; it lights up until the first party has gone */
+  scouts(note: string, shown: boolean, call: boolean) {
+    this.scout.classList.toggle('hidden', !shown);
+    this.scout.classList.toggle('now', call);
+    this.set('scout', this.scout, `Scouts${note ? `<small>${note}</small>` : ''}`);
+  }
+  /** while the view stays with the Leveller the figures step aside, on a small screen */
+  alarm(on: boolean) {
+    this.root.classList.toggle('alarm', on);
+  }
+  /** one button to put every ruin right */
+  rebuild(text: string) {
+    this.raise.classList.toggle('hidden', !text);
+    if (text) this.set('raise', this.raise, text);
   }
   picture(id: Kind, url: string) {
     this.art[id] = url;

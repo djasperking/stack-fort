@@ -11,7 +11,8 @@ import { V } from '../forest/models';
 import { Dots, doorOf, lane, type Folk } from './folk';
 import type { Mark } from './siege';
 import { PIECES, WALL_X, WALL_Z } from './wall';
-import { riverX, type Building, type Plan } from './plan';
+import { NEST } from './models';
+import { riverX, troops, type Building, type Plan } from './plan';
 
 export interface Foe extends Mark { st: string; look: number; piece: number }
 export interface Soldier {
@@ -30,13 +31,16 @@ export interface Soldier {
   foe: Foe | null;
   walking: boolean;
   look: number;
+  /** army soldiers in armour, and snipers who stay up on their tower */
+  kind: 'plain' | 'army' | 'sniper';
 }
 interface Shot { from: THREE.Vector3; to: THREE.Vector3; t: number }
 
 /** the hall's own squad, how much one of them can take, how far they shoot and how often */
 export const SQUAD = 3;
-const HP = 16, RANGE = 15, EVERY = 1.05, OUT = 45;
-const M = new THREE.Matrix4(), HAND = new THREE.Matrix4(), Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0), SIDE = new THREE.Vector3(1, 0, 0), P = new THREE.Vector3(), GREY = new THREE.Color(0x6f7a62), KHAKI = new THREE.Color(0xc6cda2).multiplyScalar(1.4), LIT = new THREE.Color(0xc6cda2).multiplyScalar(3);
+const HP = 16, RANGE = 15, EVERY = 1.05, OUT = 45, FAR = 75, SLOW = 3.2;
+const full = (s: Soldier) => (s.kind === 'army' ? HP * 2.2 : HP);
+const M = new THREE.Matrix4(), HAND = new THREE.Matrix4(), Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0), SIDE = new THREE.Vector3(1, 0, 0), P = new THREE.Vector3(), GREY = new THREE.Color(0x6f7a62), KHAKI = new THREE.Color(0xc6cda2).multiplyScalar(1.4), LIT = new THREE.Color(0xc6cda2).multiplyScalar(3), GREEN = new THREE.Color(0x86986a).multiplyScalar(1.2), GREENLIT = new THREE.Color(0x9aae7c).multiplyScalar(2.6);
 type Pose = 'idle' | 'walk' | 'attack';
 
 export class Soldiers {
@@ -49,6 +53,8 @@ export class Soldiers {
   private shots: Shot[] = [];
   private dots: Dots;
   private time = 0;
+  /** how many of the hall's squad, and after them the army, are out scouting */
+  away = 0;
   near = (_: THREE.Vector3) => true;
   bang: () => void = () => undefined;
   strike: (o: Mark, hurt: number) => void = () => undefined;
@@ -162,12 +168,17 @@ export class Soldiers {
   /** as many as the hall and the barracks have */
   private muster() {
     const want = new Map<Building, number>();
-    for (const b of this.plan.list) if (b.kind === 'hall') want.set(b, SQUAD);
-    else if (b.kind === 'barracks' && b.linked) want.set(b, this.plan.staff.get(b) ?? 0);
+    for (const b of this.plan.list) if (b.kind === 'hall') want.set(b, Math.max(0, SQUAD - this.away));
+    else if (troops(b.kind) && b.linked) want.set(b, this.plan.staff.get(b) ?? 0);
+    let gone = this.away - SQUAD;
+    for (const [b, n] of want) if (gone > 0 && b.kind === 'base') {
+      want.set(b, Math.max(0, n - gone));
+      gone -= n;
+    }
     this.list = this.list.filter((s) => s.slot < (want.get(s.base) ?? 0));
     for (const [b, n] of want)
       for (let i = 0; i < n; i++)
-        if (!this.list.some((s) => s.base === b && s.slot === i)) this.list.push({ base: b, slot: i, pos: doorOf(this.plan, b).add(V(rand(-1.5, 1.5), rand(-1, 1))), path: [], yaw: rand(0, 6), phase: Math.random(), hp: HP, down: 0, cool: rand(0, 1), aim: 0, think: rand(0, 3), foe: null, walking: false, look: (i + b.k) % 3 === 1 ? 1 : 0 });
+        if (!this.list.some((s) => s.base === b && s.slot === i)) this.list.push({ base: b, slot: i, pos: b.kind === 'nest' ? this.plan.middle(b).add(V(i ? 0.6 : -0.6, i ? -0.5 : 0.5)).setY(NEST) : doorOf(this.plan, b).add(V(rand(-1.5, 1.5), rand(-1, 1))), kind: b.kind === 'nest' ? 'sniper' : b.kind === 'base' ? 'army' : 'plain', path: [], yaw: rand(0, 6), phase: Math.random(), hp: b.kind === 'base' ? HP * 2.2 : HP, down: 0, cool: rand(0, 1), aim: 0, think: rand(0, 3), foe: null, walking: false, look: (i + b.k) % 3 === 1 ? 1 : 0 });
   }
   /** the soldier nearest a spot, on this side of the river, for the dead to go at */
   at(x: number, z: number, far: number) {
@@ -175,7 +186,7 @@ export class Soldiers {
     let best: Soldier | null = null, d = far;
     for (const s of this.list) {
       const e = Math.hypot(s.pos.x - x, s.pos.z - z);
-      if (!s.down && e < d && Math.sign(s.pos.x - riverX(s.pos.z)) === bank) {
+      if (!s.down && s.kind !== 'sniper' && e < d && Math.sign(s.pos.x - riverX(s.pos.z)) === bank) {
         d = e;
         best = s;
       }
@@ -183,7 +194,7 @@ export class Soldiers {
     return best;
   }
   hit(s: Soldier, n: number) {
-    if (s.down || (s.hp -= n) > 0) return;
+    if (s.down || s.kind === 'sniper' || (s.hp -= n) > 0) return;
     s.down = 0.001;
     s.foe = null;
     s.path = [];
@@ -209,16 +220,20 @@ export class Soldiers {
         // carried off and patched up
         if ((s.down += dt) > OUT) {
           s.down = 0;
-          s.hp = HP;
+          s.hp = full(s);
           s.pos.copy(doorOf(this.plan, s.base));
         }
         continue;
       }
-      if (!foes.length) s.hp = Math.min(HP, s.hp + dt * 0.4);
+      if (!foes.length) s.hp = Math.min(full(s), s.hp + dt * 0.4);
       s.aim -= dt;
       s.cool -= dt;
       s.walking = false;
       if (s.foe && (s.foe.down || s.foe.st === 'flee' || !foes.includes(s.foe))) s.foe = null;
+      if (s.kind === 'sniper') {
+        this.snipe(s, foes, dt);
+        continue;
+      }
       if ((s.think -= dt) <= 0) {
         s.think = foes.length ? rand(0.5, 0.9) : rand(5, 12);
         this.choose(s, foes, spots, dusk);
@@ -250,6 +265,31 @@ export class Soldiers {
         s.yaw = dampAngle(s.yaw, Math.atan2(dx, dz), 9, dt);
       }
     }
+  }
+  /** up on the tower: the biggest thing in sight, then the nearest */
+  private snipe(s: Soldier, foes: Foe[], dt: number) {
+    if ((s.think -= dt) <= 0) {
+      s.think = rand(0.3, 0.6);
+      let low = 1e9;
+      s.foe = null;
+      for (const f of foes) {
+        const d = Math.hypot(f.x - s.pos.x, f.z - s.pos.z);
+        if (f.down || f.st === 'flee' || d > FAR) continue;
+        const e = d - Math.min(f.hp, 300) * 0.8 + this.list.filter((o) => o !== s && o.kind === 'sniper' && o.foe === f && f.hp < 10).length * 60;
+        if (e < low) {
+          low = e;
+          s.foe = f;
+        }
+      }
+    }
+    const f = s.foe;
+    if (!f) {
+      s.yaw += Math.sin(this.time * 0.3 + s.slot * 2) * dt * 0.25;
+      return;
+    }
+    s.yaw = dampAngle(s.yaw, Math.atan2(f.x - s.pos.x, f.z - s.pos.z), 7, dt);
+    s.aim = 0.4;
+    if (s.cool <= 0) this.shoot(s, f);
   }
   private choose(s: Soldier, foes: Foe[], spots: number[], dusk: boolean) {
     let best: Foe | null = null, low = 1e9;
@@ -288,11 +328,11 @@ export class Soldiers {
     if (way.length > 1) s.path = lane(way, 1.9);
   }
   private shoot(s: Soldier, f: Foe) {
-    s.cool = (EVERY / this.plan.fx.shots) * rand(0.9, 1.15);
-    const big = f.look > 1 || f.hp > 30, from = V(s.pos.x + Math.sin(s.yaw) * 1, s.pos.z + Math.cos(s.yaw) * 1, 1.42), to = V(f.x + rand(-0.12, 0.12), f.z + rand(-0.12, 0.12), big ? 2 : 1.25);
+    s.cool = ((s.kind === 'sniper' ? SLOW : EVERY) / this.plan.fx.shots) * rand(0.9, 1.15);
+    const big = f.look > 1 || f.hp > 30, from = V(s.pos.x + Math.sin(s.yaw) * 1, s.pos.z + Math.cos(s.yaw) * 1, s.pos.y + 1.42), to = V(f.x + rand(-0.12, 0.12), f.z + rand(-0.12, 0.12), big ? 2 : 1.25);
     this.shots.push({ from, to, t: 0 });
     if (this.near(s.pos)) this.bang();
-    this.strike(f, s.base.level ? 2 : 1);
+    this.strike(f, s.kind === 'sniper' ? (s.base.level ? 11 : 7) : (s.kind === 'army' ? 2 : 1) + (s.base.level ? 1 : 0));
   }
 
   shade(on: boolean) {
@@ -315,8 +355,8 @@ export class Soldiers {
         this.dots.add(M, GREY);
         continue;
       }
-      const pose: Pose = s.down ? 'idle' : s.aim > 0 ? 'attack' : s.walking ? 'walk' : 'idle', u = pose === 'attack' ? clamp(1 - s.cool / EVERY, 0, 0.99) : pose === 'walk' ? s.phase : this.time * 0.2 + s.slot * 0.3;
-      this.crowds[s.look]?.add(pose, u, M, dark ? LIT : KHAKI);
+      const pose: Pose = s.down ? 'idle' : s.aim > 0 ? 'attack' : s.walking ? 'walk' : 'idle', u = pose === 'attack' ? clamp(1 - s.cool / (s.kind === 'sniper' ? SLOW : EVERY), 0, 0.99) : pose === 'walk' ? s.phase : this.time * 0.2 + s.slot * 0.3;
+      this.crowds[s.look]?.add(pose, u, M, s.kind === 'plain' ? (dark ? LIT : KHAKI) : dark ? GREENLIT : GREEN);
       const g = this.grips[s.look]?.[pose];
       if (g?.length && guns < 120) {
         HAND.multiplyMatrices(M, g[Math.floor((((u % 1) + 1) % 1) * g.length)]);

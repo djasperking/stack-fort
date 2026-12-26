@@ -1695,3 +1695,95 @@ body.town #story {
     min-height: 40px;
   }
 }
+
+/* the first moves: one thing at a time, and everything else locked */
+.t-guide {
+  position: absolute;
+  left: 50%;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 122px);
+  transform: translateX(-50%);
+  width: min(460px, calc(100vw - 24px));
+  padding: 10px 16px 11px;
+  border: 2px solid #ffd23a;
+  border-radius: 12px;
+  background: rgba(20, 18, 12, 0.94);
+  text-align: center;
+  pointer-events: none;
+}
+.t-guide.hidden,
+#town .t-raise.hidden {
+  display: none;
+}
+.t-guide b {
+  display: block;
+  color: #ffd98a;
+  font: 700 17px/1.2 var(--head);
+  letter-spacing: 0.02em;
+}
+.t-guide span {
+  display: block;
+  margin-top: 3px;
+  font: 500 15px/1.3 var(--body);
+}
+.guided .t-card:not(.wide) {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 206px);
+}
+.guided.laying .t-card {
+  display: none !important;
+}
+#town .t-bar .early:not(.locked) {
+  opacity: 0.6;
+}
+#town .t-bar .locked {
+  opacity: 0.32;
+  filter: grayscale(1);
+}
+.guided .t-bar .hint {
+  border-color: #ffd23a;
+  box-shadow: 0 0 0 3px #ffd23a;
+  animation: t-press 0.9s ease-in-out infinite;
+}
+.guided .t-bar .hint[aria-pressed='true'] {
+  animation: none;
+}
+@keyframes t-press {
+  50% {
+    box-shadow: 0 0 0 8px rgba(255, 210, 58, 0.45);
+  }
+}
+#town .t-raise {
+  position: absolute;
+  left: 50%;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 122px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  min-height: 48px;
+  padding: 10px 20px;
+  border: 1px solid #ffd98a;
+  border-radius: 12px;
+  background: var(--amber);
+  color: #15120c;
+  font: 700 17px/1.2 var(--head);
+}
+.laying .t-raise {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .guided .t-bar .hint {
+    animation: none;
+  }
+}
+/* the zoom buttons make way for whatever stands above the build bar */
+@media (max-width: 640px) {
+  .guided .t-view,
+  .t-raise:not(.hidden) ~ .t-view {
+    transform: translateY(-104px);
+  }
+}
+@media (max-width: 640px), (max-height: 500px) {
+  .alarm .t-left,
+  .alarm .t-card {
+    display: none;
+  }
+}

@@ -38,7 +38,7 @@ export const GATE_X = cx(GATE);
 /** how many seconds of play a day lasts */
 export const DAY = 160;
 
-export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park' | 'camp' | 'mill' | 'dock' | 'smoke' | 'depot' | 'post' | 'barracks' | 'yard' | 'school' | 'clinic' | 'garage' | 'stop' | 'flats' | 'tower' | 'power' | 'stage' | 'lantern';
+export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park' | 'camp' | 'mill' | 'dock' | 'smoke' | 'depot' | 'post' | 'barracks' | 'base' | 'nest' | 'yard' | 'school' | 'clinic' | 'garage' | 'stop' | 'flats' | 'tower' | 'power' | 'stage' | 'lantern';
 export type Good = 'log' | 'plank' | 'fish' | 'smoked';
 export const GOODS: Record<Good, { name: string; price: number; line: 'timber' | 'fish' }> = {
   log: { name: 'logs', price: 3, line: 'timber' },
@@ -89,6 +89,8 @@ export const SPEC: Record<Kind, Spec> = {
   depot: { name: 'Trading post', text: 'Stores 200 goods. Big lorries come here and pay a fifth more.', cost: 500, keep: 20, size: 2, jobs: 3, room: 200 },
   post: { name: 'Guard post', text: 'Three guards with bows keep watch here from dusk till dawn.', cost: 300, keep: 12, size: 1, reach: 5, jobs: 3 },
   barracks: { name: 'Barracks', text: 'Five soldiers with rifles. They walk the streets by day and go to meet anything that gets in.', cost: 500, keep: 20, size: 2, jobs: 5 },
+  base: { name: 'Army base', text: 'Six military soldiers in armour. Each shot does twice the harm, and they can take twice the punishment.', cost: 1300, keep: 45, size: 2, jobs: 6 },
+  nest: { name: 'Sniper tower', text: 'Two snipers, day and night. They see most of the way across town, and shoot the biggest thing first.', cost: 700, keep: 22, size: 1, reach: 12, jobs: 2 },
   yard: { name: "Menders' yard", text: 'Mends the wall and broken buildings by day, with planks from the town stores.', cost: 350, keep: 12, size: 1, jobs: 3 },
   school: { name: 'School', text: 'Lessons for 40 children nearby. What they learn makes everybody better at their work.', cost: 700, keep: 26, size: 2, serves: 40, reach: 8, jobs: 3 },
   clinic: { name: 'Clinic', text: 'A doctor for 80 people nearby. The ill are well again by the next morning.', cost: 600, keep: 24, size: 1, serves: 80, reach: 8, jobs: 2 },
@@ -103,7 +105,11 @@ export const SPEC: Record<Kind, Spec> = {
 /** a market with its hall built serves more people, and they spend more */
 export const HALL_SERVES = 120, HALL_COST = 900;
 /** those who keep the town safe: they get people first, and stay out when the alarm goes */
-export const armed = (k: Kind) => k === 'post' || k === 'barracks';
+export const armed = (k: Kind) => k === 'post' || troops(k);
+/** soldiers by trade, on duty at any hour */
+export const troops = (k: Kind) => k === 'barracks' || k === 'base' || k === 'nest';
+/** what a town has to be called before it may build these */
+export const RANK: Partial<Record<Kind, number>> = { base: 2, nest: 2 };
 /** what a town is called as it grows, how many people that takes, and what the new name brings */
 export const TITLES: [number, string, number][] = [[0, 'Camp', 0], [12, 'Hamlet', 100], [30, 'Village', 250], [60, 'Small town', 600], [100, 'Market town', 1200], [160, 'Great town', 2500], [240, 'City', 5000]];
 /** a child goes to school from this many days old, and is grown up at this many (later without lessons) */
