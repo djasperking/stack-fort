@@ -1,0 +1,59 @@
+Characters and motion-captured moves from Mixamo (https://www.mixamo.com, Adobe), used under
+Mixamo's terms for use in games. Converted and slimmed down by tools/convert.ts from the
+original downloads (kept out of the repository in raw/).
+
+worker.glb      "Pete"            moves: Pro Melee Axe Pack, Farming Pack
+copzombie.glb   "Copzombie"       moves: Not So Scary Zombie Pack, Zombie Death, Climbing Down, Zombie Crawl
+zombiegirl.glb  "Zombiegirl"      same moves, plus Zombie Dying
+warzombie.glb   "Warzombie"       same moves
+parasite.glb    "Parasite"        same moves (the wave boss)
+
+dog.glb  "Dog" by Quaternius (https://quaternius.com), from poly.pizza  https://poly.pizza/m/2kUk0QqpCg  CC0 1.0
+
+cannon.glb  "Cannon 01" by Poly Haven (https://polyhaven.com/a/cannon_01), CC0.
+fort.glb    "Modular Fort 01" by Poly Haven (https://polyhaven.com/a/modular_fort_01), CC0.
+gate.glb    "Large Castle Door" by Poly Haven (https://polyhaven.com/a/large_castle_door), CC0.
+            All three converted by tools/convert.ts (?ph): rig dropped, pictures shrunk.
+
+p_*.glb     The cast: Microsoft Rocketbox avatars (https://github.com/microsoft/Microsoft-Rocketbox),
+            Copyright (c) 2020 Microsoft, MIT License (text below). Rebuilt by tools/people.ts on the Mixamo
+            worker's skeleton so they share its motion-captured moves. The list of who is who is CAST in that file.
+a_*.glb     Duck and goose: Microsoft Rocketbox, same licence.
+o_*.glb     Props by Poly Haven (https://polyhaven.com), CC0: treasure_chest, wooden_crate_01, wine_barrel_01,
+            lifebuoy, wooden_bucket_01, wicker_basket_01, street_lamp_01, dutch_ship_medium, boulder_01,
+            tree_stump_01, wooden_picnic_table, ocean_buoy.
+f_fish.glb  Roach, trout, salmon, pike and smoked fish: paintings by Sherman F. Denton, 1896 (New York State Fisheries,
+            Game and Forest Commission), public domain, from Wikimedia Commons, wrapped round new shapes by tools/market.ts.
+            The roach is Denton's whitefish. The sturgeon is a picture of this model:
+              "Atlantic Sturgeon" by zoofun, CC BY 4.0, https://sketchfab.com/3d-models/atlantic-sturgeon-ac7a0b99c8c64c65802e8a3d3fa12c11
+f_shark.glb and v_*.glb  Models from Sketchfab under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), changed by
+            tools/market.ts: resized, joined into fewer parts, interiors removed, pictures shrunk, repainted in the game.
+              "Great White Shark" by Mateus Schwaab, CC BY 4.0, https://sketchfab.com/3d-models/great-white-shark-e4f107a6d87b424fb165aba9a53d0665  (shark.glb)
+              "French delivery van - Low poly model" by Daniel Zhabotinsky, CC BY 4.0, https://sketchfab.com/3d-models/french-delivery-van-low-poly-model-a350a422d200485ea57778dc42139edc  (v_french.glb)
+              "LCT 3000 '07- Low poly model" by Daniel Zhabotinsky, CC BY 4.0, https://sketchfab.com/3d-models/lct-3000-07-low-poly-model-3be03b6a43aa41898c9ca806b8787052  (v_lct07.glb)
+              "LCT 3000 '95 - Low poly model" by Daniel Zhabotinsky, CC BY 4.0, https://sketchfab.com/3d-models/lct-3000-95-low-poly-model-663a0953c038434a918cb85725c88ffa  (v_lct95.glb)
+              "Semi Truck" by Burhan, CC BY 4.0, https://sketchfab.com/3d-models/semi-truck-0b777f18e4e64173a4a8b69b65023581  (v_semi.glb)
+              "Conquer '89 Pickup - Low poly model" by Daniel Zhabotinsky, CC BY 4.0, https://sketchfab.com/3d-models/conquer-89-pickup-low-poly-model-6c48c94be8974dc7a5932f697c0ba68f  (v_pickup.glb)
+../fx/face_*.webp  Portraits of the cast, made by tools/faces.ts.
+
+MIT License
+
+Copyright (c) 2020 Microsoft
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
