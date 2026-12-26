@@ -5,7 +5,7 @@ export type Tool = Kind | 'road' | 'remove' | null;
 const TOOLS: [Exclude<Tool, null>, string][] = [
   ['road', 'Road'], ['remove', 'Remove'], ['cottage', 'Cottage'], ['house', 'Family house'], ['well', 'Well'], ['garden', 'Garden'], ['market', 'Market'], ['park', 'Park'],
   ['school', 'School'], ['clinic', 'Clinic'], ['stop', 'Bus stop'], ['garage', 'Bus garage'],
-  ['camp', 'Lumber camp'], ['mill', 'Sawmill'], ['dock', 'Fishing dock'], ['smoke', 'Smokehouse'], ['depot', 'Trading post'], ['post', 'Guard post'], ['yard', "Menders' yard"],
+  ['camp', 'Lumber camp'], ['mill', 'Sawmill'], ['dock', 'Fishing dock'], ['smoke', 'Smokehouse'], ['depot', 'Trading post'], ['post', 'Guard post'], ['barracks', 'Barracks'], ['yard', "Menders' yard"],
 ];
 const ICON: Record<string, string> = {
   road: '<path d="M10 42 20 6h8l10 36z" fill="#63666a"/><path d="M24 9v6M24 20v7M24 32v8" stroke="#f0ecdf" stroke-width="2.4"/>',

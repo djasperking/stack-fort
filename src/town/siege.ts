@@ -1,7 +1,8 @@
 /**
  * The dead come for Lantern Ford. A raid is known about from the morning: it makes for the stretch of wall
  * nearest somebody's home. Guards at their posts shoot from dusk till dawn; a stretch that is beaten down lets
- * the dead in, to wreck whatever stands closest. By day the menders put it all right again, with the town's planks.
+ * the dead in, to wreck whatever stands closest, and then it is up to the soldiers (soldiers.ts). At any hour of
+ * the day or night a giant may come, with a few of the dead at its heels. By day the menders put it all right again, with the town's planks.
  */
 import * as THREE from 'three';
 import { Crowd } from '../game/horde';
@@ -11,6 +12,7 @@ import type { Vfx } from '../game/vfx';
 import { Tag, V, wood } from '../forest/models';
 import { DEAD, Dots, type Folk, type Job, type Outside } from './folk';
 import type { Land } from './land';
+import { Soldiers } from './soldiers';
 import { LEVELS, PIECES, WALL_X, WALL_Z, pieceAt } from './wall';
 import { CELL, DAY, GATE_X, SPEC, cellAt, riverX, wet, type Building, type Plan } from './plan';
 
@@ -25,23 +27,35 @@ interface Raider extends Mark {
   phase: number;
   st: 'come' | 'bash' | 'in' | 'smash' | 'flee';
   piece: number;
+  /** still striking at a soldier */
+  fists: number;
   off: number;
   deep: number;
   prey: Building | null;
   size: number;
+  giant: Giant | null;
+  full: number;
 }
+/** the great ones, who come when they please */
+export interface Giant { name: string; look: number; size: number; hp: number; speed: number; hits: number }
+export const GIANTS: Giant[] = [
+  { name: 'The Butcher', look: 2, size: 2.1, hp: 1, speed: 1.2, hits: 13 },
+  { name: 'The Pale King', look: 3, size: 2, hp: 1.15, speed: 1.3, hits: 15 },
+  { name: 'Mother Bones', look: 1, size: 1.95, hp: 0.75, speed: 1.75, hits: 10 },
+  { name: 'The Constable', look: 0, size: 2.25, hp: 1.3, speed: 1.05, hits: 17 },
+];
 interface Arrow { from: THREE.Vector3; to: Mark; t: number; time: number; hurt: number; last: THREE.Vector3 }
 interface Guard { cool: number; yaw: number; busy: number }
 interface Damage { pos: THREE.Vector3; yaw: number; piece: number; b: Building | null }
-export interface SavedSiege { hp?: number[][]; lvl?: number; next?: number; rank?: number; held?: number; spots?: number[]; long?: number }
+export interface SavedSiege { hp?: number[][]; lvl?: number; next?: number; rank?: number; held?: number; spots?: number[]; long?: number; boss?: number; slain?: number }
 
-const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), P0 = new THREE.Vector3(), AHEAD = new THREE.Vector3(0, 0, 1), HAND = new THREE.Matrix4(), WHITE = new THREE.Color(1, 1, 1), GREEN = new THREE.Color(0x4f6a48);
+const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), P0 = new THREE.Vector3(), AHEAD = new THREE.Vector3(0, 0, 1), HAND = new THREE.Matrix4(), WHITE = new THREE.Color(1, 1, 1), GREEN = new THREE.Color(0x4f6a48), PALE = new THREE.Color(2.3, 2.2, 1.9);
 /** where the guards stand on top of their post */
 export const DECK = 3.5;
 const STAND = [[-0.85, 0.8], [0.85, 0.8], [0, -0.85]];
 /** seconds between one guard's arrows; how much a mender puts right in a day; how much one plank mends */
 const LOOSE = 2.1, MEND = 100, PER_PLANK = 9;
-const MOST = matchMedia('(pointer: coarse)').matches ? 45 : 80;
+const MOST = matchMedia('(pointer: coarse)').matches ? 60 : 110;
 
 export class Siege {
   level = 0;
@@ -55,6 +69,15 @@ export class Siege {
   /** the stretches they will make for */
   spots: number[] = [];
   active = false;
+  /** when the next giant comes, or -1; how many have been brought down; and the one that is here */
+  boss = -1;
+  slain = 0;
+  giant: Raider | null = null;
+  men: Soldiers;
+  private hunt = false;
+  private last: Giant | null = null;
+  private bar: Tag;
+  onGiant: (g: Giant, what: 'comes' | 'dead' | 'gone', side: number, coins: number) => void = () => undefined;
   /** the menders have no planks */
   dry = false;
   private raiders: Raider[] = [];
@@ -88,9 +111,14 @@ export class Siege {
   onEnd: (won: boolean, killed: number, wrecked: number) => void = () => undefined;
 
   constructor(private scene: THREE.Scene, private plan: Plan, private folk: Folk, private outside: Outside, private land: Land, private vfx: Vfx) {
-    const n = MOST + 12;
+    const n = MOST + 24;
+    this.men = new Soldiers(scene, plan, folk, vfx);
+    this.men.strike = (o, hurt) => this.strike(o, hurt);
+    this.men.near = (p) => this.near(p);
+    this.bar = new Tag(scene);
+    this.bar.sprite.visible = false;
     this.dots = new Dots(scene, n + 60);
-    this.crowds = [kit.walker, kit.walker2, kit.brute, kit.boss].map((b, i) => (b ? new Crowd(b, i < 2 ? n : i === 2 ? 14 : 2, scene) : null));
+    this.crowds = [kit.walker, kit.walker2, kit.brute, kit.boss].map((b, i) => (b ? new Crowd(b, i < 2 ? n : i === 2 ? 22 : 3, scene) : null));
     const shaft = new THREE.Group(), m = mat(0xe0c08a, 0.7);
     part(new THREE.CylinderGeometry(0.028, 0.028, 0.95, 5).rotateX(Math.PI / 2), m, 0, 0, 0, shaft);
     part(new THREE.ConeGeometry(0.06, 0.16, 5).rotateX(Math.PI / 2), m, 0, 0, 0.5, shaft);
@@ -226,20 +254,22 @@ export class Siege {
     this.rank = s.rank ?? 0;
     this.held = s.held ?? 0;
     this.long = s.long ?? 0;
+    this.boss = s.boss ?? -1;
+    this.slain = s.slain ?? 0;
     this.spots = (s.spots ?? []).filter((i) => PIECES[i] && !PIECES[i].safe);
     PIECES.forEach((_, i) => this.show(i, true));
     this.sign();
   }
   get saved(): SavedSiege {
-    return { hp: PIECES.map((p, i) => [i, Math.round(p.hp)]).filter(([, hp]) => hp < this.max), lvl: this.level, next: this.next, rank: this.rank, held: this.held, spots: this.spots, long: this.long };
+    return { hp: PIECES.map((p, i) => [i, Math.round(p.hp)]).filter(([, hp]) => hp < this.max), lvl: this.level, next: this.next, rank: this.rank, held: this.held, spots: this.spots, long: this.long, boss: Math.round(this.boss * 100) / 100, slain: this.slain };
   }
 
   /* ---------------------------------------------------------------- when they come, and where */
 
-  /** the first raid is two nights off, so there is time to get ready */
+  /** the first raid is on the next night but one, so there is time to get ready */
   arm(day: number) {
     if (this.next >= 0) return false;
-    this.next = day + 2;
+    this.next = day + 1;
     return true;
   }
   /** towards the smell of supper: the stretch of wall nearest somebody's home */
@@ -280,33 +310,71 @@ export class Siege {
   }
   /** how many are coming, for a town of this size */
   get size() {
-    const n = Math.min(MOST, 8 + this.rank * 2.6, 7 + this.plan.people * 0.42);
+    const n = Math.min(MOST, 10 + this.rank * 3.2, 7 + this.plan.people * 0.5);
     return Math.round(this.long === 1 ? Math.min(MOST, Math.max(40, n * 1.5)) : n);
   }
   private begin() {
     if (!this.spots.length) this.aim();
     if (!this.spots.length) return;
     this.active = true;
+    this.hunt = false;
     this.t = this.killed = this.broke = this.wrecked = 0;
-    const n = this.size, brutes = this.rank < 3 ? 0 : Math.min(8, Math.floor(this.rank / 3)), boss = this.long === 1 || this.rank % 10 === 9;
+    const n = this.size, boss = this.long === 1 || this.rank % 5 === 4;
+    this.send(n, this.rank < 2 ? 0 : Math.min(14, Math.floor(this.rank / 2)), boss ? this.who() : null, 10 + n * 0.2, 22);
+    this.sound('alarm');
+  }
+  /** a giant is on its way, with a few of the others behind it */
+  private roam() {
+    const kept = this.spots;
+    this.aim();
+    if (!this.spots.length) return;
+    this.active = this.hunt = true;
+    this.t = this.killed = this.broke = this.wrecked = 0;
+    const g = this.who(), at = this.spots.slice(0, 1);
+    this.spots = at;
+    this.send(Math.round(Math.min(18, 5 + this.rank * 0.8)), 0, g, 9, 0);
+    this.spots = kept;
+    this.sign();
+    this.sound('alarm');
+    this.onGiant(g, 'comes', PIECES[at[0]].side, 0);
+  }
+  /** never the same one twice running */
+  private who() {
+    const g = pick(GIANTS.filter((o) => o !== this.last));
+    return (this.last = g);
+  }
+  private send(n: number, brutes: number, giant: Giant | null, over: number, late: number) {
     for (let i = 0; i < n; i++) {
-      const look = boss && i === n - 1 ? 3 : i < brutes ? 2 : Math.random() < 0.5 ? 0 : 1, s = this.spots[i % this.spots.length];
+      const g = giant && i === n - 1 ? giant : null, look = g ? g.look : i < brutes ? 2 : Math.random() < 0.5 ? 0 : 1, s = this.spots[i % this.spots.length];
       // the stretch itself or one beside it on the same side
-      const by = [s, s, s - 1, s + 1].filter((k) => PIECES[k] && !PIECES[k].safe && PIECES[k].side === PIECES[s].side), k = pick(by), p = PIECES[k], out = rand(38, 54), along = rand(-15, 15);
+      const by = [s, s, s - 1, s + 1].filter((k) => PIECES[k] && !PIECES[k].safe && PIECES[k].side === PIECES[s].side), k = g ? s : pick(by), p = PIECES[k], out = rand(38, 54), along = rand(-15, 15);
       this.queue.push({
-        t: look === 3 ? 22 : rand(0, 10 + n * 0.25),
+        t: g ? late : rand(0, over),
         r: {
-          x: p.x + p.nx * out + (p.nx ? 0 : along), z: p.z + p.nz * out + (p.nz ? 0 : along), hp: Math.round([5, 5, 20, 110][look] * (1 + this.rank * 0.05)), coming: 0, down: 0, yaw: Math.atan2(-p.nx, -p.nz), look,
-          speed: look === 2 ? rand(0.95, 1.1) : look === 3 ? 1 : rand(1.1, 1.6), hits: [0.85, 0.85, 3, 7][look], phase: Math.random(), st: 'come', piece: k, off: rand(-0.45, 0.45) * p.long, deep: rand(0.75, 2), prey: null, size: [1, 1, 1.12, 1.55][look],
+          x: p.x + p.nx * out + (p.nx ? 0 : along), z: p.z + p.nz * out + (p.nz ? 0 : along), hp: g ? Math.round((50 + this.plan.people * 0.65 + this.rank * 7) * g.hp) : Math.round([5, 5, 20][look] * (1 + this.rank * 0.05)), coming: 0, down: 0, yaw: Math.atan2(-p.nx, -p.nz), look,
+          speed: g ? g.speed : look === 2 ? rand(0.95, 1.1) : rand(1.1, 1.6), hits: g ? g.hits : look === 2 ? 3 : 0.85, phase: Math.random(), st: 'come', piece: k, fists: 0, off: rand(-0.45, 0.45) * p.long, deep: rand(0.75, 2), prey: null, size: g ? g.size : look === 2 ? 1.15 : 1, giant: g, full: 0,
         },
       });
     }
+    for (const q of this.queue) q.r.full = q.r.hp;
     this.queue.sort((a, b) => a.t - b.t);
-    this.sound('alarm');
   }
-  private finish() {
+  private finish(day: number) {
     this.active = false;
     this.queue = [];
+    this.boss = Math.max(this.boss, day + rand(0.5, 1));
+    if (this.hunt) {
+      // the giant is dead, or it has had enough
+      this.hunt = false;
+      if (this.giant) {
+        this.plan.fear = Math.max(this.plan.fear, 10);
+        this.onGiant(this.giant.giant!, 'gone', 0, 0);
+      }
+      this.giant = null;
+      this.boss = day + rand(2, 4.6);
+      return;
+    }
+    this.giant = null;
     const won = !this.broke;
     if (won) {
       this.held++;
@@ -314,8 +382,8 @@ export class Siege {
       if (this.long === 1) this.long = 2;
     } else this.rank = Math.max(0, this.rank - 2);
     this.plan.fear = won ? -4 : 16;
-    // one quiet night, then the next
-    this.next += 2;
+    // a quiet night in between at first; later they come every night
+    this.next += this.rank < 5 ? 2 : 1;
     this.spots = [];
     this.sign();
     this.onEnd(won, this.killed, this.wrecked);
@@ -324,6 +392,12 @@ export class Siege {
   /* ---------------------------------------------------------------- every frame */
 
   update(dt: number, clock: number) {
+    this.run(dt, clock);
+    const hour = (clock % 1) * 24;
+    this.men.update(dt, this.active ? this.raiders : [], this.spots, this.next === Math.floor(clock) && hour > 18.5);
+    this.folk.hide = this.active;
+  }
+  private run(dt: number, clock: number) {
     const day = Math.floor(clock), hour = (clock % 1) * 24, dark = hour > 19.5 || hour < 6;
     this.time += dt;
     this.t += dt;
@@ -335,11 +409,23 @@ export class Siege {
         else this.next = day;
       }
     }
+    if (this.next >= 0 && !this.active) {
+      if (this.boss < 0) this.boss = clock + rand(0.9, 1.8);
+      // it does not come on the evening of a raid, nor to a town that has only just been opened again
+      if (clock >= this.boss) {
+        if (this.time < 15) this.boss = clock + rand(0.15, 0.4);
+        else if (!(day === this.next && hour > 17) && this.long !== 1) this.roam();
+      }
+    }
     if (this.active) {
-      while (this.queue.length && this.queue[0].t <= this.t) this.raiders.push(this.queue.shift()!.r);
-      const dawn = hour > 5.6 && hour < 20;
+      while (this.queue.length && this.queue[0].t <= this.t) {
+        const r = this.queue.shift()!.r;
+        this.raiders.push(r);
+        if (r.giant) this.giant = r;
+      }
+      const dawn = this.hunt ? this.t > 170 || (this.t > 3 && !this.giant) : hour > 5.6 && hour < 20;
       if (dawn) for (const r of this.raiders) if (!r.down) r.st = 'flee';
-      if (dawn || !this.left) this.finish();
+      if (dawn || !this.left) this.finish(clock);
       if ((this.groanT -= dt) <= 0) {
         this.groanT = rand(2, 5);
         if (this.raiders.some((r) => !r.down && this.near(P0.set(r.x, 0, r.z)))) this.sound('groan');
@@ -360,6 +446,7 @@ export class Siege {
       if ((r.down += dt) > 7) this.gone(r);
       return;
     }
+    r.fists -= dt;
     const p = PIECES[r.piece], inTown = Math.abs(r.x) < WALL_X && Math.abs(r.z) < WALL_Z;
     let tx = p.x + p.nx * r.deep + (p.nx ? 0 : r.off), tz = p.z + p.nz * r.deep + (p.nz ? 0 : r.off), near = 0.15, v = r.speed;
     if (r.st === 'flee') {
@@ -369,6 +456,22 @@ export class Siege {
       tx = p.x + p.nx * out + (p.nx ? 0 : r.off);
       tz = p.z + p.nz * out + (p.nz ? 0 : r.off);
       if (!inTown && Math.hypot(tx - r.x, tz - r.z) < 1) return this.gone(r);
+    } else if ((r.st === 'in' || r.st === 'smash') && inTown && this.men.at(r.x, r.z, r.giant ? 13 : 9)) {
+      // somebody to go for
+      const m = this.men.at(r.x, r.z, 13)!;
+      tx = m.pos.x;
+      tz = m.pos.z;
+      // the great ones charge
+      v *= r.giant ? 1.8 : 1.15;
+      if (Math.hypot(tx - r.x, tz - r.z) < 0.9 + r.size * 0.5) {
+        r.phase += dt * 0.7;
+        r.yaw = dampAngle(r.yaw, Math.atan2(tx - r.x, tz - r.z), 8, dt);
+        r.fists = 0.3;
+        this.men.hit(m, r.hits * (r.giant ? 0.8 : 1.6) * dt);
+        return;
+      }
+      r.st = 'in';
+      r.prey = null;
     } else if (r.st === 'bash') {
       if (p.hp <= 0) r.st = 'in';
       else {
@@ -523,13 +626,23 @@ export class Siege {
       this.arrows.splice(this.arrows.indexOf(a), 1);
       const o = a.to;
       o.coming = Math.max(0, o.coming - a.hurt);
-      if (o.down) continue;
-      o.hp -= a.hurt;
-      if (this.near(P0.set(o.x, 0, o.z))) this.vfx.blood(V(o.x, o.z, 1.2), 3, 0.7);
-      if (o.hp > 0) continue;
-      o.down = 0.001;
-      if (this.raiders.includes(o as Raider)) this.killed++;
+      this.strike(o, a.hurt);
     }
+  }
+  private strike(o: Mark, hurt: number) {
+    if (o.down) return;
+    o.hp -= hurt;
+    if (this.near(P0.set(o.x, 0, o.z))) this.vfx.blood(V(o.x, o.z, 1.2), 3, 0.7);
+    if (o.hp > 0) return;
+    o.down = 0.001;
+    if (this.raiders.includes(o as Raider)) this.killed++;
+    if (o !== this.giant) return;
+    const g = this.giant!.giant!;
+    this.giant = null;
+    this.slain++;
+    this.plan.fear = Math.min(this.plan.fear, -3);
+    for (let i = 0; i < 3; i++) this.vfx.dust(V(o.x + rand(-1, 1), o.z + rand(-1, 1)), 8, 2.4);
+    this.onGiant(g, 'dead', 0, 150 + this.rank * 25 + this.plan.people);
   }
 
   /* ---------------------------------------------------------------- the menders */
@@ -595,14 +708,25 @@ export class Siege {
 
   shade(on: boolean) {
     this.dots.far = !on;
+    this.men.shade(on);
     for (const c of [...this.crowds, this.archers]) if (c) c.mesh.castShadow = on;
   }
   labels(size: number) {
+    const g = this.giant;
+    this.bar.sprite.visible = !!g;
+    if (g) {
+      this.bar.draw(g.giant!.name.toUpperCase(), g.hp / g.full, '#ff8a6a');
+      this.bar.sprite.position.set(g.x, g.size * 1.75 + 1.4, g.z);
+      this.bar.sprite.scale.set(size * 1.3, size * 0.49, 1);
+    }
     this.red.opacity = 0.32 + Math.sin(this.time * 4) * 0.1;
     for (const s of this.signs) s.tag.sprite.scale.set(size * 1.15, size * 0.43, 1);
     for (const t of this.torn.values()) t.sprite.scale.set(size, size * 0.375, 1);
   }
   draw(sees: (p: THREE.Vector3, r: number) => boolean, hour: number) {
+    // a little brighter after dark than they ought to be, so that the fight can be followed
+    const dusk = hour > 19.5 || hour < 5.5, tint = dusk ? PALE : WHITE;
+    this.men.draw(sees, dusk);
     const p = P0;
     for (const r of this.raiders) {
       if (!sees(p.set(r.x, 0, r.z), 2)) continue;
@@ -610,8 +734,8 @@ export class Siege {
       M.compose(p.setY(r.down > 5 ? -(r.down - 5) * 0.4 : 0), Q, S.setScalar(r.size));
       if (this.dots.far) {
         if (!r.down) this.dots.add(M, DEAD);
-      } else if (r.down) this.crowds[r.look]?.add('death', Math.min(1, r.down / 1.3), M, WHITE);
-      else this.crowds[r.look]?.add(r.st === 'bash' || r.st === 'smash' ? 'attack' : r.st === 'flee' ? 'run' : 'walk', r.phase, M, WHITE);
+      } else if (r.down) this.crowds[r.look]?.add('death', Math.min(1, r.down / 1.3), M, tint);
+      else this.crowds[r.look]?.add(r.st === 'bash' || r.st === 'smash' || r.fists > 0 ? 'attack' : r.st === 'flee' ? 'run' : 'walk', r.phase, M, tint);
     }
     let bows = 0;
     const night = hour > 20 || hour < 5.8;
@@ -658,9 +782,9 @@ export class Siege {
 
   /** the gates stand open by day, and at night only for somebody coming through */
   gate(hour: number) {
-    if (hour > 5.5 && hour < 20) return 1;
+    if (!this.active && hour > 5.5 && hour < 20) return 1;
     const by = (p: THREE.Vector3) => Math.abs(p.x - GATE_X) < 4 && Math.abs(p.z - WALL_Z) < 17;
-    return this.folk.traffic.rides.some((r) => by(r.pos)) || this.folk.agents.some((a) => a.st === 'gone' && by(a.pos)) ? 1 : 0;
+    return this.folk.traffic.rides.some((r) => by(r.pos)) ? 1 : 0;
   }
   /** planks the menders could use */
   get planks() {

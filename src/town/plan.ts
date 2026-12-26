@@ -38,7 +38,7 @@ export const GATE_X = cx(GATE);
 /** how many seconds of play a day lasts */
 export const DAY = 160;
 
-export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park' | 'camp' | 'mill' | 'dock' | 'smoke' | 'depot' | 'post' | 'yard' | 'school' | 'clinic' | 'garage' | 'stop' | 'flats' | 'tower' | 'power' | 'stage' | 'lantern';
+export type Kind = 'hall' | 'cottage' | 'house' | 'well' | 'garden' | 'market' | 'park' | 'camp' | 'mill' | 'dock' | 'smoke' | 'depot' | 'post' | 'barracks' | 'yard' | 'school' | 'clinic' | 'garage' | 'stop' | 'flats' | 'tower' | 'power' | 'stage' | 'lantern';
 export type Good = 'log' | 'plank' | 'fish' | 'smoked';
 export const GOODS: Record<Good, { name: string; price: number; line: 'timber' | 'fish' }> = {
   log: { name: 'logs', price: 3, line: 'timber' },
@@ -75,7 +75,7 @@ export interface Spec {
   room?: number;
 }
 export const SPEC: Record<Kind, Spec> = {
-  hall: { name: 'Town hall', text: 'The council, the stores and the first pump.', cost: 0, keep: 0, size: 2, serves: 12, reach: 7, room: 40 },
+  hall: { name: 'Town hall', text: 'The council, the stores, the first pump and a squad of three soldiers.', cost: 0, keep: 0, size: 2, serves: 12, reach: 7, room: 40 },
   cottage: { name: 'Cottage', text: 'A home for 4 people.', cost: 120, keep: 0, size: 1, beds: 4 },
   house: { name: 'Family house', text: 'A home for 9 people.', cost: 320, keep: 0, size: 1, beds: 9 },
   well: { name: 'Well', text: 'Clean water for 30 people nearby.', cost: 150, keep: 6, size: 1, serves: 30, reach: 6 },
@@ -88,6 +88,7 @@ export const SPEC: Record<Kind, Spec> = {
   smoke: { name: 'Smokehouse', text: 'Smokes fish so it keeps, and sells for more than twice as much.', cost: 400, keep: 14, size: 1, jobs: 3, from: 'fish', to: 'smoked', each: 13 },
   depot: { name: 'Trading post', text: 'Stores 200 goods. Big lorries come here and pay a fifth more.', cost: 500, keep: 20, size: 2, jobs: 3, room: 200 },
   post: { name: 'Guard post', text: 'Three guards with bows keep watch here from dusk till dawn.', cost: 300, keep: 12, size: 1, reach: 5, jobs: 3 },
+  barracks: { name: 'Barracks', text: 'Five soldiers with rifles. They walk the streets by day and go to meet anything that gets in.', cost: 500, keep: 20, size: 2, jobs: 5 },
   yard: { name: "Menders' yard", text: 'Mends the wall and broken buildings by day, with planks from the town stores.', cost: 350, keep: 12, size: 1, jobs: 3 },
   school: { name: 'School', text: 'Lessons for 40 children nearby. What they learn makes everybody better at their work.', cost: 700, keep: 26, size: 2, serves: 40, reach: 8, jobs: 3 },
   clinic: { name: 'Clinic', text: 'A doctor for 80 people nearby. The ill are well again by the next morning.', cost: 600, keep: 24, size: 1, serves: 80, reach: 8, jobs: 2 },
@@ -101,6 +102,8 @@ export const SPEC: Record<Kind, Spec> = {
 };
 /** a market with its hall built serves more people, and they spend more */
 export const HALL_SERVES = 120, HALL_COST = 900;
+/** those who keep the town safe: they get people first, and stay out when the alarm goes */
+export const armed = (k: Kind) => k === 'post' || k === 'barracks';
 /** what a town is called as it grows, how many people that takes, and what the new name brings */
 export const TITLES: [number, string, number][] = [[0, 'Camp', 0], [12, 'Hamlet', 100], [30, 'Village', 250], [60, 'Small town', 600], [100, 'Market town', 1200], [160, 'Great town', 2500], [240, 'City', 5000]];
 /** a child goes to school from this many days old, and is grown up at this many (later without lessons) */
@@ -419,7 +422,7 @@ export class Plan {
   }
   /** once a night, while everyone but the guards sleeps, jobs go to whoever now lives nearest */
   reshuffle() {
-    for (const h of this.list) for (const p of h.people) if (p.job?.kind !== 'post') p.job = null;
+    for (const h of this.list) for (const p of h.people) if (!p.job || !armed(p.job.kind)) p.job = null;
     this.employ();
   }
   /** hand out the free jobs: guards first, then the emptiest workplace, to somebody near whose home needs the work */
@@ -436,9 +439,9 @@ export class Plan {
         else if (h.linked && !p.kid && !p.sick) idle.push({ p, h });
       }
     // the wall comes before everything: with nobody free, guards are called from wherever has most hands
-    let short = open.reduce((a, b) => a + (b.kind === 'post' ? SPEC.post.jobs! - S.get(b)! : 0), 0) - idle.length;
+    let short = open.reduce((a, b) => a + (armed(b.kind) ? SPEC[b.kind].jobs! - S.get(b)! : 0), 0) - idle.length;
     for (; short > 0; short--) {
-      const from = open.filter((b) => b.kind !== 'post' && S.get(b)! > 0).sort((a, b) => S.get(b)! / SPEC[b.kind].jobs! - S.get(a)! / SPEC[a.kind].jobs!)[0];
+      const from = open.filter((b) => !armed(b.kind) && S.get(b)! > 0).sort((a, b) => S.get(b)! / SPEC[b.kind].jobs! - S.get(a)! / SPEC[a.kind].jobs!)[0];
       if (!from) break;
       for (const h of this.list) {
         const p = h.people.find((o) => o.job === from);
@@ -452,7 +455,7 @@ export class Plan {
     while (idle.length) {
       let b: Building | null = null, low = 1;
       for (const o of open) {
-        const full = S.get(o)! / SPEC[o.kind].jobs!, f = full < 1 && o.kind === 'post' ? full - 1 : full;
+        const full = S.get(o)! / SPEC[o.kind].jobs!, f = full < 1 && armed(o.kind) ? full - 1 : full;
         if (f < low) {
           low = f;
           b = o;

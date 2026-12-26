@@ -331,6 +331,34 @@ function post() {
   return g;
 }
 
+/** the barracks: a long hut behind sandbags, a flag, and straw targets to shoot at */
+function barracks() {
+  const g = new THREE.Group(), w = wood(), olive = mat(0x59633f, 0.9), dark = mat(0x3d3226, 0.95), sand = mat(0xb8a47c, 1), straw = mat(0xd8b860, 1);
+  part(rbox(11.6, 0.1, 11.6, 0.03), mat(0xa89670, 0.95), 0, 0.05, 0, g);
+  part(rbox(10.2, 2.7, 4.6, 0.06), w, 0, 1.45, -2.9, g);
+  for (const s of [-1, 1]) part(rbox(10.8, 0.16, 3.2, 0.03), olive, 0, 3.45, -2.9 + s * 1.25, g).rotation.x = s * 0.5;
+  for (const x of [-5.05, 5.05]) part(new THREE.CylinderGeometry(0.02, 2.3, 1.3, 4, 1).rotateY(Math.PI / 4).scale(0.06, 1, 1.38), w, x, 3.35, -2.9, g);
+  part(rbox(1.3, 2.1, 0.12, 0.02), dark, 0, 1.15, -0.58, g);
+  for (const x of [-3.6, -1.9, 1.9, 3.6]) part(rbox(0.95, 0.8, 0.1, 0.02), glass, x, 1.75, -0.57, g);
+  const sign = signBoard('BARRACKS', 3, 0.62);
+  sign.position.set(0, 2.62, -0.42);
+  g.add(sign);
+  // sandbags along the front, with a way in
+  for (const s of [-1, 1]) for (let y = 0; y < 3; y++) for (let i = 0; i < 5 - (y > 1 ? 1 : 0); i++) part(rbox(0.78, 0.27, 0.44, 0.1), sand, s * (1.7 + i * 0.8 + (y % 2) * 0.35), 0.24 + y * 0.25, 5.1, g);
+  // the flag
+  part(new THREE.CylinderGeometry(0.05, 0.07, 6.4, 7), mat(0xd8d4c8, 0.6), 4.7, 3.2, 1.2, g);
+  part(rbox(1.7, 1.0, 0.04, 0.01), mat(0x2f6b4a, 0.9), 3.8, 5.7, 1.2, g);
+  part(new THREE.CylinderGeometry(0.26, 0.26, 0.06, 12).rotateX(Math.PI / 2), mat(0xf2c94c, 0.8), 3.8, 5.7, 1.2, g);
+  // targets, crates and a rack
+  for (const x of [-4.4, -2.9]) {
+    part(rbox(0.1, 1.9, 0.1, 0.02), w, x, 0.95, 1.2, g);
+    part(new THREE.CylinderGeometry(0.5, 0.5, 0.2, 14).rotateX(Math.PI / 2), straw, x, 1.5, 1.3, g);
+    part(new THREE.CylinderGeometry(0.17, 0.17, 0.22, 10).rotateX(Math.PI / 2), mat(0xb8382a, 0.9), x, 1.5, 1.3, g);
+  }
+  for (const [x, z, y] of [[2.2, 1.1, 0], [3.1, 1.2, 0], [2.6, 1.15, 0.6]]) part(rbox(0.82, 0.56, 0.6, 0.03), olive, x, 0.38 + y, z, g);
+  return g;
+}
+
 /** the menders' yard: a lean-to with a bench, planks, ladders and a grindstone */
 function yard() {
   const g = new THREE.Group(), w = wood(), pale = surface(new THREE.MeshStandardMaterial({ color: 0xf0cf98, roughness: 0.85 }), 'plank');
@@ -365,7 +393,7 @@ export function model(kind: Kind, seed: number, level = 0) {
   const n = kind === 'cottage' ? seed % COTTAGES.length : kind === 'house' ? seed % HOUSES.length : kind === 'garden' || kind === 'park' || kind === 'flats' ? seed % 2 : kind === 'market' && level ? 1 : 0, key = kind + n;
   let g = made.get(key);
   if (!g) {
-    g = kind === 'cottage' ? buildHouse(COTTAGES[n], glass) : kind === 'house' ? buildHouse(HOUSES[n], glass) : kind === 'hall' ? hall() : kind === 'well' ? well() : kind === 'garden' ? garden(n + 3) : kind === 'market' ? (n ? marketHall(market(), lampGlass) : market()) : kind === 'park' ? park(n + 5) : { camp, mill, dock, smoke, depot, post, yard, school: () => school(glass), clinic: () => clinic(glass), garage: () => garage(glass), stop: () => stop(glass, lampGlass), flats: () => flats(n, glass), tower: () => waterTower(lampGlass), power: () => powerHouse(glass, lampGlass), stage: () => theatre(glass, lampGlass), lantern: () => greatLantern(glass, lampGlass) }[kind]();
+    g = kind === 'cottage' ? buildHouse(COTTAGES[n], glass) : kind === 'house' ? buildHouse(HOUSES[n], glass) : kind === 'hall' ? hall() : kind === 'well' ? well() : kind === 'garden' ? garden(n + 3) : kind === 'market' ? (n ? marketHall(market(), lampGlass) : market()) : kind === 'park' ? park(n + 5) : { camp, mill, dock, smoke, depot, post, barracks, yard, school: () => school(glass), clinic: () => clinic(glass), garage: () => garage(glass), stop: () => stop(glass, lampGlass), flats: () => flats(n, glass), tower: () => waterTower(lampGlass), power: () => powerHouse(glass, lampGlass), stage: () => theatre(glass, lampGlass), lantern: () => greatLantern(glass, lampGlass) }[kind]();
     if (kind === 'cottage') g.position.z = -0.4;
     if (kind === 'house') {
       g.position.z = -0.95;

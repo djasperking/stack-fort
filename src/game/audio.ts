@@ -121,6 +121,12 @@ export class Sfx {
   thunder() {
     if (this.gate('thunder', 2)) this.noise(2.2, 0.5, 110);
   }
+  /** a rifle: a crack with a short tail */
+  shot() {
+    if (!this.gate('shot', 0.07)) return;
+    this.noise(0.09, 0.16, 2600);
+    this.noise(0.22, 0.09, 700);
+  }
   twang() {
     if (this.gate('twang', 0.08)) this.tone(320, 0.14, 'triangle', 0.06, 160);
   }

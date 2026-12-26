@@ -32,7 +32,7 @@ export const CAST: Record<string, string> = {
   hero: 'Delivery_Male_01', jack: 'Construction_Male_01', smith: 'Construction_Male_02', hauler: 'Construction_Male_04',
   driver: 'Construction_Male_07', sawyer: 'Construction_Male_08', maker: 'Construction_Female_01', fisher: 'Gardener_Male_01',
   carrier: 'Wood_Male_01', chef: 'Chef_Female_01', tam: 'Male_Adult_05', archer: 'Female_Adult_04', wren: 'Female_Child_01',
-  elin: 'Female_Adult_13',
+  elin: 'Female_Adult_13', soldier: 'Military_Male_01', soldier2: 'Military_Female_01',
   folk1: 'Male_Adult_07', folk2: 'Male_Adult_13', folk3: 'Male_Adult_04', folk4: 'Male_Adult_14',
   folk5: 'Female_Adult_14', folk6: 'Female_Adult_15', folk7: 'Female_Adult_06', folk8: 'Female_Adult_07',
 };
