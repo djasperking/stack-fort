@@ -3,6 +3,7 @@
  * the big plans they must agree to, the three people in the finance office, loans, budgets, and the
  * matters townspeople bring to the mayor's door. Nothing here draws anything: the town asks for a card's text.
  */
+import { file } from '../game/files';
 import { clamp, pick, rand } from '../game/util';
 import { GOODS, SPEC, plain, type Fx, type Good, type Kind, type Plan } from './plan';
 import { safe } from './ui';
@@ -593,7 +594,7 @@ export class Council {
   }
   private townTab() {
     const soon = this.poll - this.day, old = this.old && PLEDGES.find((p) => p.id === this.old!.id);
-    const seats = this.seats.map((s) => `<li>${s.face ? `<img src="${import.meta.env.BASE_URL}fx/face_${s.face}.webp" alt="">` : `<i style="background:${GROUP[s.group].colour}">${safe(s.name.replace(/^Old /, '')[0])}</i>`}<span><b>${safe(s.name)}</b> <small style="color:${GROUP[s.group].colour}">${GROUP[s.group].name}</small>${s.ask ? `<br><small>Asks for: ${s.ask.n > 1 ? 'another' : 'a'} ${SPEC[s.ask.kind].name.toLowerCase()}</small>` : ''}</span></li>`).join('');
+    const seats = this.seats.map((s) => `<li>${s.face ? `<img src="${file(`fx/face_${s.face}.webp`)}" alt="">` : `<i style="background:${GROUP[s.group].colour}">${safe(s.name.replace(/^Old /, '')[0])}</i>`}<span><b>${safe(s.name)}</b> <small style="color:${GROUP[s.group].colour}">${GROUP[s.group].name}</small>${s.ask ? `<br><small>Asks for: ${s.ask.n > 1 ? 'another' : 'a'} ${SPEC[s.ask.kind].name.toLowerCase()}</small>` : ''}</span></li>`).join('');
     const bars = GROUPS.map((g) => `<p class="bar"><span>${GROUP[g].name}</span><u><s style="width:${Math.round(this.trust[g])}%;background:${GROUP[g].colour}"></s></u></p>`).join('');
     return `${this.weak ? `<p class="warn">The town voted against you. Laws need four votes now, and taxes stay low until the next election.</p>` : ''}<p>Next election: <b>${soon <= 0 ? 'today' : soon === 1 ? 'tomorrow' : `in ${soon} days`}</b>. If it were today, about ${Math.round(this.standing)}% would choose you.</p>${old ? `<p>Your promise: ${old.text(this.t)} ${this.oldDone() > 0 ? '<span class="up">(on course)</span>' : '<span class="warn">(not yet kept)</span>'}</p>` : ''}${soon <= 1 ? this.promise() : ''}<ul class="seats">${seats}</ul><h5>How much they trust you</h5>${bars}<div><button data-act="c:supper"${this.supper === this.day ? ' disabled' : ''}>Supper with the council · ${this.supperCost}</button></div>`;
   }

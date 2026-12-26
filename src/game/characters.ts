@@ -74,6 +74,7 @@ function attachTo(bone: THREE.Object3D) {
 function buildModelWorker(look: Look): Rig {
   const who = look.as === 'folk' ? `folk${1 + Math.floor(Math.random() * 8)}` : look.as;
   const person = who ? kit.people.get(who) : undefined;
+  if (import.meta.env.DEV && who && !person) console.warn(`${who} is not on this game's list (kit.ts)`);
   const k = person ?? kit.worker!;
   const root = new THREE.Group();
   const body = new THREE.Group();

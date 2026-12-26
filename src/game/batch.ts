@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PHONE } from './device';
 
 /** meshes on this layer are drawn by the batcher, not one by one */
 const HIDDEN = 7;
@@ -123,15 +124,15 @@ export class Quality {
   private frame = 0;
   private static LEVELS = [
     { dpr: 2, every: 1 },
-    { dpr: 1.5, every: 2 },
-    { dpr: 1.15, every: 3 },
+    { dpr: PHONE ? 1.3 : 1.5, every: 2 },
+    { dpr: PHONE ? 1.05 : 1.15, every: 3 },
     { dpr: 0.85, every: 4 },
   ];
 
   constructor(private r: THREE.WebGLRenderer) {
     r.shadowMap.autoUpdate = false;
     r.shadowMap.needsUpdate = true;
-    if (matchMedia('(pointer: coarse)').matches) this.level = 1;
+    if (PHONE) this.level = 1;
     this.apply();
   }
 
@@ -146,7 +147,7 @@ export class Quality {
     if (ms > 400) return;
     this.avg += (ms - this.avg) * 0.05;
     this.t += ms;
-    if (this.t > 3000 && this.avg > 27 && this.level < Quality.LEVELS.length - 1) {
+    if (this.t > 3000 && this.avg > (PHONE ? 42 : 27) && this.level < Quality.LEVELS.length - 1) {
       this.level++;
       this.t = 0;
       this.avg = 16;

@@ -8,6 +8,7 @@
  * and bumps (normal map) all come from the scans.
  */
 import * as THREE from 'three';
+import { picture } from './files';
 
 export type Surface = 'bark' | 'plank' | 'brick' | 'stone';
 const FILES: Record<Surface, string> = { bark: 'bark_brown_02', plank: 'brown_planks_03', brick: 'red_brick_03', stone: 'rock_wall_08' };
@@ -20,14 +21,13 @@ interface Set3 {
   rgh: THREE.Texture;
 }
 const sets = new Map<Surface, Set3>();
-const loader = new THREE.TextureLoader();
 
 function set(s: Surface): Set3 {
   let t = sets.get(s);
   if (t) return t;
-  const base = `${import.meta.env.BASE_URL}textures/${FILES[s]}_`;
+  const base = `textures/${FILES[s]}_`;
   const load = (k: string, srgb: boolean) => {
-    const tex = loader.load(base + k + '.jpg');
+    const tex = picture(base + k + '.webp');
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.anisotropy = 4;
     if (srgb) tex.colorSpace = THREE.SRGBColorSpace;

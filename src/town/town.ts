@@ -13,7 +13,8 @@
  * The last of the big plans is the Great Lantern, and the last of the story is the night everything outside sees it.
  */
 import * as THREE from 'three';
-import type { Game } from '../game/game';
+import { PHONE, SHADOW } from '../game/device';
+import type { Stage } from '../game/stage';
 import { Batcher } from '../game/batch';
 import { Vfx } from '../game/vfx';
 import { clamp, damp, easeOutBack, lerp, pick, rand } from '../game/util';
@@ -188,13 +189,13 @@ export class Town implements Host {
   private pics: THREE.WebGLRenderTarget | null = null;
   private picT = 0;
 
-  constructor(private fort: Game) {
+  constructor(private fort: Stage) {
     const s = this.scene, sun = this.sun;
     s.background = new THREE.Color(0xa9cfdc);
     s.fog = new THREE.Fog(0xa9cfdc, 150, 420);
     s.add(this.sky, sun, sun.target);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(SHADOW, SHADOW);
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.06;
     this.vfx = new Vfx(s);
@@ -202,7 +203,7 @@ export class Town implements Host {
 
     const tile = new THREE.PlaneGeometry(CELL - 0.3, CELL - 0.3).rotateX(-Math.PI / 2);
     this.tiles = new THREE.InstancedMesh(tile, this.tileMat, W * H);
-    this.spots = new THREE.InstancedMesh(tile, new THREE.MeshBasicMaterial({ color: 0xbfe89a, transparent: true, opacity: 0.17, depthWrite: false }), W * H);
+    this.spots = new THREE.InstancedMesh(tile, new THREE.MeshBasicMaterial({ color: 0xbfe89a, transparent: true, opacity: 0.32, depthWrite: false }), W * H);
     for (const m of [this.spots, this.tiles]) {
       m.count = 0;
       m.frustumCulled = false;
@@ -440,7 +441,7 @@ export class Town implements Host {
     this.fort.sfx.creak();
   }
   private clear(k: number) {
-    const b = k >= 0 ? this.plan.on[k] : null;
+    const was = this.fund, b = k >= 0 ? this.plan.on[k] : null;
     if (b) {
       if (b.kind === 'hall') return this.refuse('The town hall stays where it is');
       for (const p of b.people) this.folk.leave(p, b);
@@ -456,6 +457,8 @@ export class Town implements Host {
       this.vfx.dust(at(k), 6, 1.6);
     } else return;
     this.fort.sfx.thud();
+    this.fort.sfx.coin();
+    this.desk.say(`+${Math.round(this.fund - was)} coins back`);
     this.refresh();
     this.save();
   }
@@ -506,9 +509,27 @@ export class Town implements Host {
     this.select(null);
     this.mark();
     if (t) {
+      const small = t === 'road' ? `Drag to draw. ${ROAD_COST} coins a square` : t === 'remove' ? 'Tap to clear. Half the price back' : t === 'camp' ? 'Tap a green square near trees' : t === 'dock' ? 'Tap a green square on the bank' : 'Tap a green square';
       const text = t === 'road' ? `Drag to draw a road: ${ROAD_COST} coins a square, ${BRIDGE_COST} over water.` : t === 'remove' ? 'Tap a road or a building to clear it. You get half its price back.' : SPEC[t].text;
-      this.desk.show(`<h4>${t === 'road' ? 'Road' : t === 'remove' ? 'Remove' : SPEC[t].name}</h4><p>${text}</p>${t !== 'road' && t !== 'remove' ? `<p class="dim">${t === 'camp' ? 'Tap a green square, beside a road and near trees.' : t === 'dock' ? 'Tap a green square, beside a road on the river bank.' : 'Tap a green square beside a road.'}</p>` : ''}<button data-act="done">Done</button>`);
+      this.desk.show(`<h4>${t === 'road' ? 'Road' : t === 'remove' ? 'Remove' : SPEC[t].name}</h4><p class="small">${small}</p><p>${text}</p>${t !== 'road' && t !== 'remove' ? `<p class="dim">${t === 'camp' ? 'Tap a green square, beside a road and near trees.' : t === 'dock' ? 'Tap a green square, beside a road on the river bank.' : 'Tap a green square beside a road.'}</p>` : ''}<button data-act="done">Done</button>`);
     }
+    if (t && t !== 'road' && t !== 'remove') this.showSpot();
+  }
+  /** if no square for the building in hand is on screen, go to the nearest one */
+  private showSpot() {
+    if (!this.green.length) return this.desk.say(this.tool === 'camp' || this.tool === 'dock' ? 'No good place yet. Bring a road nearer first' : 'No free square beside a road. Draw a road first', true);
+    this.camera.updateMatrixWorld();
+    const p = new THREE.Vector3();
+    let best = -1, d = Infinity;
+    for (const k of this.green) {
+      p.copy(at(k));
+      const e = p.distanceTo(this.look);
+      p.project(this.camera);
+      if (Math.abs(p.x) < 0.8 && p.y < 0.55 && p.y > -0.5) return;
+      if (e < d) [best, d] = [k, e];
+    }
+    this.want.copy(at(best));
+    this.hold();
   }
   private select(b: Building | null, who: Agent | null = null, piece = -1) {
     this.picked = b;
@@ -624,6 +645,19 @@ export class Town implements Host {
     return ['I like it here. I had forgotten what that felt like.', 'You can hear them outside at night, but the wall is good.', 'The lamps come on one by one. I always stop to watch.', 'The bus driver knows everybody by name.', 'You can smell the sawdust from my window. I like it.'][Math.floor(a.speed * 97) % 5];
   }
 
+  /** where the building in hand would make sense */
+  private green: number[] = [];
+  /** a fingertip is wider than a square: take the nearest green one when it lands just beside it */
+  private near(k: number, x: number, y: number) {
+    if (!PHONE || this.green.includes(k)) return k;
+    const p = this.ground(x, y);
+    let best = k, d = CELL * 1.7;
+    for (const c of this.green) {
+      const e = at(c).distanceTo(p);
+      if (e < d) [best, d] = [c, e];
+    }
+    return best;
+  }
   private put(m: THREE.InstancedMesh, cells: number[]) {
     const x = new THREE.Matrix4();
     cells.forEach((k, i) => m.setMatrixAt(i, x.setPosition(at(k))));
@@ -644,6 +678,7 @@ export class Town implements Host {
     }
     const spot = build ? p.fit(build, this.hover) : -1;
     this.put(this.spots, free);
+    this.green = free;
     let cells: number[] = [], good = () => true;
     if (this.line.length) {
       cells = this.line;
@@ -716,7 +751,10 @@ export class Town implements Host {
   private tap(x: number, y: number) {
     const k = this.cellOf(x, y), t = this.tool;
     if (t === 'remove') return this.clear(k);
-    if (t && t !== 'road') return void (k >= 0 && this.build(t, k));
+    if (t && t !== 'road') {
+      const n = this.near(k, x, y);
+      return void (n >= 0 && this.build(t, n));
+    }
     // a person, if the tap is near one and the view is close enough to see them
     if (this.dist < 100) {
       let best: Agent | null = null, d = 24;
@@ -1312,6 +1350,7 @@ export class Town implements Host {
   render() {
     const b = this.batch;
     b.look(this.camera);
+    this.land.draw(this.camera, (p, r) => b.sees(p, r));
     this.folk.draw((p, r) => b.sees(p, r));
     this.outside.draw((p, r) => b.sees(p, r));
     this.siege.draw((p, r) => b.sees(p, r), this.hour);

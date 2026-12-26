@@ -9,6 +9,8 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { bytes } from './files';
 
 export type ClipKey = 'idle' | 'walk' | 'run' | 'attack' | 'death' | 'climb' | 'hit';
 export interface VatClip {
@@ -33,7 +35,7 @@ export interface Person extends WorkerKit {
   clips: Map<string, THREE.AnimationClip>;
 }
 
-/** Filled in by loadKit(); empty when the models could not be loaded (the game then draws its own figures). */
+/** Filled in by loadKit() for the game being opened; empty when the models could not be loaded (the game then draws its own figures). */
 export const kit: { people: Map<string, Person>; worker?: WorkerKit; walker?: Baked; walker2?: Baked; brute?: Baked; boss?: Baked; dog?: Baked } = { people: new Map() };
 
 /**
@@ -43,14 +45,26 @@ export const kit: { people: Map<string, Person>; worker?: WorkerKit; walker?: Ba
  */
 export const props: { cannon?: THREE.Group; fort?: Map<string, THREE.Object3D>; gate?: THREE.Group } = {};
 
-const PEOPLE = ['hero', 'jack', 'smith', 'hauler', 'driver', 'sawyer', 'maker', 'fisher', 'carrier', 'chef', 'tam', 'archer', 'wren', 'elin', 'soldier', 'soldier2', 'folk1', 'folk2', 'folk3', 'folk4', 'folk5', 'folk6', 'folk7', 'folk8'];
-/** small things to stand about the place, by file name (o_*.glb), birds (a_*.glb), fish (f_*.glb) and vehicles (v_*.glb) */
-const THINGS = ['o_treasure_chest', 'o_wooden_crate_01', 'o_wine_barrel_01', 'o_lifebuoy', 'o_wooden_bucket_01', 'o_wicker_basket_01', 'o_street_lamp_01', 'o_dutch_ship_medium', 'o_boulder_01', 'o_tree_stump_01', 'o_wooden_picnic_table', 'o_ocean_buoy', 'a_duck', 'a_goose', 'f_fish', 'f_shark', 'v_french', 'v_lct07', 'v_lct95', 'v_semi', 'v_pickup'];
+type Zed = 'walker' | 'walker2' | 'brute' | 'boss' | 'dog';
+const ZEDS: Record<Zed, string> = { walker: 'copzombie', walker2: 'zombiegirl', brute: 'warzombie', boss: 'parasite', dog: 'dog' };
+const FOLK = ['folk1', 'folk2', 'folk3', 'folk4', 'folk5', 'folk6', 'folk7', 'folk8'];
+const CARS = ['v_french', 'v_lct07', 'v_lct95', 'v_semi', 'v_pickup'];
+/** What each game needs: people (p_*.glb), the dead, and things by file name: o_ props, a_ birds, f_ fish and v_ vehicles. */
+const NEEDS = {
+  fort: { people: ['hero', 'jack', 'smith', 'hauler', 'carrier', 'archer', ...FOLK], dead: ['walker', 'walker2', 'brute', 'boss', 'dog'], things: [] },
+  forest: { people: ['hero', 'jack', 'hauler', 'driver', 'sawyer', 'maker', 'carrier', 'tam', ...FOLK], dead: [], things: ['o_wooden_crate_01', 'o_wine_barrel_01', 'o_street_lamp_01', 'o_boulder_01', 'o_tree_stump_01', 'o_wooden_picnic_table', ...CARS] },
+  river: { people: ['hero', 'smith', 'hauler', 'driver', 'maker', 'fisher', 'carrier', 'chef', 'tam', 'wren', 'elin', ...FOLK], dead: [], things: ['o_treasure_chest', 'o_wooden_crate_01', 'o_wine_barrel_01', 'o_lifebuoy', 'o_wooden_bucket_01', 'o_wicker_basket_01', 'o_street_lamp_01', 'o_dutch_ship_medium', 'o_boulder_01', 'o_wooden_picnic_table', 'o_ocean_buoy', 'a_duck', 'a_goose', 'f_fish', 'f_shark', ...CARS] },
+  town: { people: ['jack', 'smith', 'hauler', 'driver', 'sawyer', 'fisher', 'chef', 'tam', 'archer', 'wren', 'elin', 'soldier', 'soldier2', ...FOLK], dead: ['walker', 'walker2', 'brute', 'boss'], things: ['o_wooden_crate_01', 'o_wine_barrel_01', 'o_wooden_bucket_01', 'o_wicker_basket_01', 'o_boulder_01', 'o_tree_stump_01', ...CARS] },
+} satisfies Record<string, { people: string[]; dead: Zed[]; things: string[] }>;
+export type GameId = keyof typeof NEEDS;
 const things = new Map<string, THREE.Object3D>();
 /** A copy of a small thing, standing at a place; null when its file did not load. */
 export function thing(name: string, x = 0, y = 0, z = 0, turn = 0, size = 1) {
   const src = things.get(name);
-  if (!src) return null;
+  if (!src) {
+    if (import.meta.env.DEV) console.warn(`${name} is not on this game's list (kit.ts)`);
+    return null;
+  }
   const g = src.clone();
   g.position.set(x, y, z);
   g.rotation.y = turn;
@@ -170,7 +184,6 @@ export function bake(g: GLTF, spec: Record<ClipKey, [string, number, boolean]>, 
   const F = keys.reduce((s, k) => s + spec[k][1], 0);
   const P = new Float32Array(F * V * 3), N = new Float32Array(F * V * 3);
   const mixer = new THREE.AnimationMixer(root);
-  const v = new THREE.Vector3(), a = new THREE.Vector3();
   const clips = {} as Record<ClipKey, VatClip>;
   let f = 0;
   for (const k of keys) {
@@ -191,20 +204,28 @@ export function bake(g: GLTF, spec: Record<ClipKey, [string, number, boolean]>, 
       root.updateMatrixWorld(true);
       let o = 0;
       for (const m of meshes) {
-        const ge = m.geometry, cnt = ge.attributes.position.count;
+        const ge = m.geometry, cnt = ge.attributes.position.count, p = ge.attributes.position, nr = ge.attributes.normal;
         const sk = (m as THREE.SkinnedMesh).isSkinnedMesh ? (m as THREE.SkinnedMesh) : null;
+        // each bone's whole journey, from the model's own space to the world, worked out once a frame
+        const bones = sk ? sk.skeleton.bones.map((b, i) => new THREE.Matrix4().copy(m.matrixWorld).multiply(sk.bindMatrixInverse).multiply(b.matrixWorld).multiply(sk.skeleton.boneInverses[i]).multiply(sk.bindMatrix).elements) : [m.matrixWorld.elements];
+        const si = ge.attributes.skinIndex, sw = ge.attributes.skinWeight;
         for (let i = 0; i < cnt; i++) {
-          v.fromBufferAttribute(ge.attributes.position as THREE.BufferAttribute, i);
-          a.fromBufferAttribute(ge.attributes.normal as THREE.BufferAttribute, i).add(v);
-          if (sk) {
-            sk.applyBoneTransform(i, v);
-            sk.applyBoneTransform(i, a);
+          const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = nr.getX(i), b = nr.getY(i), c = nr.getZ(i), at = (f * V + o + i) * 3;
+          let X = 0, Y = 0, Z = 0, A = 0, B = 0, C = 0;
+          for (let j = 0; j < (sk ? 4 : 1); j++) {
+            const w = sk ? sw.getComponent(i, j) : 1;
+            if (!w) continue;
+            const e = bones[sk ? si.getComponent(i, j) : 0];
+            X += w * (e[0] * x + e[4] * y + e[8] * z + e[12]);
+            Y += w * (e[1] * x + e[5] * y + e[9] * z + e[13]);
+            Z += w * (e[2] * x + e[6] * y + e[10] * z + e[14]);
+            A += w * (e[0] * a + e[4] * b + e[8] * c);
+            B += w * (e[1] * a + e[5] * b + e[9] * c);
+            C += w * (e[2] * a + e[6] * b + e[10] * c);
           }
-          v.applyMatrix4(m.matrixWorld);
-          a.applyMatrix4(m.matrixWorld).sub(v).normalize();
-          const at = (f * V + o + i) * 3;
-          P[at] = v.x; P[at + 1] = v.y; P[at + 2] = v.z;
-          N[at] = a.x; N[at + 1] = a.y; N[at + 2] = a.z;
+          const l = Math.hypot(A, B, C) || 1;
+          P[at] = X; P[at + 1] = Y; P[at + 2] = Z;
+          N[at] = A / l; N[at + 1] = B / l; N[at + 2] = C / l;
         }
         o += cnt;
       }
@@ -259,84 +280,91 @@ export function bake(g: GLTF, spec: Record<ClipKey, [string, number, boolean]>, 
   return { geo, mat, depth, clips };
 }
 
-/** Load and prepare every model. Never throws: on any failure the game keeps its own figures. */
-export async function loadKit() {
-  const base = `${import.meta.env.BASE_URL}models/`;
-  const loader = new GLTFLoader();
-  // a busy server can drop a file now and then: try each one up to three times
-  const get = async (f: string) => {
-    for (let i = 0; ; i++) {
-      try {
-        return await loader.loadAsync(base + f);
-      } catch (e) {
-        if (i >= 2) throw e;
-        await new Promise((r) => setTimeout(r, 800 * (i + 1)));
-      }
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+// a busy server can drop a file now and then: try each one up to three times
+async function get(name: string) {
+  for (let i = 0; ; i++) {
+    try {
+      return await loader.parseAsync(await (await bytes(`models/${name}.glb`)).arrayBuffer(), '');
+    } catch (e) {
+      if (i >= 2) throw e;
+      await new Promise((r) => setTimeout(r, 800 * (i + 1)));
     }
-  };
-  const shade = (o: THREE.Object3D) =>
-    o.traverse((c) => {
-      if ((c as THREE.Mesh).isMesh) c.castShadow = c.receiveShadow = true;
-    });
-  const propsLoad = Promise.all(
-    (['cannon', 'fort', 'gate'] as const).map(async (n) => {
-      try {
-        const g = await get(n + '.glb');
+  }
+}
+const asked = new Map<string, Promise<void>>();
+/** Once per file: load it and put it to use. A file that will not come is left out, and asked for again next time. */
+function once(name: string, use: (g: GLTF) => void | Promise<void>) {
+  let p = asked.get(name);
+  if (!p)
+    asked.set(name, (p = get(name).then(use).catch((e) => {
+      asked.delete(name);
+      console.warn(`${name} model not loaded`, e);
+    })));
+  return p;
+}
+const shade = (o: THREE.Object3D) =>
+  o.traverse((c) => {
+    if ((c as THREE.Mesh).isMesh) c.castShadow = c.receiveShadow = true;
+  });
+/** let the screen draw between two long pieces of work */
+const breathe = () => new Promise((r) => setTimeout(r));
+
+// Mixamo motion-captured moves (see tools/convert.ts)
+const zed = (walk: string, death: string): Record<ClipKey, [string, number, boolean]> => ({
+  idle: ['Idle', 14, true],
+  walk: [walk, 18, true],
+  run: ['Run', 12, true],
+  attack: ['Attack', 22, true],
+  death: [death, 16, false],
+  climb: ['Climb', 16, false],
+  hit: ['Hit', 10, false],
+});
+const BAKES: Record<Zed, [Record<ClipKey, [string, number, boolean]>, number]> = {
+  walker: [zed('Walk', 'Death'), HUMAN_H],
+  walker2: [zed('Shamble', 'Death2'), HUMAN_H * 0.95],
+  brute: [zed('Walk', 'Death'), HUMAN_H * 1.08],
+  boss: [zed('Walk', 'Death'), HUMAN_H * 1.1],
+  dog: [{ idle: ['Idle', 10, true], walk: ['Walk', 14, true], run: ['Run', 10, true], attack: ['Headbutt', 10, true], death: ['Death', 12, false], climb: ['Jump_Start', 6, false], hit: ['Idle', 4, false] }, 0.72],
+};
+
+/**
+ * Load and prepare what one game needs; files another game already brought are not fetched twice.
+ * onPart is told how much is done, 0 to 1. Never throws: the game draws its own figure for
+ * anything that is missing.
+ */
+export async function loadKit(game: GameId, onPart: (k: number) => void = () => undefined) {
+  const need = NEEDS[game], jobs: Promise<void>[] = [];
+  let done = 0;
+  const add = (p: Promise<void>) => jobs.push(p.then(() => onPart(++done / jobs.length)));
+  const worker = once('worker', (g) => {
+    const box = new THREE.Box3().setFromObject(g.scene, true);
+    kit.worker = { gltf: g, fit: HUMAN_H / (box.max.y - box.min.y) };
+  });
+  add(worker);
+  for (const n of need.people)
+    add(once(`p_${n}`, async (g) => {
+      await worker;
+      if (kit.worker) kit.people.set(n, { gltf: g, fit: 0.95, clips: movesFor(kit.worker.gltf, g.scene, /hero|jack|smith|fisher|archer|soldier/.test(n)) });
+    }));
+  for (const k of need.dead)
+    add(once(ZEDS[k], async (g) => {
+      await breathe();
+      kit[k] = bake(g, ...BAKES[k]);
+    }));
+  for (const n of need.things)
+    add(once(n, (g) => {
+      shade(g.scene);
+      things.set(n.slice(2), g.scene);
+    }));
+  if (game === 'fort')
+    for (const n of ['cannon', 'fort', 'gate'] as const)
+      add(once(n, (g) => {
         shade(g.scene);
         // the pieces sit inside the converter's one wrapper group
         const top = g.scene.children.length === 1 ? g.scene.children[0] : g.scene;
         if (n === 'fort') props.fort = new Map(top.children.map((c) => [c.name, c]));
         else props[n] = g.scene;
-      } catch (e) {
-        console.warn(`${n} model not loaded`, e);
-      }
-    }),
-  );
-  const soft = async (n: string) => {
-    try {
-      return await get(n + '.glb');
-    } catch (e) {
-      console.warn(`${n} model not loaded`, e);
-      return null;
-    }
-  };
-  const castLoad = Promise.all(PEOPLE.map((p) => soft('p_' + p)));
-  const thingsLoad = Promise.all(
-    THINGS.map(async (n) => {
-      const g = await soft(n);
-      if (!g) return;
-      shade(g.scene);
-      things.set(n.slice(2), g.scene);
-    }),
-  );
-  try {
-    const [worker, cop, girl, war, para, dog] = await Promise.all(
-      ['worker.glb', 'copzombie.glb', 'zombiegirl.glb', 'warzombie.glb', 'parasite.glb', 'dog.glb'].map(get),
-    );
-    // Mixamo motion-captured moves (see tools/convert.ts)
-    const zed = (walk: string, death: string): Record<ClipKey, [string, number, boolean]> => ({
-      idle: ['Idle', 14, true],
-      walk: [walk, 18, true],
-      run: ['Run', 12, true],
-      attack: ['Attack', 22, true],
-      death: [death, 16, false],
-      climb: ['Climb', 16, false],
-      hit: ['Hit', 10, false],
-    });
-    kit.walker = bake(cop, zed('Walk', 'Death'), HUMAN_H);
-    kit.walker2 = bake(girl, zed('Shamble', 'Death2'), HUMAN_H * 0.95);
-    kit.brute = bake(war, zed('Walk', 'Death'), HUMAN_H * 1.08);
-    kit.boss = bake(para, zed('Walk', 'Death'), HUMAN_H * 1.1);
-    kit.dog = bake(dog, { idle: ['Idle', 10, true], walk: ['Walk', 14, true], run: ['Run', 10, true], attack: ['Headbutt', 10, true], death: ['Death', 12, false], climb: ['Jump_Start', 6, false], hit: ['Idle', 4, false] }, 0.72);
-    const box = new THREE.Box3().setFromObject(worker.scene, true);
-    kit.worker = { gltf: worker, fit: HUMAN_H / (box.max.y - box.min.y) };
-    (await castLoad).forEach((g, i) => {
-      if (g) kit.people.set(PEOPLE[i], { gltf: g, fit: 0.95, clips: movesFor(worker, g.scene, /hero|jack|smith|fisher|archer|soldier/.test(PEOPLE[i])) });
-    });
-  } catch (e) {
-    console.warn('3D models not loaded; using built-in figures', e);
-    kit.people.clear();
-    for (const k of ['worker', 'walker', 'walker2', 'brute', 'boss', 'dog'] as const) delete kit[k];
-  }
-  await Promise.all([propsLoad, thingsLoad]);
+      }));
+  await Promise.all(jobs);
 }

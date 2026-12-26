@@ -1610,3 +1610,88 @@ body.town #story {
     z-index: 2;
   }
 }
+
+/* while a game is being fetched its Play button fills up */
+#play:disabled {
+  cursor: default;
+}
+#play.loading {
+  background: linear-gradient(90deg, var(--amber) calc(var(--done, 0) * 100%), rgba(255, 255, 255, 0.16) 0);
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+#play.loading::after {
+  display: none;
+}
+
+/* blurring what is behind the panels, picture after picture, is hard work for a phone */
+@media (pointer: coarse) {
+  * {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+.t-card .x {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  float: right;
+  width: 36px;
+  min-height: 36px;
+  margin: -4px -6px 4px 8px;
+  padding: 0;
+}
+#town .t-card .x {
+  background: rgba(40, 44, 50, 0.95);
+  color: var(--ink);
+}
+.laying .t-card .x,
+.t-card .small {
+  display: none;
+}
+/* on a phone the town matters more than the panels: a thin strip while building, a short card otherwise */
+@media (max-width: 640px), (max-height: 500px) {
+  .t-card:not(.wide) {
+    max-height: 34vh;
+    padding: 9px 12px;
+  }
+  /* the cross in the corner does this */
+  #town:not(.laying) .t-card:not(.wide) button[data-act='done']:not(.x) {
+    display: none;
+  }
+  .laying .t-left,
+  .laying .t-watch {
+    display: none !important;
+  }
+  .laying .t-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: auto;
+    right: 66px;
+    padding: 4px 5px 4px 12px;
+    overflow: visible;
+    pointer-events: none;
+    background: rgba(14, 16, 20, 0.72);
+  }
+  .laying .t-card.hidden {
+    display: none;
+  }
+  .laying .t-card h4 {
+    display: none;
+  }
+  .laying .t-card p {
+    display: none;
+  }
+  .laying .t-card .small {
+    display: block;
+    flex: 1;
+    margin: 0;
+    font: 500 14px/1.2 var(--body);
+  }
+  .laying .t-card button:not(.x) {
+    margin: 0;
+    min-height: 40px;
+  }
+}

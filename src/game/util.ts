@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PHONE } from './device';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -39,7 +40,8 @@ export function rbox(w: number, h: number, d: number, r = 0.06, seg = 2) {
   let g = geoCache.get(k);
   if (!g) {
     const rr = Math.min(r, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3);
-    g = new RoundedBoxGeometry(w, h, d, seg, rr);
+    // on a phone, edges too fine to see stay square: 12 triangles in place of 300
+    g = PHONE && rr < 0.05 ? (new THREE.BoxGeometry(w, h, d).toNonIndexed() as RoundedBoxGeometry) : new RoundedBoxGeometry(w, h, d, PHONE ? 1 : seg, rr);
     geoCache.set(k, g);
   }
   return g;

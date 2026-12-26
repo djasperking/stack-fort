@@ -1,6 +1,9 @@
 import './style.css';
 import { Game } from './game/game';
 import { loadKit } from './game/kit';
+import { Stage } from './game/stage';
+import { PHONE } from './game/device';
+import { fetchRest } from './game/files';
 import { dressScene } from './game/surfaces';
 import { Forest } from './forest/forest';
 import { River } from './river/river';
@@ -12,12 +15,7 @@ import { Quality } from './game/batch';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const playBtn = document.getElementById('play') as HTMLButtonElement;
-playBtn.disabled = true;
-await loadKit();
-playBtn.disabled = false;
-const game = new Game(canvas);
-// real wood, brick and stone on everything built from plain shapes
-dressScene(game.scene);
+const stage = new Stage(canvas);
 
 // stop phones zooming or scrolling while you play
 for (const ev of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu']) {
@@ -25,7 +23,7 @@ for (const ev of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu']) {
 }
 document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 
-void document.fonts?.ready.then(() => game.redrawPads());
+void document.fonts?.ready.then(() => made.fort?.redrawPads());
 
 const $ = (id: string) => document.getElementById(id)!;
 const home = document.getElementById('home')!;
@@ -40,16 +38,47 @@ const GAMES = {
   forest: { kicker: 'Woodland trade', title: ['TIMBER', 'CAMP'], tag: 'Fell the old pines, run them through the saw and sell planks to the travellers on the road.' },
   river: { kicker: 'Life on the water', title: ['RIVER', 'LANDING'], tag: 'Steer the hook, land the fish and sell them by the road. Something old is waiting in the deep water.' },
 };
-/** the town and the trading games, built the first time they are chosen */
-const TRADE = { forest: Forest, river: River, town: Town };
-const made: { forest?: Forest; river?: River; town?: Town } = {};
-const trade = () => (chosen === 'fort' ? null : made[chosen] ?? null);
+/** each game is loaded and built the first time it is chosen */
+const KINDS = { fort: Game, forest: Forest, river: River, town: Town };
+const made: { fort?: Game; forest?: Forest; river?: River; town?: Town } = {};
+const current = () => made[chosen] ?? null;
 const kept = localStorage.getItem('sf.pick');
 let chosen: Pick = kept === 'forest' || kept === 'river' || kept === 'town' ? kept : 'fort';
 let playing = false;
 /** the shared coins, on the start screen */
 function drawPurse() {
   $('purse').querySelector('b')!.textContent = Math.floor(purse.coins).toLocaleString('en-US');
+}
+/** the newest save is still being fetched from the account */
+let held = false;
+function drawPlay() {
+  const there = !!made[chosen];
+  playBtn.disabled = held || !there;
+  playBtn.classList.toggle('loading', !there);
+  (restart as HTMLButtonElement).disabled = held;
+  if (there) playLabel.textContent = KINDS[chosen].hasSave ? 'Continue' : 'Play';
+}
+/** let the screen show the last change (a page nobody is looking at may never draw, so not for long) */
+const nextFrame = () => new Promise((r) => (requestAnimationFrame(() => setTimeout(r)), setTimeout(r, 120)));
+/** fetch and build a game, with the progress shown on its Play button */
+async function prepare(g: Pick) {
+  if (made[g]) return;
+  const show = (k: number) => {
+    if (chosen !== g || made[g]) return;
+    playLabel.textContent = k < 1 ? `Loading ${Math.floor(k * 100)}%` : 'Nearly there';
+    playBtn.style.setProperty('--done', String(k));
+  };
+  show(0);
+  await loadKit(g, show);
+  show(1);
+  await nextFrame();
+  // somebody may have tapped another game meanwhile
+  if (chosen !== g || made[g]) return;
+  const t = g === 'fort' ? (made.fort = new Game(stage)) : g === 'forest' ? (made.forest = new Forest(stage)) : g === 'river' ? (made.river = new River(stage)) : (made.town = new Town(stage));
+  // real wood, brick and stone on everything built from plain shapes
+  dressScene(t.scene);
+  drawPlay();
+  setTimeout(() => void fetchRest(), 4000);
 }
 const choose = (g: Pick) => {
   chosen = g;
@@ -58,19 +87,15 @@ const choose = (g: Pick) => {
   } catch {
     /* no storage */
   }
-  if (g !== 'fort' && !made[g]) {
-    const t = g === 'forest' ? (made.forest = new Forest(game)) : g === 'river' ? (made.river = new River(game)) : (made.town = new Town(game));
-    dressScene(t.scene);
-  }
   const info = GAMES[g];
   $('g-kicker').textContent = info.kicker;
   const spans = $('g-title').querySelectorAll('span');
   spans[0].textContent = info.title[0];
   spans[1].textContent = info.title[1];
   $('g-tag').textContent = info.tag;
-  const saved = g === 'fort' ? game.hasSave : TRADE[g].hasSave;
-  playLabel.textContent = saved ? 'Continue' : 'Play';
-  restart.classList.toggle('hidden', !saved);
+  restart.classList.toggle('hidden', !KINDS[g].hasSave);
+  drawPlay();
+  void prepare(g);
   drawPurse();
   // the town keeps its own chest
   $('purse').classList.toggle('hidden', g === 'town');
@@ -80,25 +105,26 @@ const choose = (g: Pick) => {
 for (const b of document.querySelectorAll<HTMLButtonElement>('#pick button')) b.addEventListener('click', () => choose(b.dataset.g as Pick));
 
 play.addEventListener('click', () => {
+  const g = current();
+  if (!g || held) return;
   home.classList.add('gone');
   document.body.classList.add('playing');
   // both trading games share the same panels
   document.body.classList.toggle('forest', chosen !== 'fort');
   document.body.classList.toggle('town', chosen === 'town');
   playing = true;
-  (trade() ?? game).start();
-  if (matchMedia('(pointer: coarse)').matches) void document.documentElement.requestFullscreen?.().catch(() => undefined);
+  g.start();
+  if (PHONE) void document.documentElement.requestFullscreen?.().catch(() => undefined);
 });
 restart.addEventListener('click', () => {
-  if (chosen === 'fort') Game.reset();
-  else TRADE[chosen].reset();
+  KINDS[chosen].reset();
   online.reset(chosen);
   location.reload();
 });
 // back to the game list: save and reload to the start screen
 document.getElementById('games')!.addEventListener('click', (e) => {
   e.stopPropagation();
-  (trade() ?? game).save();
+  current()?.save();
   // the page sends the save online as it closes
   location.reload();
 });
@@ -126,13 +152,16 @@ async function sync() {
   if (!cloud.signedIn) return;
   if (playing) return void (await online.run(chosen));
   // hold Play until the newest save is here, or an old one would be played over it
-  const hold = [playBtn, restart as HTMLButtonElement];
-  for (const b of hold) b.disabled = true;
+  held = true;
+  drawPlay();
   let swapped = false;
   try {
     swapped = await online.run(null);
   } finally {
-    if (!swapped) for (const b of hold) b.disabled = false;
+    if (!swapped) {
+      held = false;
+      drawPlay();
+    }
   }
   if (swapped) location.reload();
 }
@@ -198,7 +227,7 @@ setInterval(() => {
 // send the last save before the page goes away
 const leave = () => {
   if (!cloud.signedIn) return;
-  if (playing) (trade() ?? game).save();
+  if (playing) current()?.save();
   online.leave(playing ? chosen : null);
 };
 addEventListener('pagehide', leave);
@@ -207,16 +236,16 @@ document.addEventListener('visibilitychange', () => {
 });
 
 const sound = document.getElementById('sound')!;
-const drawSound = () => sound.classList.toggle('off', !game.sfx.on);
+const drawSound = () => sound.classList.toggle('off', !stage.sfx.on);
 drawSound();
 sound.addEventListener('click', (e) => {
   e.stopPropagation();
-  game.sfx.toggle();
+  stage.sfx.toggle();
   drawSound();
 });
 
 // on a computer, show the address to open on a phone
-if (import.meta.env.DEV && !matchMedia('(pointer: coarse)').matches) {
+if (import.meta.env.DEV && !PHONE) {
   fetch('/__lan')
     .then((r) => (r.ok ? r.json() : null))
     .then((d: { urls: string[] } | null) => {
@@ -228,18 +257,25 @@ if (import.meta.env.DEV && !matchMedia('(pointer: coarse)').matches) {
     .catch(() => undefined);
 }
 
-const quality = new Quality(game.renderer);
+const quality = new Quality(stage.renderer);
+/**
+ * A phone gets hot when it draws as often as it can. 30 pictures a second is plenty for these
+ * games, and 15 will do behind the start screen; a computer draws every one its screen can show.
+ */
+const gap = () => (PHONE ? (playing ? 1000 / 30 : 1000 / 15) : 0);
 let last = performance.now();
 let idle = 0;
 function frame(now: number) {
-  quality.tick(now - last);
+  requestAnimationFrame(frame);
+  const g = current();
+  // a little early counts as on time, or every second picture would be missed
+  if (!g || now - last < gap() - 4) return;
+  if (playing) quality.tick(now - last);
   // never backwards: the first frame's clock can be a little behind
   const dt = Math.min(0.05, Math.max(0, now - last) / 1000);
   last = now;
-  const g = trade() ?? game;
   g.update(dt);
   g.render();
   if (!playing && ++idle % 30 === 0) drawPurse();
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

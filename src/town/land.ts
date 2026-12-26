@@ -138,11 +138,14 @@ export class Land {
     this.trees = spots;
     this.inTown = spots.map((_, i) => i).filter((i) => spots[i].k >= 0);
     const P = firParts(), c = new THREE.Color();
+    this.stood = new Float32Array(spots.length * 16);
+    this.tints = new Float32Array(spots.length * 3);
     this.trunks = new THREE.InstancedMesh(P.trunk, P.bark, spots.length);
     this.leaves = new THREE.InstancedMesh(P.leaves, P.needles, spots.length);
     spots.forEach((_, i) => {
       this.stand(i);
-      this.leaves.setColorAt(i, firTint(c, r(), r()));
+      firTint(c, r(), r()).toArray(this.tints, i * 3);
+      this.leaves.setColorAt(i, c);
     });
     for (const m of [this.trunks, this.leaves]) {
       m.castShadow = m.receiveShadow = true;
@@ -159,9 +162,34 @@ export class Land {
       q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(Math.cos(c.to), 0, -Math.sin(c.to)), f * f * 1.5));
     }
     const m = new THREE.Matrix4().compose(new THREE.Vector3(t.x, 0, t.z), q, new THREE.Vector3(s, s, s));
-    this.trunks.setMatrixAt(i, m);
-    this.leaves.setMatrixAt(i, m);
+    m.toArray(this.stood, i * 16);
+    this.moved = true;
   }
+  /** where every tree stands and its shade of green; only the ones on screen are handed to the graphics chip */
+  private stood!: Float32Array;
+  private tints!: Float32Array;
+  private moved = true;
+  private seen = new THREE.Matrix4();
+  private spot = new THREE.Vector3();
+  draw(camera: THREE.Camera, sees: (p: THREE.Vector3, r: number) => boolean) {
+    // (the lens changes with the zoom as well)
+    const now = this.spot4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    if (!this.moved && this.seen.equals(now)) return;
+    this.seen.copy(now);
+    this.moved = false;
+    const at = this.leaves.instanceMatrix.array as Float32Array, on = this.trunks.instanceMatrix.array as Float32Array, tint = this.leaves.instanceColor!.array as Float32Array;
+    let n = 0;
+    this.trees.forEach((t, i) => {
+      // (the margin keeps the shadows of trees just off the edge)
+      if (!t.up || !sees(this.spot.set(t.x, 3, t.z), 9)) return;
+      for (let j = 0; j < 16; j++) at[n * 16 + j] = on[n * 16 + j] = this.stood[i * 16 + j];
+      for (let j = 0; j < 3; j++) tint[n * 3 + j] = this.tints[i * 3 + j];
+      n++;
+    });
+    this.leaves.count = this.trunks.count = n;
+    this.leaves.instanceMatrix.needsUpdate = this.trunks.instanceMatrix.needsUpdate = this.leaves.instanceColor!.needsUpdate = true;
+  }
+  private spot4 = new THREE.Matrix4();
   /** the trees big enough to cut within so many squares */
   timber(k: number, reach: number) {
     const i = k % W, j = Math.floor(k / W);
@@ -191,7 +219,6 @@ export class Land {
       if (c.g >= 1) this.cut.delete(n);
       this.stand(n);
     }
-    this.trunks.instanceMatrix.needsUpdate = this.leaves.instanceMatrix.needsUpdate = true;
   }
   /** from high up the shadows under a thousand trees cost a great deal and show very little */
   shade(on: boolean) {
@@ -199,16 +226,13 @@ export class Land {
   }
   /** fell the trees on squares that are built on, and let them grow back where nothing stands */
   clearings(plan: Plan) {
-    let any = false;
     this.trees.forEach((t, i) => {
       if (t.k < 0) return;
       const up = plan.free(t.k);
       if (up === t.up) return;
       t.up = up;
       this.stand(i);
-      any = true;
     });
-    if (any) this.trunks.instanceMatrix.needsUpdate = this.leaves.instanceMatrix.needsUpdate = true;
   }
 
   private wall() {

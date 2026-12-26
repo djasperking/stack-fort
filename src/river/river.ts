@@ -4,7 +4,8 @@
  * a fish belt, a smokehouse, an ice house and vans. Something very old lives in the deep water.
  */
 import * as THREE from 'three';
-import type { Game } from '../game/game';
+import { SHADOW } from '../game/device';
+import type { Stage } from '../game/stage';
 import { Stack, itemMesh, type FishKind, type Kind } from '../game/items';
 import { buildHouse, type HouseLook } from '../game/nature';
 import { buildWorker, animateRig, FOLK, MINER, PLAYER, roleOf, type Look, type Rig } from '../game/characters';
@@ -355,14 +356,14 @@ export class River {
   private worksKey = '';
   private el = (id: string) => document.getElementById(id)!;
 
-  constructor(private fort: Game) {
+  constructor(private fort: Stage) {
     const s = this.scene;
     s.background = new THREE.Color(0xb4d8e8);
     s.fog = new THREE.Fog(0xb4d8e8, 55, 135);
     s.add(new THREE.HemisphereLight(0xeaf6ff, 0x7a8a6a, 1.55));
     const sun = new THREE.DirectionalLight(0xfff0d0, 2.4);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(SHADOW, SHADOW);
     const sc = sun.shadow.camera;
     sc.left = sc.bottom = -24;
     sc.right = sc.top = 24;

@@ -1,3 +1,4 @@
+import { file } from './files';
 import { SPEAKER, type Who } from './story';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -142,7 +143,7 @@ export class Hud {
     const face = this.story.querySelector('img')!;
     face.classList.toggle('hidden', !who);
     if (who) {
-      face.src = `${import.meta.env.BASE_URL}fx/face_${who}.webp`;
+      face.src = file(`fx/face_${who}.webp`);
       tag = `${SPEAKER[who]} · ${tag}`;
     }
     this.story.querySelector('small')!.textContent = tag;

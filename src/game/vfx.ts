@@ -7,6 +7,7 @@
  * (smoke, blood, dust) covers what is behind it. Marks on the ground (burns, blood, ripples) lie
  * flat and fade away.
  */
+import { picture } from './files';
 import * as THREE from 'three';
 import { rand } from './util';
 
@@ -187,7 +188,7 @@ export class Vfx {
   private splashT = 0;
 
   constructor(scene: THREE.Scene) {
-    const map = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}fx/sheet.webp`);
+    const map = picture('fx/sheet.webp');
     map.colorSpace = THREE.SRGBColorSpace;
     this.ground = new Layer(scene, map, 160, 'flat', 1);
     this.soft = new Layer(scene, map, 700, 'normal', 5);
@@ -381,7 +382,7 @@ export class Vfx {
  * a mirror-like surface that reflects a painted sky, and stronger ripples in the rain.
  */
 export function waterMaterial(renderer: THREE.WebGLRenderer) {
-  const n = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}fx/water.jpg`);
+  const n = picture('fx/water.jpg');
   n.wrapS = n.wrapT = THREE.RepeatWrapping;
   n.repeat.set(2.5, 2.5);
   n.anisotropy = 4;

@@ -26,7 +26,7 @@ function lanAddress(): Plugin {
 
 /**
  * Dev only: the asset converter (tools/convert.html) posts finished files here and they are
- * written into public/. Only plain names under models/ and fx/ are accepted.
+ * written into public/ (models into raw/, then run tools/squeeze.mjs). Only plain names under models/ and fx/ are accepted.
  */
 function saveAsset(): Plugin {
   return {
@@ -43,7 +43,8 @@ function saveAsset(): Plugin {
         const parts: Buffer[] = [];
         req.on('data', (c: Buffer) => parts.push(c));
         req.on('end', () => {
-          const out = resolve(server.config.publicDir, f);
+          // full-size models wait in raw/ for tools/squeeze.mjs
+          const out = f.startsWith('models/') ? resolve('raw', f) : resolve(server.config.publicDir, f);
           mkdirSync(dirname(out), { recursive: true });
           writeFileSync(out, Buffer.concat(parts));
           res.end(String(Buffer.concat(parts).length));

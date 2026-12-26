@@ -5,13 +5,14 @@
  * picture of a real scanned fir on it (made by tools/trees.ts), so a whole tree costs about as much to draw
  * as the plain cones it replaced. The houses are simple shapes covered in scanned plaster, tile, slate and thatch.
  */
+import { picture } from './files';
+import { PHONE } from './device';
 import * as THREE from 'three';
 import { surface } from './surfaces';
 import { mat, rbox, part, seeded, mergeByMaterial } from './util';
 
-const loader = new THREE.TextureLoader();
 const load = (f: string, srgb: boolean, repeat = false) => {
-  const t = loader.load(`${import.meta.env.BASE_URL}fx/${f}.jpg`);
+  const t = picture(`fx/${f}.jpg`);
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 4;
@@ -28,9 +29,9 @@ export function firParts(): Fir {
   if (fir) return fir;
   const r = seeded(12);
   const pos: number[] = [], nor: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [];
-  const TIERS = 9, TOP = 5.3;
+  const TIERS = PHONE ? 7 : 9, TOP = 5.3;
   for (let i = 0; i < TIERS; i++) {
-    const k = i / (TIERS - 1), y = 2.15 + k ** 0.85 * 2.95, len = 1.42 * (1 - k) ** 0.9 + 0.7, n = i < 4 ? 8 : i < 7 ? 6 : 5;
+    const k = i / (TIERS - 1), y = 2.15 + k ** 0.85 * 2.95, len = 1.42 * (1 - k) ** 0.9 + 0.7, n = i < TIERS - 5 ? 8 - Number(PHONE) : i < TIERS - 2 ? 6 : 5;
     for (let j = 0; j < n; j++) {
       const a = (j / n) * Math.PI * 2 + i * 0.83 + (r() - 0.5) * 0.3, L = len * (0.88 + r() * 0.24), half = L * 0.56;
       // every bough hangs, the low ones most

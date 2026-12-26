@@ -3,10 +3,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { World, YARDS, YARD_NAMES, MINER_X, minerZ, buildGatehouse, type Section } from './world';
 import { CHAPTERS, NAMES } from './story';
 import { Horde, ZKind, WEST_X, type Zed } from './horde';
-import { Input } from './input';
-import { Sfx } from './audio';
+import type { Input } from './input';
+import type { Sfx } from './audio';
 import { Vfx, waterMaterial } from './vfx';
-import { Hud } from './hud';
+import type { Hud } from './hud';
+import { SHADOW } from './device';
+import type { Stage } from './stage';
 import { purse } from './purse';
 import { Stack, itemMesh, pileLayout, coinLayout, type Kind } from './items';
 import { buildPress, buildFurnace, buildPad, buildWarnSign, buildGoalArrow } from './models';
@@ -450,12 +452,12 @@ interface Quest {
 export class Game {
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(45, 1, 0.5, 220);
-  renderer: THREE.WebGLRenderer;
+  readonly renderer: THREE.WebGLRenderer;
   world: World;
   horde: Horde;
-  input: Input;
-  sfx = new Sfx();
-  hud = new Hud();
+  readonly input: Input;
+  readonly sfx: Sfx;
+  readonly hud: Hud;
   fx: Fx;
   /** survivors brought in: they live in the yard and earn coins */
   villagers = 0;
@@ -566,14 +568,11 @@ export class Game {
   private beltTex: THREE.Texture;
   private camTarget = new THREE.Vector3();
 
-  constructor(canvas: HTMLCanvasElement) {
-    const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(devicePixelRatio, 2));
-    r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFShadowMap;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.05;
+  constructor(stage: Stage) {
+    const r = stage.renderer;
     this.renderer = r;
+    this.hud = stage.hud;
+    this.sfx = stage.sfx;
 
     const s = this.scene;
     s.background = new THREE.Color(0x8fd0f2);
@@ -583,7 +582,7 @@ export class Game {
     const sun = new THREE.DirectionalLight(0xfff1d6, 2.5);
     sun.position.set(-9, 20, 8);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(SHADOW, SHADOW);
     sun.shadow.camera.left = sun.shadow.camera.bottom = -26;
     sun.shadow.camera.right = sun.shadow.camera.top = 26;
     sun.shadow.camera.near = 1;
@@ -600,7 +599,7 @@ export class Game {
     this.water = waterMaterial(r);
     this.world.pond.material = this.water.m;
     this.hud.onUpgrade = () => this.tryUpgrade();
-    this.input = new Input(canvas, document.getElementById('joy')!, document.getElementById('knob')!);
+    this.input = stage.input;
 
     s.add(this.rig.root);
     this.rig.root.traverse((o) => ((o as THREE.Mesh).castShadow = true));
@@ -2510,7 +2509,6 @@ export class Game {
 
   resize() {
     const w = innerWidth, h = innerHeight;
-    this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.fov = this.camera.aspect < 0.9 ? 50 : 42;
     this.camera.updateProjectionMatrix();
@@ -2597,8 +2595,13 @@ export class Game {
     }
   }
 
-  get hasSave() {
-    return this.doneIds.size > 0;
+  static get hasSave() {
+    try {
+      const s = JSON.parse(localStorage.getItem(SAVE) ?? 'null') as { qi?: number; done?: string[] } | null;
+      return !!(s?.done?.length || s?.qi);
+    } catch {
+      return false;
+    }
   }
 
   private debug() {

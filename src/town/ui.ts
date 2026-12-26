@@ -101,6 +101,7 @@ export class Desk {
     if (i) i.style.backgroundImage = `url(${url})`;
   }
   tool(t: Tool) {
+    this.root.classList.toggle('laying', !!t);
     for (const b of this.bar.querySelectorAll<HTMLElement>('button')) b.setAttribute('aria-pressed', String(b.dataset.id === t));
   }
   funds(coins: number) {
@@ -126,7 +127,7 @@ export class Desk {
   show(html: string | null, wide = false) {
     this.card.classList.toggle('hidden', html === null);
     this.card.classList.toggle('wide', wide);
-    if (html !== null && !this.busy) this.set('card', this.card, html);
+    if (html !== null && !this.busy) this.set('card', this.card, `<button class="x soft" data-act="done" aria-label="Close">✕</button>${html}`);
   }
   top() {
     this.card.scrollTop = 0;

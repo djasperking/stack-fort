@@ -6,7 +6,7 @@ r.setSize(230, 280);
 document.body.append(r.domElement);
 (async () => {
   for (const [id, back] of [['hero', 0x3d4a38], ['archer', 0x4a3a30], ['tam', 0x2f4250], ['wren', 0x4a4a62], ['elin', 0x5a4a38]] as const) {
-    const g = (await new GLTFLoader().loadAsync(`/models/p_${id}.glb`)).scene;
+    const g = (await new GLTFLoader().loadAsync(`/raw/models/p_${id}.glb`)).scene;
     const s = new THREE.Scene();
     s.background = new THREE.Color(back);
     s.add(g, new THREE.HemisphereLight(0xffffff, 0x7a6a5a, 2.2));

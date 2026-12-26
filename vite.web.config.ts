@@ -1,32 +1,19 @@
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig } from 'vite';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
 
-/**
- * Build for publishing online: the 3D library (three.js) is not bundled but loaded from the
- * jsDelivr CDN through an import map, so the published files are only the game's own code.
- * Run with: npx vite build --config vite.web.config.ts
- */
-const THREE = 'https://cdn.jsdelivr.net/npm/three@0.187.0/';
+/** a stamp of every model and picture, so a changed one gets a new address (see src/game/files.ts) */
+const stamps: Record<string, string> = {};
+for (const d of ['models', 'textures', 'fx'])
+  for (const f of readdirSync(`public/${d}`)) if (/\.(glb|webp|jpg|png)$/.test(f)) stamps[`${d}/${f}`] = createHash('sha1').update(readFileSync(`public/${d}/${f}`)).digest('hex').slice(0, 8);
 
-function importMap(): Plugin {
-  return {
-    name: 'stack-fort-import-map',
-    transformIndexHtml: () => [
-      {
-        tag: 'script',
-        attrs: { type: 'importmap' },
-        children: JSON.stringify({ imports: { three: `${THREE}build/three.module.js`, 'three/addons/': `${THREE}examples/jsm/` } }),
-        injectTo: 'head-prepend',
-      },
-    ],
-  };
-}
-
+/** The build that goes online (npm run deploy). The 3D library is a file of its own, as it seldom changes. */
 export default defineConfig({
   base: './',
-  plugins: [importMap()],
+  define: { __FILES__: JSON.stringify(stamps) },
   build: {
     outDir: 'dist',
-    minify: false,
-    rolldownOptions: { external: [/^three(\/.*)?$/] },
+    chunkSizeWarningLimit: 1500,
+    rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'three', test: /node_modules/ }] } } },
   },
 });
